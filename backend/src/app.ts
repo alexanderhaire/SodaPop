@@ -11,6 +11,8 @@ import helmet from "helmet";
 import multer from "multer";
 import { authRoutes, loadUser } from "./auth.ts";
 import type { AppContext } from "./context.ts";
+import { dataApiRoutes } from "./dataApi.ts";
+import { mcpRoutes } from "./mcp.ts";
 import { HttpError } from "./lib/errors.ts";
 import { previewFor, withPreview } from "./preview.ts";
 import { adminRoutes } from "./routes/admin.ts";
@@ -131,6 +133,10 @@ export function createApp(ctx: AppContext): Express {
   app.use("/api", api);
 
   app.use("/uploads", loadUser(ctx), uploads.files);
+
+  // --- for programs and AI assistants (read-only, public listings only) ----------
+  app.use("/data/v1", dataApiRoutes(ctx));
+  app.use("/mcp", mcpRoutes(ctx));
 
   // --- web app -------------------------------------------------------------------
   const indexHtml = path.join(config.frontendDist, "index.html");

@@ -316,7 +316,8 @@ not rechecked against a primary source for this plan. Check them before relying 
 | Members selling shares to each other | Yes, in stages: transfers the stable approves first, then resale windows through a registered trading partner once the one-year lock ends |
 | An automated market maker, liquidity pools, tokens | No |
 | A trading engine in C++ or Rust | Not needed |
-| An MCP server | Yes, read-only, now |
+| An MCP server | Yes, read-only. Built, with a data API for programs |
+| Market makers and liquidity providers | Not the way to an efficient market here. Information for everyone at once, and periodic auctions |
 | Credit cards | Only through the intermediary that runs the offering, for smaller amounts, with the fee shown |
 | Paying in USDC | Not at launch. Later, only through a processor that pays the horse's account in dollars |
 | Keeping money in USDC | No. Bills and purses are in dollars |
@@ -380,12 +381,25 @@ becomes a registered venue with real volume.
 
 ### An MCP server
 
-Worth building now, read-only. An MCP server lets a member, or the member's AI assistant, ask SodaPop directly: which
-horses are open, what a share costs and what the bills come to, how a horse has run, what its books show, and, once
-signed in, what the member owns and has been paid. It fits the promise of open books, it is lawful today, and it is
-a few days' work on top of the existing API. Two limits: it answers with facts, not advice on what to buy or sell
-(advice is regulated†), and it does not buy, sell or move money. It changes nothing about how much anyone may own:
-every reservation, however it arrives, goes through the same per-member check.
+Worth having, read-only. An MCP server lets a member, or the member's AI assistant, ask SodaPop directly: which horses
+are open, what a share costs and what the bills come to, how a horse has run, and what a race would pay each share.
+It fits the promise of open books and it is lawful today. Two limits: it answers with facts, not advice on what to
+buy or sell (advice is regulated†), and it does not buy, sell or move money. It changes nothing about how much anyone
+may own: every reservation, however it arrives, goes through the same per-member check.
+
+**Built on 9 December 2026**, with a public data API beside it, both read-only and limited to the public list (see
+the README). The MCP server is for AI assistants; the data API is for people who model horses in code, which is
+what quantitative traders use. A member's own holdings and statements through either need a sign-in method for
+programs (API keys or OAuth) and come next.
+
+**Market makers and liquidity providers.** Programs that quote both sides of a market need an API with live prices
+and order entry, not an MCP server, and that belongs to the registered venue that runs resale windows. They will not
+make this market efficient. A business that buys and sells securities for its own account must register as a
+dealer†. Holding stock in a horse would take it past the ownership limits in the next subsection. And it would be
+quoting against the trainer and the stable, who know first when a horse is off its feed, so it would quote very
+wide or not at all. What makes a market like this efficient is information released to everyone at the same moment,
+which SodaPop already does with results, bills and updates, and periodic auctions that bring every buyer and seller
+together at one price.
 
 ### Cards and crypto
 
@@ -451,7 +465,8 @@ that state. A small feature, and a useful one for serious owners.
 
 ### Recommended next steps
 
-1. Build the read-only MCP server.
+1. ~~Build the read-only MCP server.~~ Done, with a read-only data API (9 December 2026). Next: a sign-in for
+   programs, so members can read their own holdings and statements through them.
 2. Agree transfers the stable approves with counsel, then build them.
 3. Price cards and bank transfers with the intermediary chosen for route B or C.
 4. Check the live site's key exchange, and add Cloudflare in front if needed.

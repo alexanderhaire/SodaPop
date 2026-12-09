@@ -93,6 +93,16 @@ NODE_ENV=production DATABASE_URL=postgres://... ADMIN_EMAIL=you@example.com ADMI
 both. Put it behind HTTPS: in production, sign-in cookies are only sent over
 HTTPS, so the site will not keep you signed in over plain `http://`.
 
+### Data API and MCP server
+
+Both are on by default, read-only and need no settings: `/data/v1/...` for
+programs and `/mcp` for AI assistants (the README lists the addresses). They
+serve the public list only, and each has its own rate limit per address. In
+production the app trusts one proxy in front of it (`TRUST_PROXY_HOPS=1`, right
+for Railway). If there are more, such as Cloudflare in front of Railway, raise
+it, so the limits count real visitors' addresses and the links in answers use
+the public address.
+
 ## Docker
 
 The `Dockerfile` at the top of the repository builds one image with the server
@@ -229,8 +239,10 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 December 2026, in the sandbox this version was built in:
 
-- The full test suite (144 tests) against the in-memory database, and the 69
+- The full test suite (157 tests) against the in-memory database, and the 82
   API tests against Postgres 16.
+- The read-only data API and MCP server, on a running server, with curl and
+  with the official MCP client.
 - The Docker image: it builds, serves the web app and the API, signs an
   administrator in, keeps its data across restarts, runs against Postgres,
   takes over a volume owned by root, fails with a clear message when it cannot

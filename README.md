@@ -52,6 +52,7 @@ understand it, before they can reserve a share.
 | For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
 | For SodaPop staff | Review listings and record the legal route for each, verify stables and members, read the audit log |
 | For everyone | An explainer of racing economics with a worked example, and a plain account of the risks |
+| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs and results, and what a race would pay |
 
 ## Run it
 
@@ -73,6 +74,30 @@ npm start        # serve the production build on port 4000
 
 [docs/deployment.md](docs/deployment.md) covers settings, Docker, hosting,
 backups and password resets.
+
+## Data for programs and AI assistants
+
+Both are read-only and need no account. They serve exactly what the public
+pages serve: horses on the public list. Listings by invitation, listings not
+yet approved, the books and anything about members never come through them,
+and neither can reserve, buy or sell shares.
+
+**Data API**, for code. Money is in integer cents and percentages in basis
+points (1% = 100). Any site may call it.
+
+```sh
+curl https://<your-site>/data/v1/horses              # shares on offer now (?which=all for every horse)
+curl https://<your-site>/data/v1/horses/soda-pop     # one horse in full, with a year of racing illustrated
+curl "https://<your-site>/data/v1/horses/soda-pop/race-day-payout?purse=60000&finish=1&fieldSize=8"
+```
+
+**MCP server**, for AI assistants, at `https://<your-site>/mcp` (Streamable
+HTTP). Tools: `list_horses`, `get_horse` and `race_day_payout`, answering in
+plain words with the same figures as structured data. Add it to an assistant
+as a remote MCP server using that address.
+
+Each allows 900 (data API) or 600 (MCP) requests per address per 15 minutes.
+Version 1 may still change before launch.
 
 ## Layout
 
