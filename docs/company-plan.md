@@ -37,7 +37,9 @@ The earlier prototype was a Solana token launchpad with a bonding curve. That di
   crowdfunding and investment services (section 6).
 
 The two companies that do this at scale, MyRacehorse and Commonwealth, both sell ordinary interests in one legal
-entity per horse under a securities exemption, through a registered intermediary. This plan follows them.
+entity per horse under a securities exemption, through a registered intermediary. This plan follows them, and since
+9 December 2026 it also aims at a real market in those interests, through a registered trading system rather than
+tokens (section 12).
 
 **Decide, with counsel:** if any tokens from the prototype were ever sold or given to other people, ask whether
 those were unregistered offerings and whether anything has to be unwound before launch.
@@ -140,9 +142,11 @@ the 1970s (regulation.md, section 3a). The question is which exemption to use an
 | **B. Regulation D, Rule 506(c)**, one LLC per horse | Accredited members only, each verified | Fastest public route. No SEC review. Advertising allowed. The platform must avoid transaction-based fees or use a broker-dealer. | A verification provider for accreditation; e-signature of the subscription documents. The eligibility rule (`reg_d_506c` needs verified accreditation) is already enforced. |
 | **C. Regulation Crowdfunding**, one LLC per horse, through a rented broker of record or funding portal | Everyone, within annual limits for non-accredited members | Comparable platforms report two to four weeks per offering. $5 million a year per issuer group. One-year resale lock. Off-platform advertising limited to a notice of terms. | Checkout and escrow through the intermediary, per-member investment limits, Form C data export. |
 | **D. No-profit racing club** | Anyone | No securities filing, on the Churchill Downs Racing Club model: fixed dues, no share of profit | A membership product without shares or payouts. It cannot be sold as ownership of earnings. |
+| **E. Regulation A, Tier 2**, a series LLC with one series per horse (MyRacehorse's structure) | Everyone. Non-accredited members may put in up to 10% of their income or net worth | Slowest and costliest to start: audited financial statements, an SEC review of months (some over a year), tens of thousands of dollars per amendment. Up to $75 million a year. The only route whose shares can trade from the first day | The yearly limit for non-accredited members, a link to the trading venue (ownership, limit and licence checks, pauses around races), reports of insiders' trades (section 12) |
 
-Not realistic for a first year: Regulation A (months of SEC review, audited financials) and any freely tradeable
-token.
+Regulation A is slow to start, but it is the route for horses meant to trade: its shares are not locked, and a
+registered trading system can list them at once (regulation.md, sections 3 and 10; section 12 here). A freely
+tradeable token remains off the table (regulation.md, section 4).
 
 **Listings by invitation.** A stable can keep a listing off every public page. It is then reached only through a link
 the stable hands out, link previews show nothing about it, and only people who came through the link can reserve.
@@ -157,11 +161,13 @@ them) is a question for counsel on each offering.
 
 1. **Now:** route A with the first two or three stables, on horses whose partners already exist, each listed by
    invitation. This proves the bookkeeping with real condition books and real bills, and costs nothing in legal fees.
-2. **In parallel:** engage securities counsel with racing experience and choose between B and C for the first public
-   offerings. B is faster and narrower. C is what both comparables use and reaches everyone.
-3. **First public offerings:** two or three horses on the chosen route, with standard documents.
-4. **Later:** consider registering SodaPop's own funding portal (Commonwealth's path) once volume justifies it, and a
-   partner for resales after the one-year lock.
+2. **In parallel:** engage securities counsel with racing experience. Start a Regulation A Tier 2 offering statement
+   for a series LLC (route E) for horses meant to trade, because the review takes months, and choose between B and C
+   for the offerings that come before it. B is faster and narrower. C reaches everyone.
+3. **First public offerings:** two or three horses on B or C, with standard documents.
+4. **First traded horses:** once the Tier 2 offering is qualified, list its series with a registered trading partner,
+   under the insider rules in section 12. B and C shares can join after their one-year lock where the venue allows.
+5. **Later:** consider registering SodaPop's own funding portal (Commonwealth's path) once volume justifies it.
 
 ### Racing regulators
 
@@ -228,7 +234,10 @@ Each of these is a decision or a build, in rough order of need.
 | Identity and accreditation checks are set by hand | An administrator changes a member's status after checking documents outside the system | A verification provider |
 | No signed documents | Subscription and operating agreements are uploaded files, not e-signatures | An e-signature provider |
 | No limits for Regulation Crowdfunding | The yearly cap for non-accredited members is not calculated | Build with route C |
-| No transfers between members | A share cannot change hands inside the system | Transfers the stable approves, after counsel defines when they are allowed (section 12) |
+| No trading or transfers | Members cannot sell shares to each other yet | Trading on a registered partner's system for Regulation A shares, and transfers the stable approves for the rest (section 12) |
+| No insider trading windows or trade reports | News first and declared insiders are built; the rules for when insiders may trade are not | Counsel's policy, then a build with the trading venue (section 12) |
+| Limits do not count shares held through a stable | A member could pass a licensing line through a stable that owns part of a horse | Build before any stable sells its own shares (section 12) |
+| No limits for Regulation A | The yearly 10% limit for non-accredited members is not calculated | Build with route E |
 | The stable's share of a sale gain is disclosed, not calculated | The stable posts it by hand at wind-up | A sale entry that works it out |
 | Reservations do not expire | An unpaid reservation holds shares until the stable cancels it or the offering closes | A scheduled job |
 | No tax documents | K-1 or 1099 data is not exported | Build once the tax treatment is chosen |
@@ -248,11 +257,14 @@ Each of these is a decision or a build, in rough order of need.
 - [ ] Decide the legal route for the first public offerings (section 5).
 - [ ] Decide the fee model for launch (section 4).
 - [ ] Terms of use, privacy policy and the standard offering documents, written by counsel.
+- [ ] An insider trading policy, written by counsel (section 12).
 
 **Partners** (the names are the ones the comparables' filings mention, as examples only)
 
 - [ ] Broker of record or funding portal for route C (MyRacehorse uses Dalmore Group).
 - [ ] Escrow (Commonwealth uses North Capital).
+- [ ] A broker-dealer that runs an alternative trading system, for Regulation A shares (Rialto is one; section 12).
+- [ ] Stripe's approval, for calls for money and payouts after closing (section 12).
 - [ ] Identity and accreditation verification.
 - [ ] Transactional email.
 - [ ] An accredited aftercare organisation to work with.
@@ -285,137 +297,193 @@ From the research, in the order they block decisions:
 6. Which members need a racing licence in each launch state, especially New York, California and Florida?
 7. Does holding reserves and paying out purses trigger state money-transmitter licensing?
 8. Corporation or partnership tax treatment for each horse LLC?
-9. After the one-year lock, can resales run through a registered trading partner, and under which state rules?
+9. Which states allow resales of Tier 2 shares on an alternative trading system, and can the venue limit buyers to
+   those states? After the one-year lock, can Regulation D and Crowdfunding shares trade there too?
 10. Can SodaPop record transfers between members that the stable approves, without registering, if it takes no fee
-    on them? Do the 1990s "passive bulletin board" no-action letters still allow a notice board (section 12)?
+    on them?
 11. Does one LLC owning several horses outright raise anything a single-horse offering does not? Could a read-only
     MCP server, or an AI assistant using it, be treated as giving advice?
 12. Which Florida licence does a part-owner of a horse need, and may a member who holds the owner's licence be allowed
     above the line in that state?
+13. Once a horse's shares trade, must its series use a registered transfer agent, and does it keep the conditional
+    exemption from registering under the Exchange Act as its number of holders grows?
+14. May the managing stable, the trainer, the vet and the rider trade a horse's shares, under what insider policy
+    (trading windows, public reports of their trades, the stable's advance notice of sales)? Do any launch state's
+    racing rules bar a jockey, a vet or a racing official from owning part of a horse they ride, treat or judge?
+15. Can a stable sell shares in itself while it holds minority stakes in horse LLCs, and how do shares held through
+    a stable count against the racing licence lines?
+16. May SodaPop be paid by the trading venue at all, and how, without registering as a broker-dealer?
 
 ## 11. Recheck first
 
 Three things were moving when this was written (see the end of `docs/research/regulation.md`): the Supreme Court's
 handling of the HISA petition, the lapse of the CLARITY Act on 3 January 2027, and possible amendments to Regulation
-Crowdfunding. None changes the recommended sequence, but each can change a detail.
+Crowdfunding. None changes the recommended sequence, but each can change a detail. Add a fourth for the market: the
+SEC's request for comment on its September 2026 exemption (section 12), whose outcome could open it to shares like
+SodaPop's.
 
-## 12. Trading, crypto, MCP and shares in a stable: ideas weighed
+## 12. A real market, and the founder's other ideas
 
-On 9 December 2026 the founder asked about members trading shares with each other (an automated market maker with
-liquidity providers, with volatility doing the work of price discovery), taking credit cards and crypto, keeping
-money in USDC, post-quantum encryption, an MCP server for traders, a trading engine written in C++ or Rust for very
-low latency, and shares in a stable as well as in single horses. This section gives a recommendation on each.
+On 9 December 2026 the founder asked about members trading shares with each other, taking credit cards and crypto,
+keeping money in USDC, post-quantum encryption, an MCP server for traders, a fast trading engine, and shares in a
+stable. A first version of this section advised holding trading back. The founder's answer was that trading and
+speculation are the point: people should be able to buy and sell shares in a horse as its prospects change, a
+trainer who may own a horse should be able to trade it, and people should be able to buy into a stable. This version
+aims at a real market from the start, built so that it is lawful and fair.
 
-Facts with a section number come from `docs/research/regulation.md`. Facts marked † are general knowledge that was
-not rechecked against a primary source for this plan. Check them before relying on them.
+Facts with a section number come from `docs/research/regulation.md`; section 10 there holds the ones gathered for
+this version. Facts marked † are general knowledge that was not rechecked against a primary source for this plan.
+Check them before relying on them.
 
 ### The short answer
 
 | Idea | Recommendation |
 |---|---|
-| Members selling shares to each other | Yes, in stages: transfers the stable approves first, then resale windows through a registered trading partner once the one-year lock ends |
-| An automated market maker, liquidity pools, tokens | No |
-| A trading engine in C++ or Rust | Not needed |
-| An MCP server | Yes, read-only. Built, with a data API for programs |
-| Market makers and liquidity providers | Not the way to an efficient market here. Information for everyone at once, and periodic auctions |
-| Credit cards | Only through the intermediary that runs the offering, for smaller amounts, with the fee shown |
-| Paying in USDC | Not at launch. Later, only through a processor that pays the horse's account in dollars |
-| Keeping money in USDC | No. Bills and purses are in dollars |
+| A real market in shares | Yes. Offer horses meant to trade under Regulation A Tier 2, whose shares can be resold at once, and trade them on a registered broker-dealer's alternative trading system |
+| SodaPop running the market itself | Only if SodaPop registers as a broker-dealer and its system as an alternative trading system. Never an unregistered market with real money |
+| Trainers, stables and others close to a horse trading | Yes, under insider rules: news to everyone first and insiders' holdings shown (both built), then trading windows and public reports of insiders' trades |
+| Market makers and liquidity providers | Through the trading venue, registered as dealers where the law requires. Ask the SEC to extend its September 2026 exemption to shares like these |
+| A news board | Built: every stable's news, at the same moment, on the site, through the data API and through the MCP server |
+| An MCP server and data API | Built, read-only |
+| A trading engine in C++ or Rust | The venue's job, not SodaPop's |
+| Stripe | Yes, with Connect, for the money that moves after an offering closes, once Stripe approves the business. Money for offerings and trades goes through the broker-dealer |
+| USDC | Payouts in USDC through Stripe for owners who want them, once Stripe opens that to platforms like SodaPop. Bills, purses and the books stay in dollars |
+| Credit cards | Through the broker-dealer or Stripe, for smaller amounts, with the fee shown |
 | Post-quantum encryption | Yes, on the connection between the browser and the site. Nothing changes in the app's own code |
-| Shares in a stable | Yes, as one offering of several horses owned by one LLC. Not shares in the stable's business, and not a fund of other horse LLCs |
-| Members above a state's licensing line | Only members who hold the owner's licence, recorded and checked |
+| A stable keeping part of a horse | Works today |
+| Shares in a stable | Later, as the stable's own offering, with licence limits counted through the stable and an Investment Company Act check |
+| Members above a state's licensing line | Built: a licence helper, and a higher limit for members whose licences SodaPop has checked |
 
-### Trading between members
+### Why build a market, and what makes it fair
 
-What members need is a way out before the horse is sold or retired, at a fair price. That is worth building. A
-market that runs all day is not the way to give it:
+The founder's case is that the value is in being able to buy and sell. A share that can only be held until the
+horse is sold or retired is a few years of bills and the odd purse. A share that can be sold when the horse wins, or
+bought when it looks to be coming right, is something people will want to own, and a market gives every owner a way
+out before the end.
 
-- **It is an exchange.** Shares in a horse's LLC are securities, in token form or not (sections 3a and 4). A system
-  that brings buyers and sellers of securities together is an exchange or an alternative trading system, and an
-  alternative trading system must register as a broker-dealer (section 3d). Running one without registering would
-  put SodaPop, its stables and its members where Game of Silks ended up: its NFTs tied to racehorses' earnings
-  collapsed, and a class action alleges they were unregistered securities (section 1).
-- **Resales are locked for a year.** Regulation Crowdfunding shares cannot be resold for a year except to the issuer,
-  accredited buyers or family, and Regulation D shares of a company like a horse's LLC have a one-year holding
-  period (section 3d).
-- **Inside information.** The trainer, the vet, the stable and the jockey know how a horse is training days before
-  anyone else. In a market that moves on news, they would be trading against members who do not know. Trading a
-  security on material information others do not have is fraud under the securities laws†, so either the people
-  closest to the horse are kept out, or the market is unfair. And a market where someone gains when a horse loses or
-  breaks down gives that person a reason to want it, which racing spends a great deal of effort preventing.
-- **Volatility is not price discovery here.** A horse has 100 to 1,000 shares and only a handful of members who
-  would trade on a given day. Prices in a market that thin are set by a few people and move on rumour. What a horse
-  is worth changes when it races, gets hurt or is sold, every few weeks, and SodaPop already publishes those facts.
-  Liquidity providers in an automated market maker lose money to whoever knows more than they do. With the stable
-  able to trade, nobody sensible would provide that liquidity.
+Three facts shape how to build it:
 
-**What to build, in order**, each once counsel agrees:
+- **Shares in a horse's LLC are securities** (section 3a), so a market in them must be run by a registered party. An
+  alternative trading system must register as a broker-dealer (section 3d). The SEC charged EtherDelta's founder
+  personally for running an unregistered exchange (section 10), trades made through one can be voided in court†,
+  and Game of Silks, whose NFTs were tied to racehorses' earnings, faces a class action alleging they were
+  unregistered securities (section 1). An unregistered market ends a company rather than costing it a fine.
+- **Most routes lock shares for a year.** Regulation Crowdfunding and Regulation D shares cannot be resold freely
+  for a year (section 3d). Regulation A shares can (section 10).
+- **People close to a horse know first.** The trainer, the stable, the vet and the rider know how a horse is training
+  days before anyone else. That is no reason to bar them: an owner-trainer is normal in racing, and company directors
+  own and trade their own company's stock. It is a reason for rules of the kind public companies live by. Trading a
+  security on material information others do not have is fraud under the securities laws†.
 
-1. **Transfers the stable approves.** A member who has found a buyer, such as family or another member, asks to
-   transfer. The stable consents as manager under the operating agreement (MyRacehorse's interests transfer only with
-   the manager's consent and a right of first refusal, section 1). SodaPop checks the buyer the way it checks a
-   reservation (identity, accredited status where the route requires it, the per-member limit, the one-year lock) and
-   moves the shares in the books. The price is between the two members. No money passes through SodaPop and SodaPop
-   takes no fee on the transfer. This closes the "no transfers" gap in section 8.
-2. **A notice board after the lock.** Members post that they would sell or buy shares in a horse. SodaPop matches
-   nothing and touches no money, and an agreed sale then goes through step 1. The SEC let issuers run "passive
-   bulletin boards" on conditions like these in no-action letters from the 1990s†. Counsel should confirm they still
-   fit.
-3. **Resale windows through a registered trading partner.** Once there is enough interest, a broker-dealer that runs
-   an alternative trading system holds a resale window, for example once a month. Members say what they would buy or
-   sell and at what price, and everything is matched at one price when the window closes. One price per window treats
-   every member alike, and it is the honest price signal the volatility idea is reaching for. This is question 9 in
-   section 10.
+### The route: Regulation A Tier 2 and a registered trading system
 
-Not on the list: a market SodaPop runs itself, an automated market maker, tokens, selling short, borrowing to buy
-shares, or bets on races (wagering is licensed separately†).
+**The offering.** Regulation A Tier 2 allows up to $75 million a year, needs audited financial statements, and limits
+what each non-accredited member may put in to 10% of their income or net worth (section 3). Its shares are not
+locked (section 10). It is slow and costly to start: SEC review takes months, some reviews over a year, and each
+amendment costs tens of thousands of dollars (section 3). MyRacehorse shows the shape that keeps the cost down: one
+series LLC, one Tier 2 offering statement, and a series per horse (section 1), each new horse added by amending the
+statement†. Its later 2026
+filing names Rialto as broker-dealer of record (section 10). Commonwealth used Regulation A from 2019 to 2023 and
+moved to Regulation Crowdfunding because Regulation A took months (section 1); that is the trade-off. Once
+qualified, a Tier 2 issuer files annual, half-yearly and event reports†.
+
+**The market.** A registered broker-dealer that runs an alternative trading system lists each horse's series and
+matches buyers and sellers. Rialto is one. It says Regulation A shares can trade on its system at once, though its
+secondary business was small in 2023 (section 10). SodaPop's part:
+
+- the record of who owns what, kept in step with the venue (whether a registered transfer agent is needed is
+  question 13 for counsel);
+- the news board, the insider declarations and the books, which every trader reads at the same moment;
+- the checks that do not go away when shares change hands: each buyer's per-member limit and licences, and the
+  insider rules below;
+- no share of trading fees. A fee that depends on trades is the mark of a broker, which must register†.
+
+**State rules on resales.** An SEC advisory committee recommended taking resales of Tier 2 shares out of state
+rules, and the SEC has not acted (section 10). The venue may have to limit buyers to states that allow the resale.
+Question 9 for counsel.
+
+**Around races and news.** Value moves on race days and on news, not by the microsecond. Two rules for the venue
+make that fair: trading in a horse pauses from post time until the result is official and posted on the board, then
+reopens with an auction at one price; and it pauses when the stable says news is coming, such as a vet's
+examination or an offer for the horse, until the news is posted.
+
+**Horses offered other ways.** Shares sold under Regulation D, Regulation Crowdfunding or by invitation would change
+hands by transfers the stable approves, still to build: a member who has found a buyer asks, the stable consents as
+manager, SodaPop checks the buyer as it checks a reservation and moves the shares in the books, and no money passes
+through SodaPop. After the one-year lock they can trade on the venue where its rules allow.
+
+### Insider rules
+
+Built on 9 December 2026:
+
+1. **News goes to everyone at once.** Everything a stable posts about a horse on the public list appears on its page,
+   on the news board, in the data API and through the MCP server at the same moment, timed to the microsecond. Only a
+   note for owners, such as a farm visit or a meeting, can be kept to owners; the posting form allows nothing else.
+2. **Insiders are declared and counted.** When members reserve, they say whether they work with the horse and how.
+   The horse's page shows how much of it the managing stable, each group (the trainer's side, the stable's staff, the
+   vet, riders, others) and SodaPop staff hold, how many people are in each group and since when, without names. The
+   stable sees each owner's answer in its owner list and export.
+
+To build with the venue, once counsel has written the policy:
+
+3. **Trading windows for insiders.** Insiders trade only when no news is pending: not between the stable learning
+   something and posting it, and not from a horse's entry until its result is posted. Public companies run windows
+   like these†; the details are for counsel.
+4. **Insiders' trades reported publicly**, within a business day, on the horse's page and the board: which group,
+   bought or sold, how many shares, at what price, without names. Directors and large holders of registered companies
+   report their trades within two business days†.
+5. **The stable announces its own sales in advance.** A stable selling part of its share in a horse posts the plan
+   before selling, so a large seller who knows the horse best surprises nobody.
+6. **SodaPop watches for trades just before news**, using the board's timestamps. The terms of use and each operating
+   agreement forbid trading on news that has not been posted.
+
+Racing rules may limit who can own part of a horse at all, such as a jockey who rides it or a racing official. That
+is question 14 for counsel.
+
+### Market makers, liquidity providers and the September 2026 exemption
+
+On 17 September 2026 the SEC exempted permissioned venues for tokenized exchange-listed stock from registering as
+exchanges, and liquidity providers on them from registering as dealers, until 2031, automated market makers and
+liquidity pools included. It asked for public comment (section 10). Horse shares are not exchange-listed, so the
+exemption does not reach them. SodaPop could comment asking the SEC to extend it to Regulation A Tier 2 shares traded
+on a registered alternative trading system. Until then, market makers trade through the venue like anyone else,
+registered as dealers where the law requires†, with the news board and the data API as their feed.
 
 ### Speed and the trading engine
 
-Speed is not what this market needs. Value changes on race days, not in microseconds, and a periodic window matched
-at one price is the fairer design. When there is a market, the registered partner does the matching. SodaPop's part
-is the record and the checks, which the current TypeScript and Postgres stack does well. WebSockets are a way to push
-live changes to the browser, not a language, and Node handles them. They are worth adding when there is something
-live to show, such as results on race day or a resale window closing. Revisit the engine only if SodaPop itself ever
-becomes a registered venue with real volume.
+The venue runs the matching engine, so SodaPop needs no engine in C++ or Rust. SodaPop's speed is in the news: it
+reaches everyone at once, and programs can poll the board every few seconds (`/data/v1/news`, cached for at most five
+seconds) or ask through the MCP server (`get_news`). A live push over WebSockets is worth adding once the venue's
+market is running, for results on race day and news as it is posted.
 
-### An MCP server
+### An MCP server and data API
 
-Worth having, read-only. An MCP server lets a member, or the member's AI assistant, ask SodaPop directly: which horses
-are open, what a share costs and what the bills come to, how a horse has run, and what a race would pay each share.
-It fits the promise of open books and it is lawful today. Two limits: it answers with facts, not advice on what to
-buy or sell (advice is regulated†), and it does not buy, sell or move money. It changes nothing about how much anyone
-may own: every reservation, however it arrives, goes through the same per-member check.
+Built on 9 December 2026, read-only and limited to the public list (see the README): the horses, their terms, costs,
+results and insiders, the news board, and what a race would pay. The MCP server is for AI assistants; the data API is
+for programs, which is what quantitative traders use. Both answer with facts, not advice on what to buy or sell
+(advice is regulated†), and neither buys, sells or moves money. A member's own holdings and statements through either
+need a sign-in for programs (API keys or OAuth), which comes next.
 
-**Built on 9 December 2026**, with a public data API beside it, both read-only and limited to the public list (see
-the README). The MCP server is for AI assistants; the data API is for people who model horses in code, which is
-what quantitative traders use. A member's own holdings and statements through either need a sign-in method for
-programs (API keys or OAuth) and come next.
+### Stripe, cards and USDC
 
-**Market makers and liquidity providers.** Programs that quote both sides of a market need an API with live prices
-and order entry, not an MCP server, and that belongs to the registered venue that runs resale windows. They will not
-make this market efficient. A business that buys and sells securities for its own account must register as a
-dealer†. Holding stock in a horse would take it past the ownership limits in the next subsection. And it would be
-quoting against the trainer and the stable, who know first when a horse is off its feed, so it would quote very
-wide or not at all. What makes a market like this efficient is information released to everyone at the same moment,
-which SodaPop already does with results, bills and updates, and periodic auctions that bring every buyer and seller
-together at one price.
+**Stripe** fits the money that moves after an offering closes: calls for more money from owners, and payouts of purses
+and sale proceeds to them. With Stripe Connect, Stripe holds and moves the money for a marketplace, which is how
+marketplaces avoid holding customers' money themselves†. Two catches. Stripe must approve the business first, because
+investment and crowdfunding services are on its restricted list (section 6). And money for an offering, or for a
+trade, goes through the broker-dealer and its escrow, not through SodaPop's Stripe account.
 
-### Cards and crypto
+**USDC.** Stripe can hold a business's balance in USDC, and is trialling USDC payouts for Connect platforms: the
+platform's balance stays in dollars, Stripe converts, and for now payouts go only to individuals and sole proprietors
+in supported countries (section 10). That is the clean way to pay owners who want USDC: they choose it, Stripe
+converts, and the books stay in dollars. Bills and purses stay in dollars because trainers, vets, farriers and tracks
+bill in dollars and purses are paid by the horsemen's bookkeeper to the licensed owner of record (section 5). Holding
+members' USDC itself, or moving it between them, would make SodaPop a money transmitter, licensed state by state
+(section 6). USDC has also traded below a dollar, at about 87 cents over a weekend in March 2023 while part of its
+reserves sat in the failed Silicon Valley Bank†, and its issuer can freeze addresses†.
 
-**Cards.** Possible, through the broker of record or funding portal that runs an offering, for smaller amounts.
-Processors such as Stripe treat investment and crowdfunding services as restricted and must approve them first
-(section 6). Card fees run to about 3% of the amount†, which someone has to pay and the offering documents have to
-disclose. And a member can dispute a card payment for months afterwards†, by which time the money may have been
-spent on the horse. Bank transfers cost far less† and should be the default.
-
-**USDC.** Every bill a horse runs up is in dollars, and so is every purse: trainers, vets, farriers and tracks bill
-in dollars, and purses are paid by the horsemen's bookkeeper to the licensed owner of record (section 5). Taking or
-keeping money in USDC would add a conversion each way. Holding members' USDC, or moving it between them, would make
-SodaPop a money transmitter, licensed state by state (section 6). USDC has also traded below a dollar: in March 2023
-it fell to about 87 cents over a weekend while part of its reserves sat in the failed Silicon Valley Bank†, and its
-issuer can freeze addresses†. If members ask to pay in USDC, the clean way is a processor, approved for this kind of
-business, that accepts it and pays the horse's account in dollars on arrival†. The books stay in dollars either way.
+**Cards.** Through the broker-dealer or Stripe, for smaller amounts. Card fees run to about 3% of the amount†, the
+offering documents must say who pays them, and a member can dispute a card payment for months afterwards†, by which
+time the money may have been spent on the horse. Bank transfers cost far less† and should be the default.
 
 ### Post-quantum encryption
 
@@ -434,42 +502,58 @@ image (22.24) is built with OpenSSL 3.5, which supports ML-KEM for connections t
 9 December 2026). One tension to note: USDC moves on blockchains whose signatures are not post-quantum†, so
 "post-quantum" and "everything in USDC" pull in opposite directions.
 
-### Shares in a stable
+### A stable's part of a horse, and shares in a stable
 
-This can mean two quite different things:
+**A stable keeping part of a horse works today.** A listing says how many shares the stable keeps. At closing they
+become the stable's holding, and the horse's page shows them under insiders. A stable keeping 40% of a horse is
+ordinary.
 
-- **One offering of several horses (recommended).** One LLC owns a string of horses outright, say three to six, and
-  members buy shares in the string. One poor horse matters less, which suits first-time owners: roughly nine horses
-  in ten do not earn back what they cost to keep (`docs/research/racing-economics.md`, section 6). The LLC should own
-  the horses themselves. An LLC holding shares in other horse LLCs instead could be an "investment company", and so
-  unable to use Regulation Crowdfunding (question 3 in section 10). The software keeps one horse's books per offering
-  today. An offering of several horses needs one set of books across them, with races and bills kept per horse:
-  roughly a few weeks of work.
-- **Shares in the stable's business** (its training or management company). That is an ordinary company raising
-  money, with its own disclosure rules, and a platform hosting it is acting as a funding portal or broker again. Not
-  for the first year.
+**Members buying into the stable itself** is the stable raising money for its own business, with its own offering and
+disclosures, and its shares could trade on the same venue. Two checks come first:
+
+- **Licence limits count through the stable.** Owning 25% of a stable that holds 40% of a horse is owning 10% of the
+  horse, Florida's line; 12.5% of that stable reaches the 5% line of Kentucky and HISA (section 5). The limit check
+  must add what a member owns through a stable to what they own directly. To build before any stable sells its own
+  shares.
+- **The Investment Company Act.** A company in the business of holding securities whose securities make up more than
+  40% of its assets can be an investment company†. Shares in other horse LLCs are securities, so a stable whose main
+  assets are minority stakes in horse LLCs could fall in. Owning the horses directly, or more than half of each
+  horse's LLC, avoids that†. MyRacehorse's filings rest on its horses not being securities (section 10). Questions 3
+  and 15 for counsel.
+
+**One offering of several horses** remains a good product for first-time owners: one LLC owns a string of three to
+six horses outright and members buy shares in the string. One poor horse matters less, and roughly nine horses in ten
+do not earn back what they cost to keep (`docs/research/racing-economics.md`, section 6). The software keeps one
+horse's books per offering today. A string needs one set of books across them, with races and bills kept per horse:
+a few weeks of work.
 
 ### Members above a state's licensing line
 
-Using SodaPop through an MCP server, or any other way, does not change what a member may own. Each listing has a
-per-member limit, set at review just under the licensing line of the state where the horse races, and every
-reservation is checked against it. The lines differ by state. Kentucky and HISA draw theirs at 5% (section 5).
-Florida's rule draws it at 10% for people holding part of a business that holds a pari-mutuel licence: each needs
-their own professional licence, with fingerprints and an $80 fee for three years (Florida Administrative Code rule
-75-5.001(3)(c), read 9 December 2026). The Florida pages do not say which licence a part-owner of a horse needs; ask
-counsel or the Division of Pari-Mutuel Wagering.
-
-A member who wants more than the line allows should be able to have it once they hold the licence: record the
-licence and its state against the member, have staff check it, and raise that member's limit for horses racing in
-that state. A small feature, and a useful one for serious owners.
+Built on 9 December 2026. Each listing has a per-member limit, set at review just under the licensing line of the
+state where the horse races, and every reservation is checked against it, however it arrives. Kentucky's and HISA's
+lines are 5% and Florida's is 10% (section 5). A stable can allow a higher limit to members who hold the licences the
+horse needs. A member works through the steps for their state on the site, sends the licence number, and staff check
+it. The higher limit then applies until the licence expires. The Florida pages do not say which licence a part-owner
+of a horse needs; that is question 12 for counsel.
 
 ### Recommended next steps
 
-1. ~~Build the read-only MCP server.~~ Done, with a read-only data API (9 December 2026). Next: a sign-in for
-   programs, so members can read their own holdings and statements through them.
-2. Agree transfers the stable approves with counsel, then build them.
-3. Price cards and bank transfers with the intermediary chosen for route B or C.
-4. Check the live site's key exchange, and add Cloudflare in front if needed.
-5. Design the offering of several horses with counsel and the CPA: the entity, the tax treatment and the books.
-6. Leave tokens, automated market makers, a USDC reserve and a low-latency engine aside unless the law changes, and
-   recheck when it does.
+1. ~~The news board and insider declarations, the licence helper, and the read-only MCP server and data API.~~ Done,
+   9 December 2026.
+2. With counsel, choose the route for horses meant to trade (Regulation A Tier 2 through a series LLC) and start the
+   offering statement early: the review takes months.
+3. Talk to broker-dealers that run alternative trading systems, Rialto among them, about listing horse series,
+   checking buyers' limits and licences with SodaPop, pauses around races and news, and fees.
+4. Have counsel write the insider policy (trading windows, reports of insiders' trades, a stable's advance notice of
+   sales), then build the parts the venue does not.
+5. Comment to the SEC asking that its September 2026 exemption extend to Regulation A shares on registered trading
+   systems.
+6. Apply to Stripe for approval, and ask about the stablecoin payouts preview.
+7. Agree with counsel when the stable may approve a transfer, for horses that will not trade, then build transfers.
+8. Before any stable sells its own shares: counsel on the Investment Company Act, then count holdings through a stable
+   in the limit check.
+9. A sign-in for programs, so members can read their own holdings and statements through the data API and the MCP
+   server.
+10. Check the live site's key exchange, and add Cloudflare in front if needed.
+11. Leave aside an unregistered market, tokens outside an exemption, and a USDC reserve, and recheck when the law
+    changes.
