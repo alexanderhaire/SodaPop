@@ -24,6 +24,7 @@ import {
 import { createUser, findUserById, type AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one } from "../db/index.ts";
+import { resolveOffering } from "../offerings/read.ts";
 import { setState, getState } from "../platform.ts";
 import { setStableVerification } from "../services/admin.ts";
 import { addLedgerEntry, declareDistribution, markDistributionPaid, recordRace } from "../services/books.ts";
@@ -153,16 +154,22 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   const goLive = async (
     manager: AuthUser,
     offeringId: string,
-    review: { securitiesPath: "reg_cf" | "reg_d_506c"; licensingThresholdBps: number | null },
+    review: { securitiesPath: "reg_cf" | "reg_d_506c" | "reg_d_506b"; licensingThresholdBps: number | null },
   ) => {
     await submitListing(ctx, manager, offeringId);
     await reviewOffering(ctx, admin, offeringId, {
       decision: "approve",
       notes: null,
       securitiesPath: review.securitiesPath,
-      investorEligibility: review.securitiesPath === "reg_d_506c" ? "accredited_only" : "all",
+      investorEligibility: review.securitiesPath === "reg_cf" ? "all" : "accredited_only",
       licensingThresholdBps: review.licensingThresholdBps,
     });
+  };
+
+  /** What happens when a signed-in member opens the invitation link the stable sent them. */
+  const openInvitation = async (member: AuthUser, offeringId: string) => {
+    const offering = await one(db, "SELECT invite_code FROM offerings WHERE id = $1", [offeringId]);
+    await resolveOffering(db, { id: offeringId }, member, offering?.invite_code);
   };
 
   const buy = async (member: AuthUser, manager: AuthUser, offeringId: string, units: number, pay = true) => {
@@ -644,6 +651,68 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     }),
   );
   await submitListing(ctx, luis, gingerSnap.id);
+
+  // --- 6. Birch Beer: by invitation, for people the stable already knows -----------------
+  const birchBeer = await createListing(ctx, luis, {
+    ...listingInput({
+      stableId: rootBeer.id,
+      jurisdiction: "us-ny",
+      tier: "mid",
+      insuredValueCents: dollars(25_000),
+      horse: {
+        name: "Birch Beer",
+        breed: "thoroughbred",
+        sex: "gelding",
+        color: "Bay",
+        foaledYear: new Date().getUTCFullYear() - 4,
+        sire: "Silver Birch",
+        dam: "Small Batch",
+        damSire: "Copper Kettle",
+        registrationNumber: null,
+        trainerName: "Imani Okafor",
+        trainerBase: "Aqueduct, Ozone Park, New York",
+        status: "racing",
+        story:
+          "A four-year-old gelding claimed for $25,000 at Aqueduct for a group of the stable's long-standing clients. Luis is not putting him on the public list: the shares are for people the stable already knows, who get the link from him directly. Sample data for demonstration.",
+        photoUrl: null,
+        priorStarts: 12,
+        priorWins: 2,
+        priorSeconds: 3,
+        priorThirds: 1,
+        priorEarningsCents: dollars(88_400),
+      },
+      terms: {
+        structure: "prepaid",
+        valuationCents: dollars(25_000),
+        valuationBasis: "Claimed for $25,000 at Aqueduct three weeks ago, and valued at the claiming price.",
+        acquisitionCostCents: dollars(25_000),
+        acquisitionNote: "Claimed at Aqueduct",
+        unitsTotal: 100,
+        unitsRetained: 40,
+        reserveMonths: 9,
+        setupCostsCents: dollars(1_500),
+        minUnitsToClose: 30,
+        maxUnitsPerMember: 10,
+        closesOn: daysFromNow(30),
+        saleCarryBps: 0,
+        perks: "Morning visits to the barn at Aqueduct by arrangement with the trainer.",
+        riskNotes: "He runs in claiming races and can be claimed at any start, which ends the partnership at the claiming price.",
+      },
+      racingAssumptions: {
+        startsPerYear: 9,
+        averagePurseCents: dollars(42_000),
+        fieldSize: 8,
+        finishRatesBps: [1_600, 1_700, 1_400, 1_300, 1_100],
+      },
+    }),
+    audience: "invited",
+  });
+  await addDocument(ctx, luis, birchBeer.id, sampleDocument("Jockey Club registration (sample)", "registration"));
+  await goLive(luis, birchBeer.id, { securitiesPath: "reg_d_506b", licensingThresholdBps: 300 });
+  // Ana opened the link and has paid for her shares. Sam has opened it and not decided yet.
+  await openInvitation(ana, birchBeer.id);
+  await buy(ana, luis, birchBeer.id, 10);
+  await openInvitation(sam, birchBeer.id);
 
   await setState(db, "demo_data", true);
   return true;

@@ -116,6 +116,7 @@ export function toTermsDto(offering: Row): OfferingTermsDto {
 
 export function toComplianceDto(offering: Row): OfferingComplianceDto {
   return {
+    audience: offering.audience,
     securitiesPath: offering.securities_path,
     investorEligibility: offering.investor_eligibility,
     licensingThresholdBps: offering.licensing_threshold_bps ?? null,

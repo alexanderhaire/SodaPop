@@ -2,7 +2,8 @@ import { Router } from "express";
 import type { AppContext } from "../context.ts";
 import { notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
-import { buildOfferingDetail, listPublicOfferings, listStableOfferings, requireVisibleOffering } from "../offerings/read.ts";
+import { INVITE_CODE_PATTERN } from "../lib/security.ts";
+import { buildOfferingDetail, listPublicOfferings, listStableOfferings, resolveOffering } from "../offerings/read.ts";
 import { findStableBySlug } from "../services/listings.ts";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -18,8 +19,10 @@ export function publicRoutes(ctx: AppContext): Router {
   router.get("/offerings/:slug", async (req, res) => {
     const slug = String(req.params.slug);
     if (!SLUG.test(slug)) throw notFound("That horse");
-    const row = await requireVisibleOffering(ctx.db, { slug }, req.user);
-    res.json(await buildOfferingDetail(ctx.db, row, req.user));
+    // A listing by invitation is opened with the code from the stable's link: /horses/<slug>?invite=<code>.
+    const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
+    const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
+    res.json(await buildOfferingDetail(ctx.db, access.row, req.user, access));
   });
 
   router.get("/stables/:slug", async (req, res) => {

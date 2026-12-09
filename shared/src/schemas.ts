@@ -5,12 +5,14 @@
 import { z } from "zod";
 import {
   ACCREDITATION_STATUSES,
+  AUDIENCES,
   BREEDS,
   DOCUMENT_KINDS,
   HORSE_SEXES,
   HORSE_STATUSES,
   INVESTOR_ELIGIBILITY,
   KYC_STATUSES,
+  PATHS_WITHOUT_ADVERTISING,
   RACE_CLASSES,
   RISK_ACKNOWLEDGEMENT_KEYS,
   SECURITIES_PATHS,
@@ -243,6 +245,8 @@ export const offeringTermsInputSchema = z.object({
 export const listingInputSchema = z
   .object({
     stableId: z.uuid(),
+    /** Who can find the listing. Left out, a new listing is public and an existing one keeps what it had. */
+    audience: z.enum(keysOf(AUDIENCES)).optional(),
     horse: horseInputSchema,
     terms: offeringTermsInputSchema,
     costProfile: costProfileSchema,
@@ -313,6 +317,8 @@ export const reviewDecisionSchema = z
     investorEligibility: z.enum(keysOf(INVESTOR_ELIGIBILITY)).optional(),
     licensingThresholdBps: bps().nullable().optional(),
     placementFeeBps: bps(OFFERING_LIMITS.maxPlacementFeeBps).optional(),
+    /** Change who can find the listing. Left out, it stays as the stable set it. */
+    audience: z.enum(keysOf(AUDIENCES)).optional(),
   })
   .superRefine((review, ctx) => {
     if (review.decision === "approve" && (!review.securitiesPath || review.securitiesPath === "undetermined")) {
@@ -320,6 +326,18 @@ export const reviewDecisionSchema = z
         code: "custom",
         path: ["securitiesPath"],
         message: "Choose how this offering is being made before approving it",
+      });
+    }
+    if (
+      review.decision === "approve" &&
+      review.audience === "public" &&
+      review.securitiesPath &&
+      PATHS_WITHOUT_ADVERTISING.includes(review.securitiesPath)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["audience"],
+        message: "An offering on this route may not be advertised, so its listing has to be by invitation",
       });
     }
     if (review.decision === "request_changes" && !review.notes) {

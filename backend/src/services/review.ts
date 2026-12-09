@@ -4,11 +4,12 @@
  * the securities path undetermined or with an unverified stable.
  */
 
-import { unitPrice, type ReviewDecisionInput } from "@sodapop/shared";
+import { PATHS_WITHOUT_ADVERTISING, SECURITIES_PATHS, unitPrice, type Audience, type ReviewDecisionInput } from "@sodapop/shared";
 import type { AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { audit } from "../lib/audit.ts";
 import { conflict } from "../lib/errors.ts";
+import { newInviteCode } from "../lib/security.ts";
 import { toEngineTerms } from "../offerings/mappers.ts";
 import { lockOffering, requireStatus, withEngineErrors } from "./common.ts";
 
@@ -49,11 +50,19 @@ export async function reviewOffering(
         : (input.investorEligibility ?? "all");
     const placementFeeBps = input.placementFeeBps ?? offering.placement_fee_bps;
     const unitPriceCents = withEngineErrors(() => unitPrice({ ...toEngineTerms(offering), placementFeeBps }));
+    // Some routes forbid advertising. A page anyone can open is advertising.
+    const audience: Audience = input.audience ?? offering.audience;
+    if (PATHS_WITHOUT_ADVERTISING.includes(securitiesPath) && audience !== "invited") {
+      throw conflict(
+        `An offering under ${SECURITIES_PATHS[securitiesPath]} may not be advertised. Make the listing by invitation to approve it on that route.`,
+      );
+    }
+    const inviteCode: string | null = audience === "invited" ? (offering.invite_code ?? newInviteCode()) : (offering.invite_code ?? null);
 
     await tx.query(
       `UPDATE offerings
           SET status = 'live', securities_path = $2, investor_eligibility = $3, licensing_threshold_bps = $4,
-              placement_fee_bps = $5, unit_price_cents = $6,
+              placement_fee_bps = $5, unit_price_cents = $6, audience = $9, invite_code = $10,
               reviewed_at = now(), reviewed_by = $7, review_notes = $8, went_live_at = now(), updated_at = now()
         WHERE id = $1`,
       [
@@ -65,6 +74,8 @@ export async function reviewOffering(
         unitPriceCents,
         admin.id,
         input.notes,
+        audience,
+        inviteCode,
       ],
     );
     await audit(tx, {
@@ -72,7 +83,7 @@ export async function reviewOffering(
       action: "review.approve",
       entity: "offering",
       entityId: offeringId,
-      detail: { securitiesPath, investorEligibility, placementFeeBps, unitPriceCents },
+      detail: { securitiesPath, investorEligibility, placementFeeBps, unitPriceCents, audience },
     });
   });
 }

@@ -49,6 +49,20 @@ export function newId(): string {
   return crypto.randomUUID();
 }
 
+/** The secret part of an invitation link. Long enough that it cannot be guessed. */
+export function newInviteCode(): string {
+  return crypto.randomBytes(18).toString("base64url");
+}
+
+export const INVITE_CODE_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** Compare two secrets without leaking, through timing, how much of a guess was right. */
+export function sameSecret(given: string, expected: string): boolean {
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_PATTERN.test(value);

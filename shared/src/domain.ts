@@ -104,6 +104,22 @@ export const SECURITIES_PATHS = {
 } as const;
 export type SecuritiesPath = keyof typeof SECURITIES_PATHS;
 
+/**
+ * Who can find a listing. A listing "by invitation" is left off the public
+ * pages; people reach it through a link the stable sends them, and only they
+ * can reserve shares. It is how a stable brings in partners it already knows,
+ * and the only way an offering that may not be advertised (Rule 506(b)) can
+ * be listed at all.
+ */
+export const AUDIENCES = {
+  public: "On the public list",
+  invited: "By invitation only",
+} as const;
+export type Audience = keyof typeof AUDIENCES;
+
+/** Securities routes that forbid advertising, so the listing must be by invitation. */
+export const PATHS_WITHOUT_ADVERTISING: readonly SecuritiesPath[] = ["reg_d_506b"];
+
 export const INVESTOR_ELIGIBILITY = {
   all: "Open to all members",
   accredited_only: "Accredited investors only",

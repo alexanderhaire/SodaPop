@@ -136,7 +136,7 @@ the 1970s (regulation.md, section 3a). The question is which exemption to use an
 
 | Route | Who can buy | Speed and cost | What the software still needs |
 |---|---|---|---|
-| **A. Books only** for horses that already have partners | Nobody new: no shares are sold | Immediate | Nothing. Use the stable office with the marketplace closed. |
+| **A. Books only** for horses that already have partners | Nobody new: no shares are sold | Immediate | Nothing. The stable lists the horse *by invitation* and sends its partners the link. |
 | **B. Regulation D, Rule 506(c)**, one LLC per horse | Accredited members only, each verified | Fastest public route. No SEC review. Advertising allowed. The platform must avoid transaction-based fees or use a broker-dealer. | A verification provider for accreditation; e-signature of the subscription documents. The eligibility rule (`reg_d_506c` needs verified accreditation) is already enforced. |
 | **C. Regulation Crowdfunding**, one LLC per horse, through a rented broker of record or funding portal | Everyone, within annual limits for non-accredited members | Comparable platforms report two to four weeks per offering. $5 million a year per issuer group. One-year resale lock. Off-platform advertising limited to a notice of terms. | Checkout and escrow through the intermediary, per-member investment limits, Form C data export. |
 | **D. No-profit racing club** | Anyone | No securities filing, on the Churchill Downs Racing Club model: fixed dues, no share of profit | A membership product without shares or payouts. It cannot be sold as ownership of earnings. |
@@ -144,10 +144,19 @@ the 1970s (regulation.md, section 3a). The question is which exemption to use an
 Not realistic for a first year: Regulation A (months of SEC review, audited financials) and any freely tradeable
 token.
 
+**Listings by invitation.** A stable can keep a listing off every public page. It is then reached only through a link
+the stable hands out, link previews show nothing about it, and only people who came through the link can reserve.
+This is how route A works in the software. It is also the only form in which the software will approve an offering
+under Rule 506(b), the traditional private placement among people the stable already knows, because that rule bars
+general solicitation (regulation.md, section 3) and a page anyone can open is solicitation. The software enforces
+the two things it can: no public page, and accredited status on the member's account. Whether a given group of
+invitees fits the rule (existing relationships, the limits on non-accredited buyers, what has to be disclosed to
+them) is a question for counsel on each offering.
+
 **Recommended sequence, to confirm with counsel:**
 
-1. **Now:** route A with the first two or three stables, on horses whose partners already exist. This proves the
-   bookkeeping with real condition books and real bills, and costs nothing in legal fees.
+1. **Now:** route A with the first two or three stables, on horses whose partners already exist, each listed by
+   invitation. This proves the bookkeeping with real condition books and real bills, and costs nothing in legal fees.
 2. **In parallel:** engage securities counsel with racing experience and choose between B and C for the first public
    offerings. B is faster and narrower. C is what both comparables use and reaches everyone.
 3. **First public offerings:** two or three horses on the chosen route, with standard documents.

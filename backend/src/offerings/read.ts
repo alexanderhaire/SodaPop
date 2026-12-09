@@ -3,6 +3,7 @@
  *
  * What a viewer sees depends on who they are:
  *   - anyone        public facts about a live, active or wound-up offering
+ *                   (for a listing by invitation: anyone the stable gave its link to)
  *   - an owner      also the horse's books, deduction lines and owners-only posts
  *   - the manager   everything, including reservations and the cap table
  */
@@ -30,6 +31,7 @@ import type { AuthUser } from "../auth.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { iso } from "../lib/dates.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
+import { sameSecret } from "../lib/security.ts";
 import {
   toCapitalCallDto,
   toCapitalCallLineDto,
@@ -105,14 +107,16 @@ export function canManage(row: Row, user: AuthUser | null | undefined): boolean 
 
 export async function listPublicOfferings(db: Queryable): Promise<OfferingSummaryDto[]> {
   const rows = await db.query(
-    `${OFFERING_SELECT} WHERE o.status IN ('live', 'active', 'wound_up') ${SUMMARY_ORDER}`,
+    `${OFFERING_SELECT} WHERE o.status IN ('live', 'active', 'wound_up') AND o.audience = 'public' ${SUMMARY_ORDER}`,
   );
   return rows.map(toSummaryDto);
 }
 
 export async function listStableOfferings(db: Queryable, stableId: string, publicOnly: boolean): Promise<OfferingSummaryDto[]> {
   const rows = await db.query(
-    `${OFFERING_SELECT} WHERE o.stable_id = $1 ${publicOnly ? "AND o.status IN ('live', 'active', 'wound_up')" : ""} ${SUMMARY_ORDER}`,
+    `${OFFERING_SELECT} WHERE o.stable_id = $1 ${
+      publicOnly ? "AND o.status IN ('live', 'active', 'wound_up') AND o.audience = 'public'" : ""
+    } ${SUMMARY_ORDER}`,
     [stableId],
   );
   return rows.map(toSummaryDto);
@@ -135,17 +139,68 @@ export async function findOfferingRow(db: Queryable, by: { id: string } | { slug
   return one(db, `${OFFERING_SELECT} WHERE h.slug = $1`, [by.slug]);
 }
 
-/** The offering row if this viewer is allowed to know it exists; otherwise a 404. */
+/**
+ * Whether a member has been let in to a listing by invitation: they opened the
+ * stable's link while signed in, or they already hold or have reserved shares.
+ */
+export async function hasInvitation(db: Queryable, offeringId: string, userId: string): Promise<boolean> {
+  const rows = await db.query(
+    `SELECT 1 FROM offering_invites WHERE offering_id = $1 AND user_id = $2
+     UNION ALL
+     SELECT 1 FROM holdings WHERE offering_id = $1 AND user_id = $2 AND units > 0
+     UNION ALL
+     SELECT 1 FROM subscriptions WHERE offering_id = $1 AND user_id = $2 AND status IN ('reserved', 'funded')
+     LIMIT 1`,
+    [offeringId, userId],
+  );
+  return rows.length > 0;
+}
+
+export interface OfferingAccess {
+  row: Row;
+  /** The listing is by invitation and this viewer is one of the invited. */
+  invited: boolean;
+}
+
+/**
+ * The offering if this viewer is allowed to know it exists; otherwise a 404.
+ *
+ * A listing by invitation is shown to its stable, to members already let in,
+ * and to whoever holds the stable's link. A signed-in member who arrives with
+ * the link is remembered, so the link is needed only once.
+ */
+export async function resolveOffering(
+  db: Queryable,
+  by: { id: string } | { slug: string },
+  user: AuthUser | null | undefined,
+  inviteCode?: string | null,
+): Promise<OfferingAccess> {
+  const row = await findOfferingRow(db, by);
+  if (!row) throw notFound("That horse");
+  if (canManage(row, user)) return { row, invited: false };
+  if (!(PUBLIC_STATUSES as readonly string[]).includes(row.status)) throw notFound("That horse");
+  if (row.audience !== "invited") return { row, invited: false };
+
+  if (user && (await hasInvitation(db, row.id, user.id))) return { row, invited: true };
+  if (inviteCode && row.invite_code && sameSecret(inviteCode, row.invite_code)) {
+    if (user) {
+      await db.query(`INSERT INTO offering_invites (offering_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [
+        row.id,
+        user.id,
+      ]);
+    }
+    return { row, invited: true };
+  }
+  throw notFound("That horse");
+}
+
+/** As resolveOffering, for callers with no invitation link to offer. */
 export async function requireVisibleOffering(
   db: Queryable,
   by: { id: string } | { slug: string },
   user: AuthUser | null | undefined,
 ): Promise<Row> {
-  const row = await findOfferingRow(db, by);
-  if (!row) throw notFound("That horse");
-  const isPublic = (PUBLIC_STATUSES as readonly string[]).includes(row.status);
-  if (!isPublic && !canManage(row, user)) throw notFound("That horse");
-  return row;
+  return (await resolveOffering(db, by, user)).row;
 }
 
 async function viewerStake(db: Queryable, offeringId: string, user: AuthUser | null | undefined) {
@@ -237,6 +292,7 @@ export async function buildOfferingDetail(
   db: Queryable,
   row: Row,
   user: AuthUser | null | undefined,
+  access: { invited: boolean } = { invited: false },
 ): Promise<OfferingDetailDto> {
   const manages = canManage(row, user);
   const stake = await viewerStake(db, row.id, user);
@@ -260,6 +316,7 @@ export async function buildOfferingDetail(
     signedIn: Boolean(user),
     canManage: manages,
     isAdmin: user?.role === "admin",
+    invited: access.invited,
     unitsOwned: stake.unitsOwned,
     unitsReserved: stake.unitsReserved,
   };
@@ -378,13 +435,20 @@ export async function buildManageOffering(db: Queryable, offeringId: string, use
     loadCapitalCalls(db, row.id),
   ]);
   // A manager always sees the books once they exist, whether or not they hold shares personally.
-  return { offering, subscriptions, holders, distributions, capitalCalls };
+  return {
+    offering,
+    inviteCode: row.audience === "invited" ? (row.invite_code ?? null) : null,
+    subscriptions,
+    holders,
+    distributions,
+    capitalCalls,
+  };
 }
 
 // --- member views -------------------------------------------------------------------
 
 export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<PortfolioDto> {
-  const [offeringRows, holdingRows, paidIn, calls, distributions, balances, reservationRows] = await Promise.all([
+  const [offeringRows, holdingRows, paidIn, calls, distributions, balances, reservationRows, invitationRows] = await Promise.all([
     db.query(
       `${OFFERING_SELECT}
         WHERE o.id IN (SELECT offering_id FROM holdings WHERE user_id = $1 AND units > 0)
@@ -423,6 +487,15 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
     db.query(`${SUBSCRIPTION_SELECT} WHERE sub.user_id = $1 AND sub.status = 'reserved' ORDER BY sub.created_at DESC, sub.id`, [
       user.id,
     ]),
+    db.query(
+      `${OFFERING_SELECT}
+        WHERE o.audience = 'invited' AND o.status = 'live'
+          AND o.id IN (SELECT offering_id FROM offering_invites WHERE user_id = $1)
+          AND o.id NOT IN (SELECT offering_id FROM holdings WHERE user_id = $1 AND units > 0)
+          AND o.id NOT IN (SELECT offering_id FROM subscriptions WHERE user_id = $1 AND status IN ('reserved', 'funded'))
+        ${SUMMARY_ORDER}`,
+      [user.id],
+    ),
   ]);
 
   const byOffering = <T extends Row>(rows: T[]) => new Map(rows.map((row) => [row.offering_id as string, row]));
@@ -452,6 +525,7 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
   return {
     holdings,
     reservations: reservationRows.map((row) => toSubscriptionDto(row, false)),
+    invitations: invitationRows.map(toSummaryDto),
     totals: {
       paidInCents: total((h) => h.paidInCents),
       contributedCents: total((h) => h.contributedCents),

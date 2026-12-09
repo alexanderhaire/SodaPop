@@ -1,5 +1,6 @@
 import type { Db } from "./index.ts";
 import * as m0001 from "./migrations/0001_init.ts";
+import * as m0002 from "./migrations/0002_invitations.ts";
 
 interface Migration {
   version: number;
@@ -7,7 +8,7 @@ interface Migration {
   sql: string;
 }
 
-const MIGRATIONS: Migration[] = [m0001];
+const MIGRATIONS: Migration[] = [m0001, m0002];
 
 /** Apply any migrations the database has not seen yet. Safe to run on every start. */
 export async function migrate(db: Db): Promise<number[]> {

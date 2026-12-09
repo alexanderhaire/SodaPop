@@ -27,9 +27,9 @@ npm run dev
 Open http://localhost:5173. The API runs on port 4000 and the web app's
 development server forwards to it.
 
-The first start loads sample data: two stables, four accounts, and five horses
-at different stages (two open for reservations, one racing, one wound up and
-one waiting for review). The sign-in page lists the accounts
+The first start loads sample data: two stables, four accounts, and six horses
+at different stages (two open for reservations, one offered by invitation, one
+racing, one wound up and one waiting for review). The sign-in page lists the accounts
 and their shared password while sample data is showing.
 
 | Account | What it is for |

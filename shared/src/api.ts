@@ -6,6 +6,7 @@
 import type { CostProfile } from "./costs.ts";
 import type {
   AccreditationStatus,
+  Audience,
   Breed,
   DocumentKind,
   HorseSex,
@@ -132,6 +133,8 @@ export interface OfferingTermsDto {
 }
 
 export interface OfferingComplianceDto {
+  /** Whether the listing is on the public pages or reached only through the stable's invitation link. */
+  audience: Audience;
   securitiesPath: SecuritiesPath;
   investorEligibility: InvestorEligibility;
   /** Ownership share (bps) at which the racing regulator requires an owner's licence. */
@@ -216,6 +219,8 @@ export interface ViewerDto {
   signedIn: boolean;
   canManage: boolean;
   isAdmin: boolean;
+  /** For a listing by invitation: this viewer came through the stable's link, now or earlier. */
+  invited: boolean;
   unitsOwned: number;
   unitsReserved: number;
 }
@@ -343,6 +348,8 @@ export interface CapitalCallDto {
 /** Everything a manager needs to run one horse. */
 export interface ManageOfferingDto {
   offering: OfferingDetailDto;
+  /** For a listing by invitation, the code that goes in the link: /horses/<slug>?invite=<code>. Otherwise null. */
+  inviteCode: string | null;
   subscriptions: SubscriptionDto[];
   holders: HolderDto[];
   distributions: DistributionDto[];
@@ -367,6 +374,11 @@ export interface PortfolioHoldingDto {
 export interface PortfolioDto {
   holdings: PortfolioHoldingDto[];
   reservations: SubscriptionDto[];
+  /**
+   * Listings by invitation this member was let into and has not reserved in yet,
+   * while they are still open. They appear nowhere else on the site.
+   */
+  invitations: OfferingSummaryDto[];
   totals: {
     paidInCents: number;
     contributedCents: number;

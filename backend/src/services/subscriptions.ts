@@ -17,6 +17,7 @@ import { audit } from "../lib/audit.ts";
 import { today } from "../lib/dates.ts";
 import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
+import { hasInvitation } from "../offerings/read.ts";
 import { isManager, lockOffering } from "./common.ts";
 
 /** Who may buy is decided by how the offering is being made under securities law. */
@@ -43,6 +44,10 @@ export async function reserveUnits(
 ): Promise<{ id: string; totalCents: number }> {
   return ctx.db.tx(async (tx) => {
     const offering = await lockOffering(tx, offeringId);
+    // A listing by invitation answers everyone else exactly as a horse that is not there.
+    if (offering.audience === "invited" && !isManager(offering, user) && !(await hasInvitation(tx, offeringId, user.id))) {
+      throw notFound("That offering");
+    }
     if (offering.status !== "live") throw conflict("This horse is not open for reservations.");
     if (offering.closes_on && offering.closes_on < today()) {
       throw conflict("Reservations for this horse have closed.");

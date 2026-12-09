@@ -73,6 +73,20 @@ describe("link previews", () => {
     expect(page.text).not.toContain("Quiet Secret");
   });
 
+  it("says nothing about a listing by invitation, even to someone holding its link", async () => {
+    const owner = await signIn(test.app, "preview@example.test", "a-long-test-password");
+    const stables = await owner.get("/api/my/stables").expect(200);
+    const invited = await goLive(owner, admin, { ...sampleListing(stables.body[0].id, {}, "Closed Circle"), audience: "invited" });
+    const view = await owner.get(`/api/manage/offerings/${invited.id}`).expect(200);
+    expect(view.body.inviteCode).toBeTruthy();
+
+    const page = await request(test.app).get(`/horses/${invited.slug}?invite=${view.body.inviteCode}`).expect(200);
+    expect(tag(page.text, "og:title")).toMatch(/^SodaPop/);
+    expect(page.text).not.toContain("Closed Circle");
+    // The address in the preview is the page itself, without the code.
+    expect(tag(page.text, "og:url")).not.toContain("invite");
+  });
+
   it("describes a stable in its own words, and falls back when it has none", async () => {
     const page = await request(test.app).get("/stables/preview-stable").expect(200);
     expect(tag(page.text, "og:title")).toBe("Preview Stable on SodaPop");

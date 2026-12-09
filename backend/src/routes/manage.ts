@@ -41,6 +41,7 @@ import {
   removeDocument,
   submitListing,
   updateHorseCare,
+  resetInviteLink,
   updateListing,
   updateStable,
   withdrawListing,
@@ -95,6 +96,11 @@ export function manageRoutes(ctx: AppContext): Router {
   router.post("/manage/listings/:id/submit", async (req, res) => {
     await submitListing(ctx, requireUser(req), uuidParam(req, "id"));
     res.json(ok);
+  });
+
+  // A new invitation link for a listing by invitation; the old one stops working.
+  router.post("/manage/offerings/:id/invite-link", async (req, res) => {
+    res.json(await resetInviteLink(ctx, requireUser(req), uuidParam(req, "id")));
   });
 
   router.post("/manage/listings/:id/withdraw", async (req, res) => {

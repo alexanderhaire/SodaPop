@@ -12,6 +12,7 @@ import {
   validatePurseSchedule,
   validateRaceTerms,
   validateRacingAssumptions,
+  type Audience,
   type CostProfile,
   type DocumentInput,
   type HorseCareInput,
@@ -26,7 +27,7 @@ import type { AppContext } from "../context.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { conflict, forbidden, notFound } from "../lib/errors.ts";
-import { newId } from "../lib/security.ts";
+import { newId, newInviteCode } from "../lib/security.ts";
 import { uniqueSlug } from "../lib/slug.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { lockManagedOffering, requireStatus, withEngineErrors } from "./common.ts";
@@ -201,6 +202,7 @@ export async function createListing(
   input: ListingInput,
 ): Promise<{ id: string; slug: string }> {
   const computed = computeListing(input, ctx.config.placementFeeBps, ctx.config.servicingFeeMonthlyCents);
+  const audience: Audience = input.audience ?? "public";
   return ctx.db.tx(async (tx) => {
     const stable = await one(tx, `SELECT * FROM stables WHERE id = $1`, [input.stableId]);
     if (!stable || (stable.owner_user_id !== user.id && user.role !== "admin")) throw notFound("That stable");
@@ -222,17 +224,19 @@ export async function createListing(
           structure, valuation_cents, valuation_basis, acquisition_cost_cents, acquisition_note,
           units_total, units_retained, unit_price_cents, reserve_months, monthly_cost_cents, setup_costs_cents,
           placement_fee_bps, min_units_to_close, max_units_per_member, closes_on, sale_carry_bps,
-          perks, risk_notes, jurisdiction, cost_profile, race_terms, purse_schedule, racing_assumptions)
+          perks, risk_notes, jurisdiction, cost_profile, race_terms, purse_schedule, racing_assumptions,
+          audience, invite_code)
        VALUES ($1, $2, $3, 'draft',
-               $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
-      [offeringId, horseId, stable.id, ...offeringParams(input, computed)],
+               $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
+               $27, $28)`,
+      [offeringId, horseId, stable.id, ...offeringParams(input, computed), audience, audience === "invited" ? newInviteCode() : null],
     );
     await audit(tx, {
       actorUserId: user.id,
       action: "listing.create",
       entity: "offering",
       entityId: offeringId,
-      detail: { horse: input.horse.name, unitPriceCents: computed.unitPriceCents },
+      detail: { horse: input.horse.name, unitPriceCents: computed.unitPriceCents, audience },
     });
     return { id: offeringId, slug };
   });
@@ -254,6 +258,9 @@ export async function updateListing(
     if (input.stableId !== offering.stable_id) throw forbidden("A listing cannot be moved to another stable.");
     // Keep the fee the listing was created (or reviewed) with; the servicing fee follows the current schedule.
     const computed = computeListing(input, offering.placement_fee_bps, ctx.config.servicingFeeMonthlyCents);
+    // A link, once made, is kept, so that switching back and forth does not strand people who have it.
+    const audience: Audience = input.audience ?? offering.audience;
+    const inviteCode: string | null = audience === "invited" ? (offering.invite_code ?? newInviteCode()) : (offering.invite_code ?? null);
 
     const slug =
       input.horse.name === offering.horse_name ? offering.horse_slug : await uniqueSlug(tx, "horses", input.horse.name);
@@ -273,18 +280,40 @@ export async function updateListing(
               reserve_months = $10, monthly_cost_cents = $11, setup_costs_cents = $12, placement_fee_bps = $13,
               min_units_to_close = $14, max_units_per_member = $15, closes_on = $16, sale_carry_bps = $17,
               perks = $18, risk_notes = $19, jurisdiction = $20, cost_profile = $21, race_terms = $22,
-              purse_schedule = $23, racing_assumptions = $24, updated_at = now()
+              purse_schedule = $23, racing_assumptions = $24, audience = $25, invite_code = $26, updated_at = now()
         WHERE id = $1`,
-      [offeringId, ...offeringParams(input, computed)],
+      [offeringId, ...offeringParams(input, computed), audience, inviteCode],
     );
     await audit(tx, {
       actorUserId: user.id,
       action: "listing.update",
       entity: "offering",
       entityId: offeringId,
-      detail: { unitPriceCents: computed.unitPriceCents },
+      detail: { unitPriceCents: computed.unitPriceCents, audience },
     });
     return { id: offeringId, slug };
+  });
+}
+
+/**
+ * Replace the invitation link of a listing by invitation. The old link stops
+ * working for anyone new; members who already came through it stay let in.
+ */
+export async function resetInviteLink(ctx: AppContext, user: AuthUser, offeringId: string): Promise<{ inviteCode: string }> {
+  return ctx.db.tx(async (tx) => {
+    const offering = await lockManagedOffering(tx, user, offeringId);
+    if (offering.audience !== "invited") {
+      throw conflict("This listing is on the public list, so it has no invitation link.");
+    }
+    const inviteCode = newInviteCode();
+    await tx.query(`UPDATE offerings SET invite_code = $2, updated_at = now() WHERE id = $1`, [offeringId, inviteCode]);
+    await audit(tx, {
+      actorUserId: user.id,
+      action: "listing.invite_link_reset",
+      entity: "offering",
+      entityId: offeringId,
+    });
+    return { inviteCode };
   });
 }
 

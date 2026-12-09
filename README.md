@@ -49,7 +49,7 @@ understand it, before they can reserve a share.
 | | |
 | --- | --- |
 | For members | Browse horses, read the deal, the costs and the risks, reserve shares, follow each horse's account line by line, download a statement |
-| For stables | Create a stable, write a listing with live arithmetic, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
+| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
 | For SodaPop staff | Review listings and record the legal route for each, verify stables and members, read the audit log |
 | For everyone | An explainer of racing economics with a worked example, and a plain account of the risks |
 

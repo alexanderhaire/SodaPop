@@ -45,6 +45,8 @@ describe("sample data", () => {
     expect(byName.get("Iron Comet")!.progress).toMatchObject({ unitsOffered: 600, unitsReserved: 35, unitsFunded: 49, unitsAvailable: 516 });
     expect(byName.get("Thunder Bolt")!.compliance.investorEligibility).toBe("accredited_only");
     await request(test.app).get("/api/offerings/ginger-snap").expect(404);
+    // Birch Beer is offered by invitation, so it is on no public page.
+    await request(test.app).get("/api/offerings/birch-beer").expect(404);
 
     const admin = await signIn(test.app, ADMIN.email, ADMIN.password);
     const overview = await admin.get("/api/admin/overview").expect(200);
@@ -97,6 +99,12 @@ describe("sample data", () => {
     const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
     const portfolio: PortfolioDto = (await member.get("/api/portfolio").expect(200)).body;
     expect(portfolio.holdings.map((h) => h.offering.horse.name).sort()).toEqual(["Cream Soda", "Iron Comet", "Soda Pop"]);
+    // They opened one stable's invitation link and have not reserved yet.
+    expect(portfolio.invitations.map((offering) => offering.horse.name)).toEqual(["Birch Beer"]);
+    expect(portfolio.invitations[0]!.compliance).toMatchObject({ audience: "invited", securitiesPath: "reg_d_506b" });
+    const invited = (await member.get("/api/offerings/birch-beer").expect(200)).body;
+    expect(invited.viewer).toMatchObject({ invited: true, unitsOwned: 0, unitsReserved: 0 });
+    expect(invited.progress).toMatchObject({ unitsOffered: 60, unitsFunded: 10 });
     expect(portfolio.totals.distributionsPaidCents).toBeGreaterThan(0);
 
     for (const holding of portfolio.holdings) {
