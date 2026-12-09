@@ -229,14 +229,32 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 December 2026, in the sandbox this version was built in:
 
-- The full test suite, against the in-memory database and against Postgres 16.
+- The full test suite (144 tests) against the in-memory database, and the 69
+  API tests against Postgres 16.
 - The Docker image: it builds, serves the web app and the API, signs an
   administrator in, keeps its data across restarts, runs against Postgres,
   takes over a volume owned by root, fails with a clear message when it cannot
   write to its volume, and shuts down cleanly. The password reset and sample
   data commands were run inside it.
-- The whole path through the web app in a real browser, from a stable writing a
-  listing to a member reading a statement.
+- The web app in a real browser (Chromium), each part on a freshly loaded
+  sample database, by scripts that click through the pages as a person would:
+  - a member setting up a stable and writing a listing through every step, on
+    a desktop and on a phone, saving it, sending it for review, having it sent
+    back and sending it again, and a new account listing a horse by invitation;
+  - a stable taking in payments, refunding and cancelling reservations,
+    closing an offering, recording a sale, paying everything out and winding
+    the partnership up (41 checks);
+  - a stable running a racing horse's books: bills, race results, payouts,
+    capital calls, updates, documents and the horse's details (69 checks);
+  - members registering, signing in, changing their profile and password,
+    certifying accredited status, reserving and cancelling, and staff
+    verifying members and stables and approving a listing (106 checks);
+  - a listing by invitation opened with and without its link, signed in and
+    signed out, by a member, by its stable and by staff.
+
+  No page scrolled sideways at 390 pixels wide or showed a script error, and
+  the public pages and the invitation pages passed an automated accessibility
+  check (axe, WCAG A and AA rules).
 
 Not tested:
 
@@ -245,3 +263,6 @@ Not tested:
 - Real payments, identity checks and email. None are connected.
 - Load. The server has rate limits and should be comfortable with a pilot's
   worth of traffic, but nobody has measured it.
+- Browsers other than Chromium, and screen readers in use. The automated
+  accessibility check catches only part of what a person with a screen reader
+  would run into.
