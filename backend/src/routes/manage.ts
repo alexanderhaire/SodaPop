@@ -119,7 +119,15 @@ export function manageRoutes(ctx: AppContext): Router {
   router.get("/manage/offerings/:id/owners.csv", async (req, res) => {
     const view = await buildManageOffering(ctx.db, uuidParam(req, "id"), requireUser(req));
     const rows = [
-      ["Owner", "Email", "Shares", "Percent of horse", "Listing stable", "At or above licensing threshold"],
+      [
+        "Owner",
+        "Email",
+        "Shares",
+        "Percent of horse",
+        "Listing stable",
+        "At or above licensing threshold",
+        "Licences checked by SodaPop",
+      ],
       ...view.holders.map((holder) => [
         holder.fullName,
         holder.email,
@@ -127,6 +135,7 @@ export function manageRoutes(ctx: AppContext): Router {
         holder.percent.toFixed(4),
         holder.isStable ? "yes" : "no",
         holder.needsRacingLicence ? "yes" : "no",
+        holder.licensed ? "yes" : "no",
       ]),
     ];
     res

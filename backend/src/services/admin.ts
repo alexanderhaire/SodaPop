@@ -12,9 +12,10 @@ import { isoRequired } from "../lib/dates.ts";
 import { notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { listReviewQueue } from "../offerings/read.ts";
+import { countLicencesToCheck } from "./licences.ts";
 
 export async function adminOverview(ctx: AppContext): Promise<AdminOverviewDto> {
-  const [reviewQueue, stables, users, counts] = await Promise.all([
+  const [reviewQueue, stables, users, counts, licencesToCheck] = await Promise.all([
     listReviewQueue(ctx.db),
     ctx.db.query(
       `SELECT s.*, u.full_name AS owner_name, u.email AS owner_email,
@@ -38,6 +39,7 @@ export async function adminOverview(ctx: AppContext): Promise<AdminOverviewDto> 
               (SELECT COUNT(*) FROM offerings WHERE status = 'live')       AS live_offerings,
               (SELECT COUNT(*) FROM offerings WHERE status = 'active')     AS active_offerings`,
     ),
+    countLicencesToCheck(ctx.db),
   ]);
   return {
     reviewQueue,
@@ -53,6 +55,7 @@ export async function adminOverview(ctx: AppContext): Promise<AdminOverviewDto> 
       stables: Number(counts?.stables ?? 0),
       liveOfferings: Number(counts?.live_offerings ?? 0),
       activeOfferings: Number(counts?.active_offerings ?? 0),
+      licencesToCheck,
     },
   };
 }

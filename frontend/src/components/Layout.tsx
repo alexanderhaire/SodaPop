@@ -212,6 +212,11 @@ function Footer() {
                 The risks, plainly
               </Link>
             </li>
+            <li>
+              <Link to="/licences" className="hover:underline">
+                Owner's licences
+              </Link>
+            </li>
           </ul>
         </div>
         <div>

@@ -17,7 +17,7 @@ export async function lockOffering(tx: Queryable, offeringId: string): Promise<R
   const row = await one(
     tx,
     `SELECT o.*, s.owner_user_id, s.name AS stable_name, s.verification_status AS stable_verification_status,
-            h.name AS horse_name, h.slug AS horse_slug, h.trainer_name, h.status AS horse_status
+            h.name AS horse_name, h.slug AS horse_slug, h.breed AS horse_breed, h.trainer_name, h.status AS horse_status
        FROM offerings o
        JOIN stables s ON s.id = o.stable_id
        JOIN horses h ON h.id = o.horse_id

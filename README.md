@@ -48,9 +48,9 @@ understand it, before they can reserve a share.
 
 | | |
 | --- | --- |
-| For members | Browse horses, read the deal, the costs and the risks, reserve shares, follow each horse's account line by line, download a statement |
-| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
-| For SodaPop staff | Review listings and record the legal route for each, verify stables and members, read the audit log |
+| For members | Browse horses, read the deal, the costs and the risks, reserve shares, follow each horse's account line by line, download a statement, work through an owner's licence step by step and send its number for checking |
+| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
+| For SodaPop staff | Review listings and record the legal route for each, verify stables and members, check members' licences and help with applications, read the audit log |
 | For everyone | An explainer of racing economics with a worked example, and a plain account of the risks |
 | For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs and results, and what a race would pay |
 

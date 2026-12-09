@@ -239,8 +239,9 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 December 2026, in the sandbox this version was built in:
 
-- The full test suite (157 tests) against the in-memory database, and the 82
-  API tests against Postgres 16.
+- The full test suite (174 tests) against the in-memory database. The 82 API
+  tests written before the licence helper also passed against Postgres 16; the
+  11 licence tests have run only on the in-memory database so far.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - The Docker image: it builds, serves the web app and the API, signs an
@@ -262,11 +263,18 @@ Tested on 9 December 2026, in the sandbox this version was built in:
     certifying accredited status, reserving and cancelling, and staff
     verifying members and stables and approving a listing (106 checks);
   - a listing by invitation opened with and without its link, signed in and
-    signed out, by a member, by its stable and by staff.
+    signed out, by a member, by its stable and by staff;
+  - the licence helper: a member ticking off steps and asking for help, a past
+    expiry date turned away, a licence number sent; staff checking one licence
+    and turning another down with a note, which the member then sees; a stable
+    setting a higher limit for licensed owners; and the reserve box for a
+    visitor, a member without licences and a member whose licences are
+    checked.
 
   No page scrolled sideways at 390 pixels wide or showed a script error, and
-  the public pages and the invitation pages passed an automated accessibility
-  check (axe, WCAG A and AA rules).
+  the public pages, the invitation pages, the licence page and the review
+  desk's licences tab passed an automated accessibility check (axe, WCAG A and
+  AA rules).
 
 Not tested:
 

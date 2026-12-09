@@ -193,6 +193,7 @@ function offeringParams(input: ListingInput, computed: ComputedListing): unknown
     JSON.stringify(input.raceTerms),
     JSON.stringify(input.purseSchedule),
     JSON.stringify(input.racingAssumptions),
+    terms.licensedMaxUnitsPerMember,
   ];
 }
 
@@ -225,10 +226,10 @@ export async function createListing(
           units_total, units_retained, unit_price_cents, reserve_months, monthly_cost_cents, setup_costs_cents,
           placement_fee_bps, min_units_to_close, max_units_per_member, closes_on, sale_carry_bps,
           perks, risk_notes, jurisdiction, cost_profile, race_terms, purse_schedule, racing_assumptions,
-          audience, invite_code)
+          licensed_max_units_per_member, audience, invite_code)
        VALUES ($1, $2, $3, 'draft',
                $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-               $27, $28)`,
+               $27, $28, $29)`,
       [offeringId, horseId, stable.id, ...offeringParams(input, computed), audience, audience === "invited" ? newInviteCode() : null],
     );
     await audit(tx, {
@@ -280,7 +281,8 @@ export async function updateListing(
               reserve_months = $10, monthly_cost_cents = $11, setup_costs_cents = $12, placement_fee_bps = $13,
               min_units_to_close = $14, max_units_per_member = $15, closes_on = $16, sale_carry_bps = $17,
               perks = $18, risk_notes = $19, jurisdiction = $20, cost_profile = $21, race_terms = $22,
-              purse_schedule = $23, racing_assumptions = $24, audience = $25, invite_code = $26, updated_at = now()
+              purse_schedule = $23, racing_assumptions = $24, licensed_max_units_per_member = $25,
+              audience = $26, invite_code = $27, updated_at = now()
         WHERE id = $1`,
       [offeringId, ...offeringParams(input, computed), audience, inviteCode],
     );

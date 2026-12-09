@@ -3,6 +3,8 @@
 import {
   AUDIENCES,
   DEAL_STRUCTURES,
+  describeLicences,
+  licencesNeededFor,
   OFFERING_LIMITS,
   priceOffering,
   unitsBelowThreshold,
@@ -57,6 +59,8 @@ export function DealStep({ draft, setDraft, errors, math }: StepProps) {
   const thresholdBps = preset?.licensingThresholdBps ?? null;
   const belowThreshold = total !== null ? unitsBelowThreshold(total, thresholdBps) : null;
   const suggestedCap = belowThreshold !== null && offered !== null ? Math.min(belowThreshold, offered) : null;
+  // Licensed owners may be allowed more, where SodaPop knows which licences the horse needs.
+  const needed = preset ? licencesNeededFor(preset.id, draft.horse.breed) : null;
 
   const reserveMonths = terms.reserveMonths ?? 0;
   const reserveCents = math.monthlyCostCents !== null ? Math.round(math.monthlyCostCents * reserveMonths) : null;
@@ -213,6 +217,25 @@ export function DealStep({ draft, setDraft, errors, math }: StepProps) {
               </Button>
             )}
           </div>
+        )}
+        {needed && (terms.maxUnitsPerMember !== null || terms.licensedMaxUnitsPerMember !== null) && (
+          <Pair>
+            <NumberField
+              label="Most shares a licensed owner may hold"
+              value={terms.licensedMaxUnitsPerMember}
+              onChange={(licensedMaxUnitsPerMember) => set({ licensedMaxUnitsPerMember })}
+              error={errors["terms.licensedMaxUnitsPerMember"]}
+              optional
+              placeholder="Same as everyone"
+              hint={`For a member with ${describeLicences(needed)}, checked by SodaPop. They can follow the steps on SodaPop's licence page.`}
+            />
+            {terms.licensedMaxUnitsPerMember !== null && total !== null && total > 0 && (
+              <p className="self-center text-sm leading-relaxed text-ink-soft">
+                A licensed owner could hold up to {percentOfHorse((terms.licensedMaxUnitsPerMember / total) * 100)} of the
+                horse. Every owner above the line is named to the racing commission.
+              </p>
+            )}
+          </Pair>
         )}
         {!preset && (
           <p className="text-sm text-ink-faint">

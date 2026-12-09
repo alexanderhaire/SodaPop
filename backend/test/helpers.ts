@@ -137,6 +137,7 @@ export function sampleListing(stableId: string, terms: Partial<ListingInput["ter
       setupCostsCents: dollars(2_000),
       minUnitsToClose: 100,
       maxUnitsPerMember: 49,
+      licensedMaxUnitsPerMember: null,
       closesOn: null,
       saleCarryBps: 0,
       perks: null,

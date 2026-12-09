@@ -235,6 +235,12 @@ export const offeringTermsInputSchema = z.object({
   setupCostsCents: cents(),
   minUnitsToClose: z.number().int().min(0),
   maxUnitsPerMember: z.number().int().min(1).nullable(),
+  licensedMaxUnitsPerMember: z
+    .number()
+    .int()
+    .min(1)
+    .nullish()
+    .transform((value) => value ?? null),
   closesOn: isoDate.nullable(),
   saleCarryBps: bps(3_000),
   perks: optionalText(2_000),
@@ -273,6 +279,16 @@ export const listingInputSchema = z
         path: ["terms", "maxUnitsPerMember"],
         message: "The per-member limit cannot exceed the shares on offer",
       });
+    }
+    if (terms.licensedMaxUnitsPerMember !== null) {
+      const path = ["terms", "licensedMaxUnitsPerMember"];
+      if (terms.maxUnitsPerMember === null) {
+        ctx.addIssue({ code: "custom", path, message: "Set a limit for each member first. Without one, nobody is limited" });
+      } else if (terms.licensedMaxUnitsPerMember <= terms.maxUnitsPerMember) {
+        ctx.addIssue({ code: "custom", path, message: "Make this more than the limit for each member" });
+      } else if (terms.licensedMaxUnitsPerMember > offered) {
+        ctx.addIssue({ code: "custom", path, message: "This cannot exceed the shares on offer" });
+      }
     }
     const { horse } = listing;
     if (horse.priorWins + horse.priorSeconds + horse.priorThirds > horse.priorStarts) {
@@ -468,6 +484,32 @@ export const windUpInputSchema = z.object({
   effectiveOn: isoDate,
 });
 export type WindUpInput = z.infer<typeof windUpInputSchema>;
+
+// --- owner's licences -------------------------------------------------------------
+
+export const licenceProgressSchema = z.object({
+  stepsDone: z.array(z.string().max(40)).max(12),
+  helpRequested: z.boolean(),
+});
+export type LicenceProgressInput = z.infer<typeof licenceProgressSchema>;
+
+export const licenceSubmissionSchema = z.object({
+  licenceNumber: requiredText(2, 40, "The licence or registration number"),
+  expiresOn: isoDate.nullish().transform((value) => value ?? null),
+});
+export type LicenceSubmissionInput = z.infer<typeof licenceSubmissionSchema>;
+
+export const licenceDecisionSchema = z
+  .object({
+    decision: z.enum(["verify", "reject"]),
+    note: optionalText(500),
+  })
+  .superRefine((decision, ctx) => {
+    if (decision.decision === "reject" && !decision.note) {
+      ctx.addIssue({ code: "custom", path: ["note"], message: "Tell the member what is wrong" });
+    }
+  });
+export type LicenceDecisionInput = z.infer<typeof licenceDecisionSchema>;
 
 // --- admin ----------------------------------------------------------------------
 

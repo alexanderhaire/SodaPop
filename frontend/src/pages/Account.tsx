@@ -469,6 +469,9 @@ function Summary({ user, managesStable }: { user: UserDto; managesStable: boolea
         <Link to="/portfolio" className="block px-1 py-1.5 font-semibold text-turf hover:underline">
           My shares
         </Link>
+        <Link to="/licences" className="block px-1 py-1.5 font-semibold text-turf hover:underline">
+          Owner's licences
+        </Link>
         {managesStable && (
           <Link to="/office" className="block px-1 py-1.5 font-semibold text-turf hover:underline">
             Stable office

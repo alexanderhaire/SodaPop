@@ -24,6 +24,7 @@ import {
 import { createUser, findUserById, type AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one } from "../db/index.ts";
+import { newId } from "../lib/security.ts";
 import { resolveOffering } from "../offerings/read.ts";
 import { setState, getState } from "../platform.ts";
 import { setStableVerification } from "../services/admin.ts";
@@ -54,7 +55,9 @@ interface ListingSpec {
   jurisdiction: string;
   tier: CostTierId;
   horse: ListingInput["horse"];
-  terms: Omit<ListingInput["terms"], "jurisdiction">;
+  terms: Omit<ListingInput["terms"], "jurisdiction" | "licensedMaxUnitsPerMember"> & {
+    licensedMaxUnitsPerMember?: number | null;
+  };
   insuredValueCents: number;
   managementMonthlyCents?: number;
   managementFeeBps?: number;
@@ -67,7 +70,7 @@ function listingInput(spec: ListingSpec): ListingInput {
   return {
     stableId: spec.stableId,
     horse: spec.horse,
-    terms: { ...spec.terms, jurisdiction: preset.label },
+    terms: { ...spec.terms, licensedMaxUnitsPerMember: spec.terms.licensedMaxUnitsPerMember ?? null, jurisdiction: preset.label },
     costProfile: costProfileFromTier(spec.tier, {
       insuredValueCents: spec.insuredValueCents,
       managementMonthlyCents: spec.managementMonthlyCents ?? 0,
@@ -512,6 +515,8 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
         setupCostsCents: dollars(4_000),
         minUnitsToClose: 300,
         maxUnitsPerMember: 29,
+        // Owners with a checked New York licence and HISA registration may hold up to 15%.
+        licensedMaxUnitsPerMember: 150,
         closesOn: daysFromNow(45),
         saleCarryBps: 1_500,
         perks: "Saratoga and Belmont paddock access for owners, quarterly owners' breakfast at the barn.",
@@ -713,6 +718,52 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await openInvitation(ana, birchBeer.id);
   await buy(ana, luis, birchBeer.id, 10);
   await openInvitation(sam, birchBeer.id);
+
+  // --- owner's licences ---------------------------------------------------------------
+  // Ana's New York owner's licence and HISA registration are checked, so she may hold
+  // up to 150 shares of Iron Comet. Marcus has sent his New York licence to be checked.
+  // Sam is working through the Kentucky steps and has asked SodaPop for help.
+  const licence = (
+    userId: string,
+    authority: string,
+    fields: { status: string; stepsDone: string[]; help?: boolean; number?: string; expiresOn?: string; checked?: boolean },
+  ) =>
+    db.query(
+      `INSERT INTO owner_licences
+         (id, user_id, authority, status, steps_done, help_requested, licence_number, expires_on,
+          submitted_at, reviewed_at, reviewed_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+               CASE WHEN $7::text IS NULL THEN NULL ELSE now() END,
+               CASE WHEN $9 THEN now() ELSE NULL END,
+               CASE WHEN $9 THEN $10::uuid ELSE NULL END)`,
+      [
+        newId(),
+        userId,
+        authority,
+        fields.status,
+        JSON.stringify(fields.stepsDone),
+        fields.help ?? false,
+        fields.number ?? null,
+        fields.expiresOn ?? null,
+        fields.checked ?? false,
+        admin.id,
+      ],
+    );
+  await licence(ana.id, "us-ny", {
+    status: "verified",
+    stepsDone: ["form", "documents", "fingerprints", "pay"],
+    number: "NY-OWN-204518",
+    expiresOn: daysFromNow(240),
+    checked: true,
+  });
+  await licence(ana.id, "hisa", { status: "verified", stepsDone: ["account", "register"], number: "HISA-77310", checked: true });
+  await licence(marcus.id, "us-ny", {
+    status: "submitted",
+    stepsDone: ["form", "documents", "fingerprints", "pay"],
+    number: "NY-OWN-311907",
+    expiresOn: daysFromNow(330),
+  });
+  await licence(sam.id, "us-ky", { status: "in_progress", stepsDone: ["form"], help: true });
 
   await setState(db, "demo_data", true);
   return true;

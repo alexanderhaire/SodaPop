@@ -19,6 +19,7 @@ import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
 import { hasInvitation } from "../offerings/read.ts";
 import { isManager, lockOffering } from "./common.ts";
+import { memberLimit } from "./licences.ts";
 
 /** Who may buy is decided by how the offering is being made under securities law. */
 function assertEligible(offering: Row, member: { accreditationStatus: string }): void {
@@ -71,13 +72,19 @@ export async function reserveUnits(
       throw conflict(`Only ${available} ${available === 1 ? "share is" : "shares are"} still available.`);
     }
     const mine = Number(taken?.units_mine ?? 0);
-    const cap: number | null = offering.max_units_per_member ?? null;
+    const { maxUnits: cap, hasLicences } = await memberLimit(tx, offering, offering.horse_breed, user.id);
     if (cap !== null && mine + input.units > cap) {
       const room = Math.max(cap - mine, 0);
+      const raised: number | null = offering.licensed_max_units_per_member ?? null;
+      const licensedNote =
+        raised !== null && !hasLicences
+          ? ` Owners whose licences for this horse SodaPop has checked can hold up to ${raised}.`
+          : "";
+      const limit = hasLicences && raised !== null ? `${cap} shares for a licensed owner` : `${cap} shares per member`;
       throw conflict(
         room === 0
-          ? `This offering is limited to ${cap} shares per member, and you already have that many.`
-          : `This offering is limited to ${cap} shares per member. You can reserve up to ${room} more.`,
+          ? `This offering is limited to ${limit}, and you already have that many.${licensedNote}`
+          : `This offering is limited to ${limit}. You can reserve up to ${room} more.${licensedNote}`,
       );
     }
 

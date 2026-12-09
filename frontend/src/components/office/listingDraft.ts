@@ -75,6 +75,7 @@ export interface TermsDraft {
   setupCostsCents: MaybeNumber;
   minUnitsToClose: MaybeNumber;
   maxUnitsPerMember: MaybeNumber;
+  licensedMaxUnitsPerMember: MaybeNumber;
   closesOn: string;
   saleCarryBps: MaybeNumber;
   perks: string;
@@ -234,6 +235,7 @@ export function newDraft(stableId: string): ListingDraft {
       setupCostsCents: null,
       minUnitsToClose: null,
       maxUnitsPerMember: null,
+      licensedMaxUnitsPerMember: null,
       closesOn: "",
       saleCarryBps: null,
       perks: "",
@@ -299,6 +301,7 @@ export function draftFromOffering(offering: OfferingDetailDto): ListingDraft {
       setupCostsCents: terms.setupCostsCents,
       minUnitsToClose: terms.minUnitsToClose,
       maxUnitsPerMember: terms.maxUnitsPerMember,
+      licensedMaxUnitsPerMember: terms.licensedMaxUnitsPerMember,
       closesOn: terms.closesOn ?? "",
       saleCarryBps: terms.saleCarryBps,
       perks: terms.perks ?? "",
@@ -600,6 +603,7 @@ const FIELD_LABELS: Record<string, string> = {
   "terms.setupCostsCents": "Setup costs",
   "terms.minUnitsToClose": "Fewest shares that must sell",
   "terms.maxUnitsPerMember": "Most shares one member may hold",
+  "terms.licensedMaxUnitsPerMember": "Most shares a licensed owner may hold",
   audience: "Who can find the listing",
   "terms.closesOn": "Offering closes on",
   "terms.saleCarryBps": "Your part of a gain on sale",
@@ -661,6 +665,7 @@ function candidateOf(draft: ListingDraft, servicingFeeMonthlyCents: number): unk
       setupCostsCents: or0(terms.setupCostsCents),
       minUnitsToClose: or0(terms.minUnitsToClose),
       maxUnitsPerMember: terms.maxUnitsPerMember,
+      licensedMaxUnitsPerMember: terms.licensedMaxUnitsPerMember,
       closesOn: terms.closesOn || null,
       saleCarryBps: or0(terms.saleCarryBps),
       perks: terms.perks,
@@ -726,6 +731,9 @@ export function checkDraft(draft: ListingDraft, servicingFeeMonthlyCents: number
     say("terms.reserveMonths", `Use ${OFFERING_LIMITS.maxReserveMonths} months or fewer`);
   }
   if (terms.maxUnitsPerMember === 0) say("terms.maxUnitsPerMember", "Use 1 or more, or leave it empty for no limit");
+  if (terms.licensedMaxUnitsPerMember === 0) {
+    say("terms.licensedMaxUnitsPerMember", "Use 1 or more, or leave it empty to give licensed owners the same limit");
+  }
 
   const clean = Object.keys(problems).length === 0;
   return { input: clean && parsed.success ? parsed.data : null, problems };

@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { adminUserUpdateSchema, reviewDecisionSchema, stableVerificationSchema } from "@sodapop/shared";
+import { adminUserUpdateSchema, licenceDecisionSchema, reviewDecisionSchema, stableVerificationSchema } from "@sodapop/shared";
 import { requireAdmin } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { parse } from "../lib/errors.ts";
 import { adminOverview, listAudit, setStableVerification, updateUserCompliance } from "../services/admin.ts";
+import { decideLicence, listLicencesForReview } from "../services/licences.ts";
 import { reviewOffering } from "../services/review.ts";
 import { uuidParam } from "./params.ts";
 
@@ -38,6 +39,17 @@ export function adminRoutes(ctx: AppContext): Router {
   router.post("/admin/offerings/:id/review", async (req, res) => {
     const admin = requireAdmin(req);
     await reviewOffering(ctx, admin, uuidParam(req, "id"), parse(reviewDecisionSchema, req.body));
+    res.json(ok);
+  });
+
+  router.get("/admin/licences", async (req, res) => {
+    requireAdmin(req);
+    res.json({ licences: await listLicencesForReview(ctx) });
+  });
+
+  router.post("/admin/licences/:id/decision", async (req, res) => {
+    const admin = requireAdmin(req);
+    await decideLicence(ctx, admin, uuidParam(req, "id"), parse(licenceDecisionSchema, req.body));
     res.json(ok);
   });
 

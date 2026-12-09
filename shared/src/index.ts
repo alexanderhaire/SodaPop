@@ -6,6 +6,7 @@ export * from "./costs.ts";
 export * from "./offering.ts";
 export * from "./projection.ts";
 export * from "./presets.ts";
+export * from "./licensing.ts";
 export * from "./silks.ts";
 export * from "./domain.ts";
 export * from "./schemas.ts";

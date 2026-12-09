@@ -83,7 +83,7 @@ export function attentionItems(data: ManageOfferingDto): Attention[] {
     });
   }
 
-  const unlicensed = holders.filter((holder) => holder.needsRacingLicence && !holder.isStable);
+  const unlicensed = holders.filter((holder) => holder.needsRacingLicence && !holder.isStable && !holder.licensed);
   if (unlicensed.length > 0 && offering.compliance.licensingThresholdBps !== null) {
     items.push({
       key: "licence",

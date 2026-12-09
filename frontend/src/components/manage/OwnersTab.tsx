@@ -8,6 +8,14 @@ import { Badge, LinkButton, Notice, Stat, TableScroll, TD, TD_NUM, TH, TH_NUM } 
 import { ReservationHistory } from "./ReservationsTab.tsx";
 import { Panel, StackedList, WideOnly, type TabProps } from "./shared.tsx";
 
+/** A member above the licensing line, and whether SodaPop has checked the licences the horse needs. */
+function LicenceNote({ holder }: { holder: TabProps["data"]["holders"][number] }) {
+  if (holder.isStable) return null;
+  if (holder.licensed) return <Badge tone="turf">Licences checked by SodaPop</Badge>;
+  if (holder.needsRacingLicence) return <Badge tone="gold">Needs a racing licence</Badge>;
+  return null;
+}
+
 export function OwnersTab({ data }: TabProps) {
   const { offering, holders, subscriptions } = data;
   const threshold = offering.compliance.licensingThresholdBps;
@@ -15,6 +23,7 @@ export function OwnersTab({ data }: TabProps) {
   const memberUnits = members.reduce((sum, holder) => sum + holder.units, 0);
   const stableUnits = holders.filter((holder) => holder.isStable).reduce((sum, holder) => sum + holder.units, 0);
   const needLicence = members.filter((holder) => holder.needsRacingLicence);
+  const checked = needLicence.filter((holder) => holder.licensed).length;
   const ended = offering.status === "wound_up";
   const allUnits = holders.reduce((sum, holder) => sum + holder.units, 0);
 
@@ -54,9 +63,11 @@ export function OwnersTab({ data }: TabProps) {
         <Notice tone={needLicence.length > 0 && !ended ? "warning" : "info"} title="Racing licences">
           In {offering.terms.jurisdiction}, an owner with {pct(threshold)} of a horse or more needs an owner's licence from the racing
           commission before the horse runs.{" "}
-          {needLicence.length > 0
-            ? `${plural(needLicence.length, "member is", "members are")} at or above that and marked below. Check that each licence is in place.`
-            : "No member is at or above that."}
+          {needLicence.length === 0
+            ? "No member is at or above that."
+            : checked === needLicence.length
+              ? `${plural(needLicence.length, "member is", "members are")} at or above that, and SodaPop has checked ${needLicence.length === 1 ? "their licences" : "the licences of each"}.`
+              : `${plural(needLicence.length, "member is", "members are")} at or above that and marked below. ${checked > 0 ? `SodaPop has checked the licences of ${count(checked)}. ` : ""}Check that each licence is in place.`}
         </Notice>
       ) : (
         <Notice tone="info" title="Racing licences">
@@ -80,7 +91,7 @@ export function OwnersTab({ data }: TabProps) {
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <p className="text-sm text-ink-soft">Owner since {formatDate(holder.acquiredAt)}</p>
               {holder.isStable && <Badge tone="ink">The stable</Badge>}
-              {holder.needsRacingLicence && !holder.isStable && <Badge tone="gold">Needs a racing licence</Badge>}
+              <LicenceNote holder={holder} />
             </div>
           </li>
         ))}
@@ -118,7 +129,7 @@ export function OwnersTab({ data }: TabProps) {
                   <td className={TD}>
                     <div className="flex flex-wrap gap-1.5">
                       {holder.isStable && <Badge tone="ink">The stable</Badge>}
-                      {holder.needsRacingLicence && !holder.isStable && <Badge tone="gold">Needs a racing licence</Badge>}
+                      <LicenceNote holder={holder} />
                     </div>
                   </td>
                 </tr>

@@ -7,8 +7,11 @@ import { BadgeCheck } from "lucide-react";
 import {
   ACCREDITATION_STATUSES,
   KYC_STATUSES,
+  LICENCE_STATUSES,
   type AccreditationStatus,
   type KycStatus,
+  type LicenceStatus,
+  type OwnerLicenceDto,
   type StableDto,
 } from "@sodapop/shared";
 import { Badge, type Tone } from "../ui.tsx";
@@ -63,6 +66,36 @@ export function StableVerificationBadge({ status, className }: { status: StableV
     <Badge tone={STABLE_TONES[status]} className={className}>
       {status === "verified" && <BadgeCheck className="size-3.5" aria-hidden />}
       {STABLE_VERIFICATION[status]}
+    </Badge>
+  );
+}
+
+const LICENCE_TONES: Record<LicenceStatus, Tone> = {
+  in_progress: "neutral",
+  submitted: "gold",
+  verified: "turf",
+  rejected: "cherry",
+};
+
+/** Where a member's licence stands, with an expired check shown as expired rather than as checked. */
+export function LicenceBadge({
+  licence,
+  className,
+}: {
+  licence: Pick<OwnerLicenceDto, "status" | "current">;
+  className?: string;
+}) {
+  if (licence.status === "verified" && !licence.current) {
+    return (
+      <Badge tone="cherry" className={className}>
+        Expired
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone={LICENCE_TONES[licence.status]} className={className}>
+      {licence.status === "verified" && <BadgeCheck className="size-3.5" aria-hidden />}
+      {LICENCE_STATUSES[licence.status]}
     </Badge>
   );
 }

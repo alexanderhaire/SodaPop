@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router";
 import type { AdminOverviewDto } from "@sodapop/shared";
 import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
 import { AuditPanel } from "../components/member/AdminAudit.tsx";
+import { LicencesPanel } from "../components/member/AdminLicences.tsx";
 import { MembersPanel } from "../components/member/AdminMembers.tsx";
 import { ReviewQueue, type Decided } from "../components/member/AdminReview.tsx";
 import { StablesPanel } from "../components/member/AdminStables.tsx";
@@ -12,12 +13,13 @@ import { api } from "../lib/api.ts";
 import { count, plural } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 
-type Tab = "review" | "stables" | "members" | "audit";
+type Tab = "review" | "stables" | "members" | "licences" | "audit";
 
 const TAB_NAMES: Record<Tab, string> = {
   review: "Listings to review",
   stables: "Stables",
   members: "Members",
+  licences: "Owner's licences",
   audit: "Audit log",
 };
 
@@ -54,7 +56,7 @@ export function Admin() {
   return (
     <Page>
       <PageHeader eyebrow="SodaPop staff" title="Review desk">
-        <p>Listings waiting for a decision, the stables and members you check, and the record of who did what.</p>
+        <p>Listings waiting for a decision, the stables, members and licences you check, and the record of who did what.</p>
       </PageHeader>
 
       <div className="sheet mb-10 grid grid-cols-2 gap-x-8 gap-y-6 p-5 sm:p-6 md:grid-cols-3 lg:grid-cols-5">
@@ -86,6 +88,7 @@ export function Admin() {
           { value: "review", label: "To review", count: reviewQueue.length },
           { value: "stables", label: TAB_NAMES.stables, count: stablesToCheck },
           { value: "members", label: TAB_NAMES.members, count: checksToDo },
+          { value: "licences", label: "Licences", count: counts.licencesToCheck },
           { value: "audit", label: TAB_NAMES.audit },
         ]}
       />
@@ -102,6 +105,7 @@ export function Admin() {
         )}
         {tab === "stables" && <StablesPanel stables={stables} />}
         {tab === "members" && <MembersPanel users={users} total={counts.users} />}
+        {tab === "licences" && <LicencesPanel />}
         {tab === "audit" && <AuditPanel overview={overview.data} />}
       </section>
     </Page>

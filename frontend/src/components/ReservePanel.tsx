@@ -6,7 +6,14 @@
 import { useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { Link, useLocation } from "react-router";
-import { RISK_ACKNOWLEDGEMENTS, type OfferingDetailDto, type SubscriptionInput } from "@sodapop/shared";
+import {
+  describeLicences,
+  licencesNeededFor,
+  RISK_ACKNOWLEDGEMENTS,
+  type LicensingAuthorityId,
+  type OfferingDetailDto,
+  type SubscriptionInput,
+} from "@sodapop/shared";
 import { api } from "../lib/api.ts";
 import { count, daysUntil, formatDate, percentOfHorse, plural, usd, usd2 } from "../lib/format.ts";
 import { useSave, useSession } from "../lib/session.tsx";
@@ -14,12 +21,24 @@ import { ProgressBar } from "./horse.tsx";
 import { ReceiptLine, ReceiptTotal } from "./Receipt.tsx";
 import { Button, buttonClass, Checkbox, cx, Dialog, ErrorNotice, LinkButton, Notice } from "./ui.tsx";
 
-/** The most shares this viewer could still reserve. */
+/** The most shares this viewer could still reserve, counting any licences SodaPop has checked for them. */
 export function maxReservable(offering: OfferingDetailDto): number {
   const mine = offering.viewer.unitsOwned + offering.viewer.unitsReserved;
-  const cap = offering.terms.maxUnitsPerMember;
+  const cap = offering.viewer.maxUnits;
   const room = cap === null ? Infinity : Math.max(cap - mine, 0);
   return Math.max(Math.min(offering.progress.unitsAvailable, room), 0);
+}
+
+/**
+ * The licences that would let this viewer hold more of the horse, when the
+ * stable allows licensed owners more and the viewer does not yet qualify.
+ */
+export function licencesToHoldMore(offering: OfferingDetailDto): LicensingAuthorityId[] | null {
+  const { terms, viewer, horse } = offering;
+  if (viewer.hasLicences || viewer.canManage || terms.maxUnitsPerMember === null || terms.licensedMaxUnitsPerMember === null) {
+    return null;
+  }
+  return licencesNeededFor(terms.jurisdiction, horse.breed);
 }
 
 export function defaultUnits(offering: OfferingDetailDto): number {
@@ -175,6 +194,8 @@ export function ReservePanel({
   const [confirming, setConfirming] = useState(false);
   const { progress, terms, viewer, compliance } = offering;
   const max = maxReservable(offering);
+  const toHoldMore = licencesToHoldMore(offering);
+  const licencePage = `/licences?for=${encodeURIComponent(offering.horse.slug)}`;
   const taken = progress.unitsReserved + progress.unitsFunded;
   const closesIn = terms.closesOn ? daysUntil(terms.closesOn) : null;
   const expired = closesIn !== null && closesIn < 0;
@@ -195,7 +216,13 @@ export function ReservePanel({
   } else if (max <= 0) {
     blocked = {
       title: "You have reached the limit",
-      body: `This offering is limited to ${plural(terms.maxUnitsPerMember ?? 0, "share")} for each member.`,
+      body: viewer.hasLicences
+        ? `This offering is limited to ${plural(viewer.maxUnits ?? 0, "share")} for a licensed owner.`
+        : `This offering is limited to ${plural(terms.maxUnitsPerMember ?? 0, "share")} for each member.` +
+          (toHoldMore
+            ? ` Owners with ${describeLicences(toHoldMore)}, checked by SodaPop, can hold up to ${count(terms.licensedMaxUnitsPerMember ?? 0)}.`
+            : ""),
+      link: toHoldMore ? { to: licencePage, label: "How to get licensed" } : undefined,
     };
   } else if (user && compliance.investorEligibility === "accredited_only") {
     if (compliance.securitiesPath === "reg_d_506c" && user.accreditationStatus !== "verified") {
@@ -258,13 +285,22 @@ export function ReservePanel({
           <>
             <div className="flex items-end justify-between gap-3">
               <label className="text-sm font-semibold">How many shares?</label>
-              {terms.maxUnitsPerMember !== null && (
+              {viewer.maxUnits !== null && (
                 <span className="text-xs text-ink-faint">up to {count(max)} for you</span>
               )}
             </div>
             <div className="mt-2">
               <Quantity value={Math.min(units, max)} max={max} onChange={onUnits} />
             </div>
+            {toHoldMore && (
+              <p className="mt-2 text-xs leading-relaxed text-ink-faint">
+                Owners with {describeLicences(toHoldMore)}, checked by SodaPop, can hold up to{" "}
+                {count(terms.licensedMaxUnitsPerMember ?? 0)}.{" "}
+                <Link to={licencePage} className="font-semibold text-turf underline">
+                  How to get licensed
+                </Link>
+              </p>
+            )}
 
             <div className="mt-5 space-y-2.5">
               <ReceiptLine label="Part of the horse" value={percentOfHorse((units / offering.unitsTotal) * 100)} />

@@ -15,8 +15,10 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
   BREEDS,
+  describeLicences,
   HORSE_SEXES,
   HORSE_STATUSES,
+  licencesNeededFor,
   OFFERING_STATUSES,
   ordinal,
   purseDollarBreakdown,
@@ -76,6 +78,12 @@ function summary(origin: string, offering: OfferingSummaryDto) {
 
 function detail(origin: string, offering: OfferingDetailDto) {
   const { terms, raceTerms } = offering;
+  // A higher limit for licensed owners applies only where SodaPop knows which licences the horse needs.
+  const needed = licencesNeededFor(terms.jurisdiction, offering.horse.breed);
+  const licensed =
+    needed && terms.maxUnitsPerMember !== null && terms.licensedMaxUnitsPerMember !== null
+      ? { units: terms.licensedMaxUnitsPerMember, needed }
+      : null;
   const year = yearOfRacing(offering);
   const perShare = (cents: number) => dollars(Math.round(cents / terms.unitsTotal));
   return {
@@ -91,6 +99,8 @@ function detail(origin: string, offering: OfferingDetailDto) {
       sharesKeptByStable: terms.unitsRetained,
       fewestSharesToClose: terms.minUnitsToClose,
       mostSharesOneMemberMayHold: terms.maxUnitsPerMember,
+      mostSharesALicensedOwnerMayHold: licensed?.units ?? null,
+      licencesNeededToHoldMore: licensed ? describeLicences(licensed.needed) : null,
       billsPaid: terms.structure === "prepaid" ? `${terms.reserveMonths} months paid up front` : "paid as they come, by capital calls",
       setupCosts: dollars(terms.setupCostsCents),
       placementFee: percent(terms.placementFeeBps),

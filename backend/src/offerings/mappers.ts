@@ -106,6 +106,7 @@ export function toTermsDto(offering: Row): OfferingTermsDto {
     acquisitionNote: offering.acquisition_note ?? null,
     minUnitsToClose: offering.min_units_to_close,
     maxUnitsPerMember: offering.max_units_per_member ?? null,
+    licensedMaxUnitsPerMember: offering.licensed_max_units_per_member ?? null,
     closesOn: offering.closes_on ?? null,
     saleCarryBps: offering.sale_carry_bps,
     perks: offering.perks ?? null,

@@ -7,9 +7,11 @@ import {
   BENCHMARKS,
   BREEDS,
   DEAL_STRUCTURES,
+  describeLicences,
   DOCUMENT_KINDS,
   HORSE_STATUSES,
   INVESTOR_ELIGIBILITY,
+  licencesNeededFor,
   ordinal,
   RISK_ACKNOWLEDGEMENTS,
   runningCostBasis,
@@ -243,6 +245,12 @@ function Costs({ offering, units }: { offering: OfferingDetailDto; units: number
 function Deal({ offering }: { offering: OfferingDetailDto }) {
   const { terms, compliance } = offering;
   const offered = terms.unitsTotal - terms.unitsRetained;
+  // A higher limit for licensed owners counts only where SodaPop knows which licences the horse needs.
+  const needed = licencesNeededFor(terms.jurisdiction, offering.horse.breed);
+  const licensedLimit =
+    needed && terms.maxUnitsPerMember !== null && terms.licensedMaxUnitsPerMember !== null
+      ? { units: terms.licensedMaxUnitsPerMember, needed }
+      : null;
   return (
     <div className="grid items-start gap-x-10 gap-y-8 lg:grid-cols-2">
       <div>
@@ -271,6 +279,15 @@ function Deal({ offering }: { offering: OfferingDetailDto }) {
             {terms.maxUnitsPerMember !== null
               ? `${count(terms.maxUnitsPerMember)} shares (${percentOfHorse((terms.maxUnitsPerMember / terms.unitsTotal) * 100)})`
               : "No limit"}
+            {licensedLimit && (
+              <span className="block text-sm text-ink-faint">
+                {count(licensedLimit.units)} ({percentOfHorse((licensedLimit.units / terms.unitsTotal) * 100)}) for an owner with{" "}
+                {describeLicences(licensedLimit.needed)}, checked by SodaPop.{" "}
+                <Link to={`/licences?for=${encodeURIComponent(offering.horse.slug)}`} className="font-semibold text-turf hover:underline">
+                  How to get licensed
+                </Link>
+              </span>
+            )}
           </Fact>
           <Fact label="If the horse is sold at a gain">
             {terms.saleCarryBps > 0 ? `The stable keeps ${pct(terms.saleCarryBps)} of the gain` : "Shared by all owners, by shares"}
@@ -304,7 +321,9 @@ function Deal({ offering }: { offering: OfferingDetailDto }) {
               In this jurisdiction an owner with {pct(compliance.licensingThresholdBps)} of a horse or more needs a racing licence.
               {terms.maxUnitsPerMember !== null &&
               (terms.maxUnitsPerMember / terms.unitsTotal) * 10_000 < compliance.licensingThresholdBps
-                ? " The limit for one member keeps every member below that."
+                ? licensedLimit
+                  ? " The limit for one member keeps members below that, unless SodaPop has checked their licences."
+                  : " The limit for one member keeps every member below that."
                 : " If you would cross it, the stable will tell you what is needed."}
             </p>
           )}

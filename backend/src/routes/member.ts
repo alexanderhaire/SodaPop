@@ -1,9 +1,21 @@
 import { Router } from "express";
-import { cancelReasonSchema, subscriptionInputSchema } from "@sodapop/shared";
+import {
+  cancelReasonSchema,
+  licenceProgressSchema,
+  licenceSubmissionSchema,
+  subscriptionInputSchema,
+} from "@sodapop/shared";
 import { requireUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { parse } from "../lib/errors.ts";
 import { buildPortfolio, buildStatement } from "../offerings/read.ts";
+import {
+  authorityParam,
+  listMyLicences,
+  removeLicence,
+  saveLicenceProgress,
+  submitLicence,
+} from "../services/licences.ts";
 import { cancelReservation, reserveUnits } from "../services/subscriptions.ts";
 import { uuidParam } from "./params.ts";
 
@@ -31,6 +43,29 @@ export function memberRoutes(ctx: AppContext): Router {
 
   router.get("/portfolio/:offeringId/statement", async (req, res) => {
     res.json(await buildStatement(ctx.db, uuidParam(req, "offeringId"), requireUser(req)));
+  });
+
+  // Owner's licences: progress with each authority, and the number once the member has it.
+  router.get("/licences", async (req, res) => {
+    res.json({ licences: await listMyLicences(ctx, requireUser(req)) });
+  });
+
+  router.put("/licences/:authority", async (req, res) => {
+    const user = requireUser(req);
+    const authority = authorityParam(String(req.params.authority));
+    res.json(await saveLicenceProgress(ctx, user, authority, parse(licenceProgressSchema, req.body)));
+  });
+
+  router.post("/licences/:authority/submit", async (req, res) => {
+    const user = requireUser(req);
+    const authority = authorityParam(String(req.params.authority));
+    res.json(await submitLicence(ctx, user, authority, parse(licenceSubmissionSchema, req.body)));
+  });
+
+  router.delete("/licences/:authority", async (req, res) => {
+    const user = requireUser(req);
+    await removeLicence(ctx, user, authorityParam(String(req.params.authority)));
+    res.json({ ok: true });
   });
 
   return router;

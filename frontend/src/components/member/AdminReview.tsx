@@ -12,10 +12,12 @@ import {
   AUDIENCES,
   BREEDS,
   DEAL_STRUCTURES,
+  describeLicences,
   DOCUMENT_KINDS,
   findJurisdictionPreset,
   INVESTOR_ELIGIBILITY,
   JURISDICTION_PRESETS,
+  licencesNeededFor,
   OFFERING_LIMITS,
   PATHS_WITHOUT_ADVERTISING,
   reviewDecisionSchema,
@@ -166,6 +168,13 @@ function Terms({ detail }: { detail: OfferingDetailDto }) {
           {terms.maxUnitsPerMember !== null
             ? `${count(terms.maxUnitsPerMember)} shares (${percentOfHorse((terms.maxUnitsPerMember / terms.unitsTotal) * 100)})`
             : "No limit"}
+          {terms.maxUnitsPerMember !== null && terms.licensedMaxUnitsPerMember !== null && (
+            <span className="block text-ink-soft">
+              {count(terms.licensedMaxUnitsPerMember)} shares (
+              {percentOfHorse((terms.licensedMaxUnitsPerMember / terms.unitsTotal) * 100)}) for an owner whose licences
+              SodaPop has checked
+            </span>
+          )}
         </Fact>
         <Fact label="Who can find it">
           {AUDIENCES[detail.compliance.audience]}
@@ -333,6 +342,20 @@ function ReviewBody({
         </span>
       );
     }
+  }
+  // A higher limit for licensed owners: who gets it, or why nobody can.
+  const licensedCap = cap !== null ? terms.licensedMaxUnitsPerMember : null;
+  if (licensedCap !== null) {
+    const needed = licencesNeededFor(terms.jurisdiction, horse.breed);
+    const licensedNote = needed
+      ? ` Members with ${describeLicences(needed)}, checked on the Licences tab, may hold up to ${plural(licensedCap, "share")} (${percentOfHorse((licensedCap / terms.unitsTotal) * 100)}).`
+      : ` The stable also set ${plural(licensedCap, "share")} for licensed owners, but SodaPop has no licence guide for ${terms.jurisdiction}, so the usual limit applies to everyone.`;
+    capNote = (
+      <>
+        {capNote}
+        {licensedNote}
+      </>
+    );
   }
 
   const eligibilityHint = forced

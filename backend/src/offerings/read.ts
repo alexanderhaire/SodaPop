@@ -32,6 +32,7 @@ import { one, type Queryable, type Row } from "../db/index.ts";
 import { iso } from "../lib/dates.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
+import { licensedOwners, memberLimit } from "../services/licences.ts";
 import {
   toCapitalCallDto,
   toCapitalCallLineDto,
@@ -295,7 +296,10 @@ export async function buildOfferingDetail(
   access: { invited: boolean } = { invited: false },
 ): Promise<OfferingDetailDto> {
   const manages = canManage(row, user);
-  const stake = await viewerStake(db, row.id, user);
+  const [stake, limit] = await Promise.all([
+    viewerStake(db, row.id, user),
+    memberLimit(db, row, row.horse.breed, user?.id ?? null),
+  ]);
   const insider = manages || stake.unitsOwned > 0;
   const visibility = insider ? "" : "AND visibility = 'public'";
 
@@ -319,6 +323,8 @@ export async function buildOfferingDetail(
     invited: access.invited,
     unitsOwned: stake.unitsOwned,
     unitsReserved: stake.unitsReserved,
+    maxUnits: limit.maxUnits,
+    hasLicences: limit.hasLicences,
   };
 
   return {
@@ -369,6 +375,12 @@ export async function loadHolders(db: Queryable, offering: Row): Promise<HolderD
     [offering.id],
   );
   const threshold: number | null = offering.licensing_threshold_bps ?? null;
+  const licensed = await licensedOwners(
+    db,
+    offering,
+    offering.horse.breed,
+    rows.map((row) => row.user_id),
+  );
   return rows.map((row) => ({
     userId: row.user_id,
     fullName: row.full_name,
@@ -377,6 +389,7 @@ export async function loadHolders(db: Queryable, offering: Row): Promise<HolderD
     percent: (row.units / offering.units_total) * 100,
     isStable: row.is_stable,
     needsRacingLicence: threshold !== null && row.units * 10_000 >= threshold * offering.units_total,
+    licensed: licensed.has(row.user_id),
     acquiredAt: iso(row.acquired_at)!,
   }));
 }

@@ -7,6 +7,7 @@ import { Economics } from "./pages/Economics.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Horse } from "./pages/Horse.tsx";
 import { Horses } from "./pages/Horses.tsx";
+import { Licences } from "./pages/Licences.tsx";
 import { Login, Register } from "./pages/Login.tsx";
 import { NotFound } from "./pages/NotFound.tsx";
 import { Owners } from "./pages/Owners.tsx";
@@ -50,6 +51,7 @@ export function App() {
         <Route path="economics" element={<Economics />} />
         <Route path="owners" element={<Owners />} />
         <Route path="risks" element={<Risks />} />
+        <Route path="licences" element={<Licences />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
 

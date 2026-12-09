@@ -171,6 +171,13 @@ export function ReviewStep({
               {terms.maxUnitsPerMember !== null && total > 0
                 ? `${count(terms.maxUnitsPerMember)} shares (${percentOfHorse((terms.maxUnitsPerMember / total) * 100)})`
                 : "No limit"}
+              {terms.maxUnitsPerMember !== null && terms.licensedMaxUnitsPerMember !== null && total > 0 && (
+                <span className="block text-sm text-ink-faint">
+                  {count(terms.licensedMaxUnitsPerMember)} shares (
+                  {percentOfHorse((terms.licensedMaxUnitsPerMember / total) * 100)}) for an owner whose licences SodaPop has
+                  checked
+                </span>
+              )}
             </Term>
             <Term label="Offering closes">{terms.closesOn ? formatDate(terms.closesOn) : "When the stable closes it"}</Term>
             <Term label="Who can find it">

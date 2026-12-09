@@ -22,6 +22,7 @@ import type {
   WindUpReason,
 } from "./domain.ts";
 import type { LedgerCategory } from "./ledger.ts";
+import type { LicenceStatus, LicensingAuthorityId } from "./licensing.ts";
 import type { ClosingStatement, DealStructure } from "./offering.ts";
 import type { RacingAssumptions } from "./projection.ts";
 import type { PurseSchedule } from "./purse.ts";
@@ -125,6 +126,12 @@ export interface OfferingTermsDto {
   placementFeeBps: number;
   minUnitsToClose: number;
   maxUnitsPerMember: number | null;
+  /**
+   * The most shares a member may hold once SodaPop has checked the licences the
+   * horse needs (see licencesNeededFor). Null: licensed members have the same
+   * limit as everyone else.
+   */
+  licensedMaxUnitsPerMember: number | null;
   closesOn: string | null;
   saleCarryBps: number;
   perks: string | null;
@@ -223,6 +230,10 @@ export interface ViewerDto {
   invited: boolean;
   unitsOwned: number;
   unitsReserved: number;
+  /** The most shares this viewer may hold in the horse, counting their licences. Null: no limit per member. */
+  maxUnits: number | null;
+  /** SodaPop has checked every licence this horse needs for this viewer, and none has expired. */
+  hasLicences: boolean;
 }
 
 export interface OfferingDetailDto extends OfferingSummaryDto {
@@ -298,6 +309,8 @@ export interface HolderDto {
   isStable: boolean;
   /** True when this owner's share is at or above the licensing threshold. */
   needsRacingLicence: boolean;
+  /** SodaPop has checked every licence this horse needs for this owner, and none has expired. */
+  licensed: boolean;
   acquiredAt: string;
 }
 
@@ -412,7 +425,14 @@ export interface AdminOverviewDto {
   reviewQueue: OfferingSummaryDto[];
   stables: (StableDto & { ownerName: string; ownerEmail: string; listings: number })[];
   users: UserDto[];
-  counts: { users: number; stables: number; liveOfferings: number; activeOfferings: number };
+  counts: {
+    users: number;
+    stables: number;
+    liveOfferings: number;
+    activeOfferings: number;
+    /** Licences waiting for a check, plus members who asked for help getting one. */
+    licencesToCheck: number;
+  };
 }
 
 export interface AuditEntryDto {
@@ -423,4 +443,26 @@ export interface AuditEntryDto {
   entityId: string | null;
   detail: Record<string, unknown> | null;
   createdAt: string;
+}
+
+/** One member's licence or registration with one authority, and how far they have got with it. */
+export interface OwnerLicenceDto {
+  authority: LicensingAuthorityId;
+  status: LicenceStatus;
+  /** Keys of the guide's steps the member has ticked off. */
+  stepsDone: string[];
+  helpRequested: boolean;
+  licenceNumber: string | null;
+  expiresOn: string | null;
+  /** Checked by SodaPop and not past its expiry date, so it counts towards a higher limit. */
+  current: boolean;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  updatedAt: string;
+}
+
+export interface LicenceReviewDto extends OwnerLicenceDto {
+  id: string;
+  member: { id: string; fullName: string; email: string };
 }
