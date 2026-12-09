@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+import { dollars } from "../src/money.ts";
+import { purseDollarBreakdown, settleRace, type RaceTerms } from "../src/settlement.ts";
+import { standardSchedule, terms } from "./fixtures.ts";
+
+const settle = (finishPosition: number | null, purse = 100_000, extra: Partial<Parameters<typeof settleRace>[0]> = {}) =>
+  settleRace({
+    purseCents: dollars(purse),
+    schedule: standardSchedule,
+    finishPosition,
+    fieldSize: 8,
+    terms,
+    ...extra,
+  });
+
+const line = (result: ReturnType<typeof settleRace>, key: string) =>
+  result.deductions.find((d) => d.key === key)?.amountCents ?? 0;
+
+describe("settleRace", () => {
+  it("runs the full waterfall on a win", () => {
+    const result = settle(1);
+    expect(result.grossPurseCents).toBe(dollars(60_000));
+    expect(line(result, "jockey")).toBe(-dollars(6_000)); // 10%
+    expect(line(result, "trainer")).toBe(-dollars(6_000)); // 10%
+    expect(line(result, "barn_staff")).toBe(-dollars(600)); // 1%
+    expect(line(result, "bookkeeper:dues")).toBe(-dollars(600)); // 1%
+    expect(line(result, "bookkeeper:aftercare")).toBe(-dollars(300)); // 0.5%
+    expect(line(result, "start:pony")).toBe(-dollars(30));
+    expect(line(result, "start:vet")).toBe(-dollars(35));
+    // race costs $13,565 → manager takes 10% of the $46,435 left
+    expect(line(result, "management")).toBe(-dollars(4_643.5));
+    expect(result.totalDeductionsCents).toBe(dollars(18_208.5));
+    expect(result.netToOperatingCents).toBe(dollars(41_791.5));
+    expect(result.takeRateBps).toBe(3_035);
+  });
+
+  it("pays the jockey 5% for third and skips the win-only barn bonus", () => {
+    const result = settle(3);
+    expect(result.grossPurseCents).toBe(dollars(10_000));
+    expect(line(result, "jockey")).toBe(-dollars(500));
+    expect(line(result, "trainer")).toBe(-dollars(1_000));
+    expect(line(result, "barn_staff")).toBe(0);
+    expect(result.netToOperatingCents).toBe(dollars(7_456.5));
+  });
+
+  it("charges the flat mount fee when unplaced", () => {
+    const result = settle(6); // also-ran share: $666.66
+    expect(result.grossPurseCents).toBe(66_666);
+    expect(line(result, "jockey")).toBe(-dollars(125));
+    expect(line(result, "trainer")).toBe(-6_667);
+    expect(line(result, "bookkeeper:dues")).toBe(-667);
+    expect(line(result, "bookkeeper:aftercare")).toBe(-333);
+    expect(line(result, "management")).toBe(-4_000); // 10% of $399.99
+    expect(result.netToOperatingCents).toBe(35_999);
+  });
+
+  it("uses the mount fee when it beats the percentage", () => {
+    const result = settle(3, 8_000); // third money $800 → 5% is $40, below the $125 mount fee
+    expect(line(result, "jockey")).toBe(-dollars(125));
+    expect(result.deductions.find((d) => d.key === "jockey")?.detail).toMatch(/mount fee/i);
+  });
+
+  it("loses money when the horse does not finish", () => {
+    const result = settle(null);
+    expect(result.grossPurseCents).toBe(0);
+    expect(line(result, "trainer")).toBe(0);
+    expect(result.netToOperatingCents).toBe(-dollars(190)); // mount fee + pony + vet
+    expect(result.takeRateBps).toBeNull();
+  });
+
+  it("uses the actual purse credited when supplied", () => {
+    const result = settle(1, 100_000, { grossPurseOverrideCents: dollars(61_500) });
+    expect(result.grossPurseCents).toBe(dollars(61_500));
+    expect(line(result, "jockey")).toBe(-dollars(6_150));
+  });
+
+  it("charges the manager on gross purse when the terms say so", () => {
+    const grossBasis: RaceTerms = { ...terms, managementFeeBasis: "gross_purse" };
+    const result = settleRace({
+      purseCents: dollars(100_000),
+      schedule: standardSchedule,
+      finishPosition: 1,
+      fieldSize: 8,
+      terms: grossBasis,
+    });
+    expect(line(result, "management")).toBe(-dollars(6_000));
+  });
+
+  it("stops the trainer percentage past the agreed position", () => {
+    const topThree: RaceTerms = { ...terms, trainerThroughPosition: 3 };
+    const fourth = settleRace({
+      purseCents: dollars(100_000),
+      schedule: standardSchedule,
+      finishPosition: 4,
+      fieldSize: 8,
+      terms: topThree,
+    });
+    expect(line(fourth, "trainer")).toBe(0);
+  });
+
+  it("keeps deductions and net consistent with gross", () => {
+    for (const position of [1, 2, 3, 4, 5, 6, 7, 8, null]) {
+      const result = settle(position, 43_000);
+      const fromLines = result.deductions.reduce((sum, d) => sum - d.amountCents, 0);
+      expect(fromLines).toBe(result.totalDeductionsCents);
+      expect(result.grossPurseCents - result.totalDeductionsCents).toBe(result.netToOperatingCents);
+      expect(result.deductions.every((d) => d.amountCents < 0)).toBe(true);
+    }
+  });
+
+  it("rejects nonsense terms", () => {
+    expect(() =>
+      settleRace({
+        purseCents: 100,
+        schedule: standardSchedule,
+        finishPosition: 1,
+        fieldSize: 8,
+        terms: { ...terms, trainerBps: 10_001 },
+      }),
+    ).toThrow(RangeError);
+  });
+});
+
+describe("purseDollarBreakdown", () => {
+  it("accounts for every basis point of a win", () => {
+    const slices = purseDollarBreakdown(terms, 1);
+    expect(slices.reduce((sum, s) => sum + s.bps, 0)).toBe(10_000);
+    const get = (key: string) => slices.find((s) => s.key === key)?.bps;
+    expect(get("jockey")).toBe(1_000);
+    expect(get("trainer")).toBe(1_000);
+    expect(get("barn_staff")).toBe(100);
+    expect(get("track_funds")).toBe(150);
+    expect(get("manager")).toBe(775); // 10% of the 77.5% left after race costs
+    expect(get("owners")).toBe(6_975);
+  });
+
+  it("shows the jockey taking nothing by percentage when unplaced", () => {
+    const slices = purseDollarBreakdown(terms, 6);
+    expect(slices.find((s) => s.key === "jockey")?.bps).toBe(0);
+  });
+});

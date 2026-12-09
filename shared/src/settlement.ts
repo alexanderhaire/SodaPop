@@ -1,0 +1,271 @@
+/**
+ * Race settlement: from the purse a horse earned to the cash that actually
+ * reaches its owners.
+ *
+ * Order of the waterfall, mirroring a horsemen's bookkeeper statement:
+ *   gross purse share
+ *   − jockey (percentage when placed, flat mount fee otherwise)
+ *   − trainer commission
+ *   − barn staff bonus
+ *   − track & horsemen deductions (association dues, aftercare, funds)
+ *   − per-start costs (pony, race-day vet, jockey insurance …)
+ *   − manager's purse fee, if the offering has one
+ *   = net to the horse's operating account
+ */
+
+import { bpsOf, type Bps, type Cents, BPS_DENOMINATOR, assertCents } from "./money.ts";
+import type { LedgerCategory } from "./ledger.ts";
+import { purseShareForFinish, ordinal, type PurseSchedule } from "./purse.ts";
+
+export interface PercentDeduction {
+  key: string;
+  label: string;
+  /** Basis points of the gross purse the horse earned. */
+  bps: Bps;
+}
+
+export interface FlatFee {
+  key: string;
+  label: string;
+  cents: Cents;
+}
+
+export type ManagementFeeBasis = "gross_purse" | "net_of_race_costs";
+
+export interface RaceTerms {
+  /** Jockey's share of the horse's purse money by finishing position; index 0 is a win. */
+  jockeyBpsByPosition: readonly Bps[];
+  /** Flat riding fee. Charged whenever it is larger than the percentage (including unplaced runs). */
+  jockeyMountFeeCents: Cents;
+  /** Trainer's share of the horse's purse money. */
+  trainerBps: Bps;
+  /** Last finishing position the trainer's percentage applies to. `null` = all purse money. */
+  trainerThroughPosition: number | null;
+  /** Bonus pool for grooms and other barn staff. */
+  barnStaffBps: Bps;
+  barnStaffThroughPosition: number | null;
+  /** Percentages withheld from purse money by the track or horsemen's group. */
+  bookkeeperDeductions: readonly PercentDeduction[];
+  /** Flat costs incurred every time the horse starts. */
+  perStartFees: readonly FlatFee[];
+  /** Managing owner's fee on purse earnings. */
+  managementFeeBps: Bps;
+  managementFeeBasis: ManagementFeeBasis;
+}
+
+export interface SettlementLine {
+  key: string;
+  category: LedgerCategory;
+  label: string;
+  /** How the figure was arrived at, e.g. "10% of $60,000.00". */
+  detail: string;
+  /** Signed: income positive, deductions negative. */
+  amountCents: Cents;
+}
+
+export interface RaceSettlement {
+  grossPurseCents: Cents;
+  /** Deductions only (all negative). The gross purse is reported separately. */
+  deductions: SettlementLine[];
+  totalDeductionsCents: Cents;
+  /** Gross minus deductions. Negative when an unplaced run costs more than it earns. */
+  netToOperatingCents: Cents;
+  /** Deductions as a share of gross purse, or null when nothing was earned. */
+  takeRateBps: Bps | null;
+}
+
+export interface SettleRaceInput {
+  purseCents: Cents;
+  schedule: PurseSchedule;
+  finishPosition: number | null;
+  fieldSize: number;
+  deadHeatCount?: number;
+  terms: RaceTerms;
+  /** Actual gross purse credited, when it differs from the schedule estimate. */
+  grossPurseOverrideCents?: Cents | null;
+}
+
+function pct(bps: Bps): string {
+  return `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+}
+
+function usd(cents: Cents): string {
+  const abs = Math.abs(cents);
+  const whole = Math.trunc(abs / 100)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `$${whole}.${(abs % 100).toString().padStart(2, "0")}`;
+}
+
+function applies(throughPosition: number | null, finishPosition: number | null): boolean {
+  if (finishPosition === null) return false;
+  return throughPosition === null || finishPosition <= throughPosition;
+}
+
+export function validateRaceTerms(terms: RaceTerms): void {
+  const checkBps = (value: number, label: string) => {
+    if (!Number.isInteger(value) || value < 0 || value > BPS_DENOMINATOR) {
+      throw new RangeError(`${label} must be between 0% and 100%`);
+    }
+  };
+  terms.jockeyBpsByPosition.forEach((bps, i) => checkBps(bps, `jockey share for ${ordinal(i + 1)}`));
+  checkBps(terms.trainerBps, "trainer commission");
+  checkBps(terms.barnStaffBps, "barn staff bonus");
+  checkBps(terms.managementFeeBps, "management fee");
+  terms.bookkeeperDeductions.forEach((d) => checkBps(d.bps, d.label));
+  assertCents(terms.jockeyMountFeeCents, "jockey mount fee");
+  if (terms.jockeyMountFeeCents < 0) throw new RangeError("jockey mount fee must not be negative");
+  terms.perStartFees.forEach((f) => {
+    assertCents(f.cents, f.label);
+    if (f.cents < 0) throw new RangeError(`${f.label} must not be negative`);
+  });
+}
+
+/** Compute the full waterfall for one start. */
+export function settleRace(input: SettleRaceInput): RaceSettlement {
+  const { terms, finishPosition } = input;
+  validateRaceTerms(terms);
+
+  const scheduleGross = purseShareForFinish({
+    purseCents: input.purseCents,
+    schedule: input.schedule,
+    finishPosition,
+    fieldSize: input.fieldSize,
+    deadHeatCount: input.deadHeatCount,
+  });
+  const override = input.grossPurseOverrideCents;
+  if (override !== undefined && override !== null) {
+    assertCents(override, "gross purse");
+    if (override < 0) throw new RangeError("gross purse must not be negative");
+  }
+  const gross = override ?? scheduleGross;
+
+  const deductions: SettlementLine[] = [];
+  const push = (line: Omit<SettlementLine, "amountCents"> & { cents: Cents }) => {
+    if (line.cents <= 0) return;
+    deductions.push({
+      key: line.key,
+      category: line.category,
+      label: line.label,
+      detail: line.detail,
+      amountCents: -line.cents,
+    });
+  };
+
+  // Jockey: percentage of the horse's purse money when placed, never less than the mount fee.
+  const jockeyBps = finishPosition === null ? 0 : (terms.jockeyBpsByPosition[finishPosition - 1] ?? 0);
+  const jockeyPercentCents = bpsOf(gross, jockeyBps);
+  if (jockeyPercentCents >= terms.jockeyMountFeeCents && jockeyPercentCents > 0) {
+    push({
+      key: "jockey",
+      category: "jockey_fee",
+      label: "Jockey",
+      detail: `${pct(jockeyBps)} of ${usd(gross)}`,
+      cents: jockeyPercentCents,
+    });
+  } else {
+    push({
+      key: "jockey",
+      category: "jockey_fee",
+      label: "Jockey",
+      detail: jockeyBps > 0 ? "Mount fee (larger than the percentage)" : "Mount fee",
+      cents: terms.jockeyMountFeeCents,
+    });
+  }
+
+  if (applies(terms.trainerThroughPosition, finishPosition)) {
+    push({
+      key: "trainer",
+      category: "trainer_commission",
+      label: "Trainer commission",
+      detail: `${pct(terms.trainerBps)} of ${usd(gross)}`,
+      cents: bpsOf(gross, terms.trainerBps),
+    });
+  }
+
+  if (applies(terms.barnStaffThroughPosition, finishPosition)) {
+    push({
+      key: "barn_staff",
+      category: "barn_staff_bonus",
+      label: "Barn staff bonus",
+      detail: `${pct(terms.barnStaffBps)} of ${usd(gross)}`,
+      cents: bpsOf(gross, terms.barnStaffBps),
+    });
+  }
+
+  for (const deduction of terms.bookkeeperDeductions) {
+    push({
+      key: `bookkeeper:${deduction.key}`,
+      category: "bookkeeper_deduction",
+      label: deduction.label,
+      detail: `${pct(deduction.bps)} of ${usd(gross)}`,
+      cents: bpsOf(gross, deduction.bps),
+    });
+  }
+
+  for (const fee of terms.perStartFees) {
+    push({
+      key: `start:${fee.key}`,
+      category: "race_day",
+      label: fee.label,
+      detail: "Per start",
+      cents: fee.cents,
+    });
+  }
+
+  const raceCosts = deductions.reduce((sum, line) => sum - line.amountCents, 0);
+  if (terms.managementFeeBps > 0) {
+    const basis = terms.managementFeeBasis === "gross_purse" ? gross : Math.max(gross - raceCosts, 0);
+    push({
+      key: "management",
+      category: "management_fee",
+      label: "Manager's purse fee",
+      detail:
+        terms.managementFeeBasis === "gross_purse"
+          ? `${pct(terms.managementFeeBps)} of ${usd(gross)}`
+          : `${pct(terms.managementFeeBps)} of ${usd(basis)} after race costs`,
+      cents: bpsOf(basis, terms.managementFeeBps),
+    });
+  }
+
+  const totalDeductionsCents = deductions.reduce((sum, line) => sum - line.amountCents, 0);
+  return {
+    grossPurseCents: gross,
+    deductions,
+    totalDeductionsCents,
+    netToOperatingCents: gross - totalDeductionsCents,
+    takeRateBps: gross > 0 ? Math.round((totalDeductionsCents * BPS_DENOMINATOR) / gross) : null,
+  };
+}
+
+export interface PurseDollarSlice {
+  key: "jockey" | "trainer" | "barn_staff" | "track_funds" | "manager" | "owners";
+  label: string;
+  bps: Bps;
+}
+
+/**
+ * Where each dollar of purse money goes for a given finish, counting only the
+ * percentage-based deductions (flat fees depend on the size of the purse).
+ */
+export function purseDollarBreakdown(terms: RaceTerms, finishPosition: number): PurseDollarSlice[] {
+  validateRaceTerms(terms);
+  const jockey = terms.jockeyBpsByPosition[finishPosition - 1] ?? 0;
+  const trainer = applies(terms.trainerThroughPosition, finishPosition) ? terms.trainerBps : 0;
+  const barn = applies(terms.barnStaffThroughPosition, finishPosition) ? terms.barnStaffBps : 0;
+  const track = terms.bookkeeperDeductions.reduce((sum, d) => sum + d.bps, 0);
+  const raceCostBps = jockey + trainer + barn + track;
+  const manager =
+    terms.managementFeeBasis === "gross_purse"
+      ? terms.managementFeeBps
+      : Math.round(((BPS_DENOMINATOR - raceCostBps) * terms.managementFeeBps) / BPS_DENOMINATOR);
+  const owners = Math.max(BPS_DENOMINATOR - raceCostBps - manager, 0);
+  return [
+    { key: "owners", label: "Owners", bps: owners },
+    { key: "jockey", label: "Jockey", bps: jockey },
+    { key: "trainer", label: "Trainer", bps: trainer },
+    { key: "barn_staff", label: "Barn staff", bps: barn },
+    { key: "track_funds", label: "Track & horsemen funds", bps: track },
+    { key: "manager", label: "Manager", bps: manager },
+  ];
+}

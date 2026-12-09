@@ -1,0 +1,410 @@
+/**
+ * Shapes of what the API returns. The server builds these; the web app
+ * consumes them. Dates are ISO strings; money is integer cents.
+ */
+
+import type { CostProfile } from "./costs.ts";
+import type {
+  AccreditationStatus,
+  Breed,
+  DocumentKind,
+  HorseSex,
+  HorseStatus,
+  InvestorEligibility,
+  KycStatus,
+  OfferingStatus,
+  RaceClass,
+  SecuritiesPath,
+  SubscriptionStatus,
+  Surface,
+  UpdateKind,
+  WindUpReason,
+} from "./domain.ts";
+import type { LedgerCategory } from "./ledger.ts";
+import type { ClosingStatement, DealStructure } from "./offering.ts";
+import type { RacingAssumptions } from "./projection.ts";
+import type { PurseSchedule } from "./purse.ts";
+import type { RaceTerms } from "./settlement.ts";
+import type { Silks } from "./silks.ts";
+
+export interface ApiErrorBody {
+  error: {
+    code: string;
+    message: string;
+    /** Field path → message, for validation errors. */
+    fields?: Record<string, string>;
+  };
+}
+
+export interface UserDto {
+  id: string;
+  email: string;
+  fullName: string;
+  role: "member" | "admin";
+  country: string | null;
+  region: string | null;
+  phone: string | null;
+  kycStatus: KycStatus;
+  accreditationStatus: AccreditationStatus;
+  createdAt: string;
+}
+
+export interface SessionDto {
+  user: UserDto | null;
+  /** True when the signed-in user manages at least one stable. */
+  managesStable: boolean;
+  platform: PlatformInfoDto;
+}
+
+export interface PlatformInfoDto {
+  /** True when the database holds seeded sample data rather than real offerings. */
+  demoMode: boolean;
+  placementFeeBps: number;
+  servicingFeeMonthlyCents: number;
+}
+
+export interface StableDto {
+  id: string;
+  slug: string;
+  name: string;
+  location: string | null;
+  about: string | null;
+  licenseInfo: string | null;
+  silks: Silks;
+  verificationStatus: "unverified" | "pending" | "verified";
+  createdAt: string;
+}
+
+export interface HorseRecordDto {
+  starts: number;
+  wins: number;
+  seconds: number;
+  thirds: number;
+  earningsCents: number;
+}
+
+export interface HorseDto {
+  id: string;
+  slug: string;
+  name: string;
+  breed: Breed;
+  sex: HorseSex;
+  color: string | null;
+  foaledYear: number;
+  sire: string | null;
+  dam: string | null;
+  damSire: string | null;
+  registrationNumber: string | null;
+  trainerName: string;
+  trainerBase: string;
+  status: HorseStatus;
+  story: string;
+  photoUrl: string | null;
+  /** Career record: what the stable declared before listing plus results recorded here. */
+  record: HorseRecordDto;
+  /** The record declared at listing, before any result recorded on SodaPop. */
+  priorRecord: HorseRecordDto;
+}
+
+export interface OfferingTermsDto {
+  structure: DealStructure;
+  valuationCents: number;
+  valuationBasis: string;
+  acquisitionCostCents: number | null;
+  acquisitionNote: string | null;
+  unitsTotal: number;
+  unitsRetained: number;
+  reserveMonths: number;
+  monthlyCostCents: number;
+  setupCostsCents: number;
+  placementFeeBps: number;
+  minUnitsToClose: number;
+  maxUnitsPerMember: number | null;
+  closesOn: string | null;
+  saleCarryBps: number;
+  perks: string | null;
+  riskNotes: string | null;
+  jurisdiction: string;
+}
+
+export interface OfferingComplianceDto {
+  securitiesPath: SecuritiesPath;
+  investorEligibility: InvestorEligibility;
+  /** Ownership share (bps) at which the racing regulator requires an owner's licence. */
+  licensingThresholdBps: number | null;
+}
+
+export interface OfferingProgressDto {
+  unitsOffered: number;
+  unitsReserved: number;
+  unitsFunded: number;
+  unitsAvailable: number;
+  ownersCount: number;
+}
+
+export interface OfferingSummaryDto {
+  id: string;
+  status: OfferingStatus;
+  horse: HorseDto;
+  stable: StableDto;
+  structure: DealStructure;
+  unitPriceCents: number;
+  unitsTotal: number;
+  valuationCents: number;
+  monthlyCostCents: number;
+  reserveMonths: number;
+  closesOn: string | null;
+  progress: OfferingProgressDto;
+  compliance: OfferingComplianceDto;
+  wentLiveAt: string | null;
+  closedAt: string | null;
+}
+
+export interface DocumentDto {
+  id: string;
+  kind: DocumentKind;
+  title: string;
+  url: string;
+  visibility: "public" | "owners";
+  createdAt: string;
+}
+
+export interface UpdateDto {
+  id: string;
+  kind: UpdateKind;
+  title: string;
+  body: string;
+  visibility: "public" | "owners";
+  authorName: string;
+  createdAt: string;
+}
+
+export interface SettlementLineDto {
+  key: string;
+  category: LedgerCategory;
+  label: string;
+  /** Signed: deductions are negative. */
+  amountCents: number;
+}
+
+export interface RaceDto {
+  id: string;
+  raceDate: string;
+  track: string;
+  raceName: string | null;
+  raceClass: RaceClass;
+  surface: Surface | null;
+  distance: string | null;
+  purseCents: number;
+  fieldSize: number;
+  finishPosition: number | null;
+  deadHeatCount: number;
+  jockeyName: string | null;
+  grossPurseCents: number;
+  deductionsCents: number;
+  netCents: number;
+  /** Line-by-line deductions. Only sent to owners and managers. */
+  deductions: SettlementLineDto[] | null;
+  notes: string | null;
+}
+
+export interface ViewerDto {
+  signedIn: boolean;
+  canManage: boolean;
+  isAdmin: boolean;
+  unitsOwned: number;
+  unitsReserved: number;
+}
+
+export interface OfferingDetailDto extends OfferingSummaryDto {
+  terms: OfferingTermsDto;
+  costProfile: CostProfile;
+  raceTerms: RaceTerms;
+  purseSchedule: PurseSchedule;
+  racingAssumptions: RacingAssumptions;
+  documents: DocumentDto[];
+  updates: UpdateDto[];
+  races: RaceDto[];
+  closingStatement: ClosingStatement | null;
+  windUp: { reason: WindUpReason; note: string; effectiveOn: string } | null;
+  review: { notes: string | null; reviewedAt: string | null } | null;
+  /** Books of the horse's operating account. Null unless the viewer owns shares or manages the offering. */
+  books: OfferingBooksDto | null;
+  viewer: ViewerDto;
+}
+
+export interface LedgerEntryDto {
+  id: string;
+  entryDate: string;
+  category: LedgerCategory;
+  amountCents: number;
+  memo: string;
+  payee: string | null;
+  raceId: string | null;
+  distributionId: string | null;
+  capitalCallId: string | null;
+  reversesEntryId: string | null;
+  reversedByEntryId: string | null;
+  documentUrl: string | null;
+  createdAt: string;
+}
+
+export interface CategoryTotalDto {
+  category: LedgerCategory;
+  totalCents: number;
+}
+
+export interface OfferingBooksDto {
+  balanceCents: number;
+  totalsByCategory: CategoryTotalDto[];
+  entries: LedgerEntryDto[];
+  /** Average monthly spend on upkeep and administration over the last three full months, if known. */
+  recentMonthlyBurnCents: number | null;
+}
+
+export interface SubscriptionDto {
+  id: string;
+  offeringId: string;
+  horseName: string;
+  horseSlug: string;
+  units: number;
+  unitPriceCents: number;
+  totalCents: number;
+  status: SubscriptionStatus;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  createdAt: string;
+  fundedAt: string | null;
+  cancelledAt: string | null;
+  /** Only populated on manager views. */
+  member: { id: string; fullName: string; email: string; kycStatus: KycStatus; accreditationStatus: AccreditationStatus } | null;
+}
+
+export interface HolderDto {
+  userId: string;
+  fullName: string;
+  email: string;
+  units: number;
+  percent: number;
+  isStable: boolean;
+  /** True when this owner's share is at or above the licensing threshold. */
+  needsRacingLicence: boolean;
+  acquiredAt: string;
+}
+
+export interface DistributionLineDto {
+  id: string;
+  userId: string;
+  fullName: string;
+  units: number;
+  amountCents: number;
+  status: "pending" | "paid";
+  paidAt: string | null;
+  paymentReference: string | null;
+}
+
+export interface DistributionDto {
+  id: string;
+  offeringId: string;
+  declaredOn: string;
+  kind: "earnings" | "final";
+  totalCents: number;
+  memo: string;
+  status: "declared" | "paid";
+  lines: DistributionLineDto[];
+}
+
+export interface CapitalCallLineDto {
+  id: string;
+  userId: string;
+  fullName: string;
+  units: number;
+  amountCents: number;
+  status: "due" | "paid" | "waived";
+  paidAt: string | null;
+  paymentReference: string | null;
+}
+
+export interface CapitalCallDto {
+  id: string;
+  offeringId: string;
+  calledOn: string;
+  dueOn: string;
+  totalCents: number;
+  purpose: string;
+  status: "open" | "settled" | "cancelled";
+  lines: CapitalCallLineDto[];
+}
+
+/** Everything a manager needs to run one horse. */
+export interface ManageOfferingDto {
+  offering: OfferingDetailDto;
+  subscriptions: SubscriptionDto[];
+  holders: HolderDto[];
+  distributions: DistributionDto[];
+  capitalCalls: CapitalCallDto[];
+}
+
+export interface PortfolioHoldingDto {
+  offering: OfferingSummaryDto;
+  units: number;
+  percent: number;
+  /** What the member paid for the shares (funded reservations). Zero for a stable's retained shares. */
+  paidInCents: number;
+  /** Capital-call contributions paid after closing. */
+  contributedCents: number;
+  distributionsPaidCents: number;
+  distributionsPendingCents: number;
+  callsDueCents: number;
+  /** This holding's pro-rata share of the operating balance. */
+  shareOfBalanceCents: number;
+}
+
+export interface PortfolioDto {
+  holdings: PortfolioHoldingDto[];
+  reservations: SubscriptionDto[];
+  totals: {
+    paidInCents: number;
+    contributedCents: number;
+    distributionsPaidCents: number;
+    callsDueCents: number;
+  };
+}
+
+export interface StatementLineDto {
+  category: LedgerCategory;
+  totalCents: number;
+  /** The owner's pro-rata share, rounded to the cent for display. */
+  shareCents: number;
+}
+
+/** One owner's view of one horse. */
+export interface StatementDto {
+  offering: OfferingSummaryDto;
+  units: number;
+  percent: number;
+  balanceCents: number;
+  shareOfBalanceCents: number;
+  lines: StatementLineDto[];
+  entries: LedgerEntryDto[];
+  distributions: { id: string; declaredOn: string; memo: string; amountCents: number; status: "pending" | "paid" }[];
+  capitalCalls: { id: string; calledOn: string; dueOn: string; purpose: string; amountCents: number; status: "due" | "paid" | "waived" }[];
+  races: RaceDto[];
+}
+
+export interface AdminOverviewDto {
+  reviewQueue: OfferingSummaryDto[];
+  stables: (StableDto & { ownerName: string; ownerEmail: string; listings: number })[];
+  users: UserDto[];
+  counts: { users: number; stables: number; liveOfferings: number; activeOfferings: number };
+}
+
+export interface AuditEntryDto {
+  id: string;
+  actorName: string | null;
+  action: string;
+  entity: string;
+  entityId: string | null;
+  detail: Record<string, unknown> | null;
+  createdAt: string;
+}

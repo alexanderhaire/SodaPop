@@ -1,0 +1,463 @@
+/**
+ * Input validation shared by the API and the forms that call it.
+ */
+
+import { z } from "zod";
+import {
+  ACCREDITATION_STATUSES,
+  BREEDS,
+  DOCUMENT_KINDS,
+  HORSE_SEXES,
+  HORSE_STATUSES,
+  INVESTOR_ELIGIBILITY,
+  KYC_STATUSES,
+  RACE_CLASSES,
+  RISK_ACKNOWLEDGEMENT_KEYS,
+  SECURITIES_PATHS,
+  SURFACES,
+  UPDATE_KINDS,
+  WIND_UP_REASONS,
+} from "./domain.ts";
+import { LEDGER_CATEGORY_KEYS, MANUAL_LEDGER_CATEGORIES, type LedgerCategory } from "./ledger.ts";
+import { MAX_CENTS } from "./money.ts";
+import { OFFERING_LIMITS } from "./offering.ts";
+import { SILK_BODY_PATTERNS, SILK_CAP_PATTERNS, SILK_SLEEVE_PATTERNS } from "./silks.ts";
+
+const keysOf = <T extends Record<string, unknown>>(record: T) =>
+  Object.keys(record) as [keyof T & string, ...(keyof T & string)[]];
+
+const cents = (max: number = MAX_CENTS) =>
+  z.number({ error: "Enter an amount" }).int("Use whole cents").min(0, "Cannot be negative").max(max, "Amount is too large");
+const positiveCents = (max: number = MAX_CENTS) => cents(max).min(1, "Enter an amount greater than zero");
+const bps = (max = 10_000) =>
+  z.number({ error: "Enter a percentage" }).int().min(0, "Cannot be negative").max(max, `Cannot be more than ${max / 100}%`);
+const text = (max: number) => z.string().trim().max(max, `Keep this under ${max} characters`);
+const requiredText = (min: number, max: number, what: string) =>
+  z.string({ error: `${what} is required` }).trim().min(min, `${what} is required`).max(max, `Keep this under ${max} characters`);
+const optionalText = (max: number) =>
+  text(max)
+    .nullish()
+    .transform((value) => (value ? value : null));
+
+const isoDate = z
+  .string({ error: "Enter a date" })
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use the format YYYY-MM-DD")
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }, "That date does not exist");
+
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Pick a colour");
+
+/** A link to an uploaded file or an external https URL. */
+const assetUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((value) => value.startsWith("/uploads/") || value.startsWith("/images/") || /^https:\/\//.test(value), {
+    message: "Use an uploaded file or an https:// link",
+  });
+
+// --- accounts ---------------------------------------------------------------
+
+export const registerSchema = z.object({
+  email: z.email("Enter a valid email address").trim().toLowerCase().max(254),
+  password: z
+    .string({ error: "Choose a password" })
+    .min(10, "Use at least 10 characters")
+    .max(200, "Keep the password under 200 characters"),
+  fullName: requiredText(2, 120, "Your name"),
+});
+export type RegisterInput = z.infer<typeof registerSchema>;
+
+export const loginSchema = z.object({
+  email: z.email("Enter a valid email address").trim().toLowerCase(),
+  password: z.string({ error: "Enter your password" }).min(1, "Enter your password").max(200),
+});
+export type LoginInput = z.infer<typeof loginSchema>;
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string({ error: "Enter your current password" }).min(1, "Enter your current password").max(200),
+  newPassword: z
+    .string({ error: "Choose a new password" })
+    .min(10, "Use at least 10 characters")
+    .max(200, "Keep the password under 200 characters"),
+});
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+export const profileSchema = z.object({
+  fullName: requiredText(2, 120, "Your name"),
+  country: optionalText(2),
+  region: optionalText(60),
+  phone: optionalText(30),
+  accreditationSelfCertified: z.boolean().optional(),
+});
+export type ProfileInput = z.infer<typeof profileSchema>;
+
+// --- stables ----------------------------------------------------------------
+
+export const silksSchema = z.object({
+  body: hexColor,
+  bodyPattern: z.enum(SILK_BODY_PATTERNS),
+  bodyAccent: hexColor,
+  sleeves: hexColor,
+  sleevePattern: z.enum(SILK_SLEEVE_PATTERNS),
+  sleeveAccent: hexColor,
+  cap: hexColor,
+  capPattern: z.enum(SILK_CAP_PATTERNS),
+  capAccent: hexColor,
+});
+
+export const stableInputSchema = z.object({
+  name: requiredText(2, 80, "Stable name"),
+  location: optionalText(120),
+  about: optionalText(2_000),
+  licenseInfo: optionalText(500),
+  silks: silksSchema,
+});
+export type StableInput = z.infer<typeof stableInputSchema>;
+
+// --- economics inputs ---------------------------------------------------------
+
+export const costProfileSchema = z.object({
+  trainingDayRateCents: cents(100_000),
+  layupDayRateCents: cents(100_000),
+  vetMonthlyCents: cents(5_000_000),
+  farrierMonthlyCents: cents(1_000_000),
+  transportMonthlyCents: cents(5_000_000),
+  suppliesMonthlyCents: cents(1_000_000),
+  insuredValueCents: cents(),
+  insuranceRateBps: bps(2_500),
+  adminMonthlyCents: cents(5_000_000),
+  managementMonthlyCents: cents(5_000_000),
+  platformMonthlyCents: cents(5_000_000),
+  expectedLayupMonthsPerYear: z.number().min(0).max(12),
+});
+
+const alsoRanSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("none") }),
+  z.object({ kind: z.literal("bps_each"), bps: bps(2_000) }),
+  z.object({ kind: z.literal("bps_each_off_top"), bps: bps(500) }),
+  z.object({ kind: z.literal("flat_each"), cents: cents(100_000_00) }),
+  z.object({ kind: z.literal("split_remainder") }),
+]);
+
+export const purseScheduleSchema = z
+  .object({
+    id: text(60),
+    label: text(120),
+    placeBps: z.array(bps()).min(1).max(12).readonly(),
+    alsoRan: alsoRanSchema,
+    note: text(500).optional(),
+  })
+  .refine((schedule) => schedule.placeBps.reduce((sum, value) => sum + value, 0) <= 10_000, {
+    message: "The places add up to more than 100% of the purse",
+    path: ["placeBps"],
+  });
+
+export const raceTermsSchema = z.object({
+  jockeyBpsByPosition: z.array(bps(3_000)).max(6).readonly(),
+  jockeyMountFeeCents: cents(1_000_000),
+  trainerBps: bps(3_000),
+  trainerThroughPosition: z.number().int().min(1).max(20).nullable(),
+  barnStaffBps: bps(1_000),
+  barnStaffThroughPosition: z.number().int().min(1).max(20).nullable(),
+  bookkeeperDeductions: z
+    .array(z.object({ key: requiredText(1, 40, "Key"), label: requiredText(1, 80, "Label"), bps: bps(1_000) }))
+    .max(8)
+    .readonly(),
+  perStartFees: z
+    .array(z.object({ key: requiredText(1, 40, "Key"), label: requiredText(1, 80, "Label"), cents: cents(1_000_000) }))
+    .max(8)
+    .readonly(),
+  managementFeeBps: bps(2_500),
+  managementFeeBasis: z.enum(["gross_purse", "net_of_race_costs"]),
+});
+
+export const racingAssumptionsSchema = z
+  .object({
+    startsPerYear: z.number().min(0).max(40),
+    averagePurseCents: cents(),
+    fieldSize: z.number().int().min(2).max(24),
+    finishRatesBps: z.array(z.number().min(0).max(10_000)).max(6).readonly(),
+  })
+  .refine((a) => a.finishRatesBps.reduce((sum, value) => sum + value, 0) <= 10_000, {
+    message: "Finish rates add up to more than 100%",
+    path: ["finishRatesBps"],
+  });
+
+// --- listings ---------------------------------------------------------------
+
+const currentYear = () => new Date().getUTCFullYear();
+
+export const horseInputSchema = z.object({
+  name: requiredText(2, 60, "Horse name"),
+  breed: z.enum(keysOf(BREEDS)),
+  sex: z.enum(keysOf(HORSE_SEXES)),
+  color: optionalText(40),
+  foaledYear: z
+    .number({ error: "Enter the year foaled" })
+    .int()
+    .min(1995, "Check the year foaled")
+    .refine((year) => year <= currentYear(), "Year foaled cannot be in the future"),
+  sire: optionalText(60),
+  dam: optionalText(60),
+  damSire: optionalText(60),
+  registrationNumber: optionalText(40),
+  trainerName: requiredText(2, 80, "Trainer"),
+  trainerBase: requiredText(2, 120, "Where the horse is stabled"),
+  status: z.enum(keysOf(HORSE_STATUSES)),
+  story: requiredText(40, 6_000, "A description of at least a few sentences"),
+  photoUrl: assetUrl.nullish().transform((value) => value ?? null),
+  priorStarts: z.number().int().min(0).max(300),
+  priorWins: z.number().int().min(0).max(300),
+  priorSeconds: z.number().int().min(0).max(300),
+  priorThirds: z.number().int().min(0).max(300),
+  priorEarningsCents: cents(),
+});
+export type HorseInput = z.infer<typeof horseInputSchema>;
+
+export const offeringTermsInputSchema = z.object({
+  structure: z.enum(["prepaid", "pay_as_you_go"]),
+  valuationCents: positiveCents(),
+  valuationBasis: requiredText(20, 2_000, "An explanation of how you arrived at the valuation"),
+  acquisitionCostCents: cents().nullable(),
+  acquisitionNote: optionalText(500),
+  unitsTotal: z
+    .number({ error: "Enter the number of shares" })
+    .int()
+    .min(OFFERING_LIMITS.minUnitsTotal, `Use at least ${OFFERING_LIMITS.minUnitsTotal} shares`)
+    .max(OFFERING_LIMITS.maxUnitsTotal, `Use at most ${OFFERING_LIMITS.maxUnitsTotal} shares`),
+  unitsRetained: z.number().int().min(0),
+  reserveMonths: z.number().int().min(0).max(OFFERING_LIMITS.maxReserveMonths),
+  setupCostsCents: cents(),
+  minUnitsToClose: z.number().int().min(0),
+  maxUnitsPerMember: z.number().int().min(1).nullable(),
+  closesOn: isoDate.nullable(),
+  saleCarryBps: bps(3_000),
+  perks: optionalText(2_000),
+  riskNotes: optionalText(4_000),
+  jurisdiction: requiredText(2, 40, "Racing jurisdiction"),
+});
+
+export const listingInputSchema = z
+  .object({
+    stableId: z.uuid(),
+    horse: horseInputSchema,
+    terms: offeringTermsInputSchema,
+    costProfile: costProfileSchema,
+    raceTerms: raceTermsSchema,
+    purseSchedule: purseScheduleSchema,
+    racingAssumptions: racingAssumptionsSchema,
+  })
+  .superRefine((listing, ctx) => {
+    const { terms } = listing;
+    if (terms.unitsRetained >= terms.unitsTotal) {
+      ctx.addIssue({ code: "custom", path: ["terms", "unitsRetained"], message: "You must offer at least one share" });
+    }
+    const offered = terms.unitsTotal - terms.unitsRetained;
+    if (terms.minUnitsToClose > offered) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["terms", "minUnitsToClose"],
+        message: "The minimum to close cannot exceed the shares on offer",
+      });
+    }
+    if (terms.maxUnitsPerMember !== null && terms.maxUnitsPerMember > offered) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["terms", "maxUnitsPerMember"],
+        message: "The per-member limit cannot exceed the shares on offer",
+      });
+    }
+    const { horse } = listing;
+    if (horse.priorWins + horse.priorSeconds + horse.priorThirds > horse.priorStarts) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["horse", "priorStarts"],
+        message: "Wins, seconds and thirds add up to more than the number of starts",
+      });
+    }
+    if (listing.racingAssumptions.finishRatesBps.length > listing.racingAssumptions.fieldSize) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["racingAssumptions", "fieldSize"],
+        message: "Field size is smaller than the number of finish rates",
+      });
+    }
+  });
+export type ListingInput = z.infer<typeof listingInputSchema>;
+
+/** Day-to-day facts about the horse the manager keeps current after listing. */
+export const horseCareInputSchema = z.object({
+  status: z.enum(["unraced", "in_training", "racing", "layup"]),
+  trainerName: requiredText(2, 80, "Trainer"),
+  trainerBase: requiredText(2, 120, "Where the horse is stabled"),
+  photoUrl: assetUrl.nullish().transform((value) => value ?? null),
+});
+export type HorseCareInput = z.infer<typeof horseCareInputSchema>;
+
+export const documentInputSchema = z.object({
+  kind: z.enum(keysOf(DOCUMENT_KINDS)),
+  title: requiredText(2, 120, "Title"),
+  url: assetUrl,
+  visibility: z.enum(["public", "owners"]),
+});
+export type DocumentInput = z.infer<typeof documentInputSchema>;
+
+export const reviewDecisionSchema = z
+  .object({
+    decision: z.enum(["approve", "request_changes"]),
+    notes: optionalText(4_000),
+    securitiesPath: z.enum(keysOf(SECURITIES_PATHS)).optional(),
+    investorEligibility: z.enum(keysOf(INVESTOR_ELIGIBILITY)).optional(),
+    licensingThresholdBps: bps().nullable().optional(),
+    placementFeeBps: bps(OFFERING_LIMITS.maxPlacementFeeBps).optional(),
+  })
+  .superRefine((review, ctx) => {
+    if (review.decision === "approve" && (!review.securitiesPath || review.securitiesPath === "undetermined")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["securitiesPath"],
+        message: "Choose how this offering is being made before approving it",
+      });
+    }
+    if (review.decision === "request_changes" && !review.notes) {
+      ctx.addIssue({ code: "custom", path: ["notes"], message: "Tell the stable what needs to change" });
+    }
+  });
+export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
+
+// --- owning shares ------------------------------------------------------------
+
+export const subscriptionInputSchema = z.object({
+  units: z.number({ error: "Enter the number of shares" }).int().min(1, "Reserve at least one share").max(100_000),
+  acknowledgements: z
+    .array(z.string())
+    .refine((accepted) => RISK_ACKNOWLEDGEMENT_KEYS.every((key) => accepted.includes(key)), {
+      message: "Please confirm each statement before reserving",
+    }),
+});
+export type SubscriptionInput = z.infer<typeof subscriptionInputSchema>;
+
+export const PAYMENT_METHODS = {
+  wire: "Wire transfer",
+  ach: "ACH / bank transfer",
+  check: "Cheque",
+  card: "Card",
+  other: "Other",
+} as const;
+export type PaymentMethod = keyof typeof PAYMENT_METHODS;
+
+export const paymentReferenceSchema = z.object({
+  paymentMethod: z.enum(keysOf(PAYMENT_METHODS)),
+  paymentReference: optionalText(120),
+});
+export type PaymentReferenceInput = z.infer<typeof paymentReferenceSchema>;
+
+export const cancelReasonSchema = z.object({
+  reason: optionalText(300),
+});
+
+/** Mark one owner's distribution payment as sent, or all outstanding ones when `lineId` is omitted. */
+export const distributionPaymentSchema = paymentReferenceSchema.extend({
+  lineId: z.uuid().nullish().transform((value) => value ?? null),
+});
+export type DistributionPaymentInput = z.infer<typeof distributionPaymentSchema>;
+
+/** Settle one owner's part of a capital call. */
+export const callLineActionSchema = z.discriminatedUnion("action", [
+  paymentReferenceSchema.extend({ action: z.literal("paid") }),
+  z.object({ action: z.literal("waived") }),
+]);
+export type CallLineActionInput = z.infer<typeof callLineActionSchema>;
+
+// --- running the horse ----------------------------------------------------------
+
+export const ledgerEntryInputSchema = z.object({
+  entryDate: isoDate,
+  category: z.enum(MANUAL_LEDGER_CATEGORIES as [LedgerCategory, ...LedgerCategory[]]),
+  amountCents: positiveCents(),
+  memo: requiredText(3, 300, "A description"),
+  payee: optionalText(120),
+  documentUrl: assetUrl.nullish().transform((value) => value ?? null),
+});
+export type LedgerEntryInput = z.infer<typeof ledgerEntryInputSchema>;
+
+const settlementLineSchema = z.object({
+  key: requiredText(1, 60, "Key"),
+  category: z.enum(LEDGER_CATEGORY_KEYS as [LedgerCategory, ...LedgerCategory[]]),
+  label: requiredText(1, 120, "Label"),
+  /** Positive magnitude of the deduction. */
+  amountCents: cents(),
+});
+
+export const raceResultInputSchema = z
+  .object({
+    raceDate: isoDate,
+    track: requiredText(2, 80, "Track"),
+    raceName: optionalText(160),
+    raceClass: z.enum(keysOf(RACE_CLASSES)),
+    surface: z.enum(keysOf(SURFACES)).nullable(),
+    distance: optionalText(40),
+    purseCents: cents(),
+    fieldSize: z.number({ error: "Enter the number of starters" }).int().min(1).max(30),
+    finishPosition: z.number().int().min(1).max(30).nullable(),
+    deadHeatCount: z.number().int().min(1).max(6).default(1),
+    jockeyName: optionalText(80),
+    /** Gross purse actually credited. Omit to use the schedule estimate. */
+    grossPurseCents: cents().nullish(),
+    /** Deductions as they appear on the bookkeeper statement. Omit to use the offering's terms. */
+    deductions: z.array(settlementLineSchema).max(20).optional(),
+    notes: optionalText(2_000),
+  })
+  .superRefine((race, ctx) => {
+    if (race.finishPosition !== null && race.finishPosition > race.fieldSize) {
+      ctx.addIssue({ code: "custom", path: ["finishPosition"], message: "Finish cannot be worse than the field size" });
+    }
+  });
+export type RaceResultInput = z.infer<typeof raceResultInputSchema>;
+
+export const distributionInputSchema = z.object({
+  declaredOn: isoDate,
+  totalCents: positiveCents(),
+  memo: requiredText(3, 300, "A note for owners"),
+  kind: z.enum(["earnings", "final"]),
+});
+export type DistributionInput = z.infer<typeof distributionInputSchema>;
+
+export const capitalCallInputSchema = z
+  .object({
+    calledOn: isoDate,
+    dueOn: isoDate,
+    totalCents: positiveCents(),
+    purpose: requiredText(3, 300, "What the money is for"),
+  })
+  .refine((call) => call.dueOn >= call.calledOn, { message: "Due date cannot be before the call date", path: ["dueOn"] });
+export type CapitalCallInput = z.infer<typeof capitalCallInputSchema>;
+
+export const updateInputSchema = z.object({
+  kind: z.enum(keysOf(UPDATE_KINDS)),
+  title: requiredText(3, 140, "A headline"),
+  body: requiredText(10, 6_000, "The update"),
+  visibility: z.enum(["public", "owners"]),
+});
+export type UpdateInput = z.infer<typeof updateInputSchema>;
+
+export const windUpInputSchema = z.object({
+  reason: z.enum(keysOf(WIND_UP_REASONS)),
+  note: requiredText(10, 2_000, "An explanation for owners"),
+  effectiveOn: isoDate,
+});
+export type WindUpInput = z.infer<typeof windUpInputSchema>;
+
+// --- admin ----------------------------------------------------------------------
+
+export const adminUserUpdateSchema = z.object({
+  kycStatus: z.enum(keysOf(KYC_STATUSES)).optional(),
+  accreditationStatus: z.enum(keysOf(ACCREDITATION_STATUSES)).optional(),
+});
+
+export const stableVerificationSchema = z.object({
+  verificationStatus: z.enum(["unverified", "pending", "verified"]),
+});
