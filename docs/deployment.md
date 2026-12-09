@@ -1,0 +1,247 @@
+# Running and deploying SodaPop
+
+SodaPop is one Node.js program. It serves the web app and the API from the same
+address, keeps its records in Postgres, and stores uploaded photographs and
+documents in a folder on disk. That is everything there is to host.
+
+- [Run it on your own machine](#run-it-on-your-own-machine)
+- [Check your work](#check-your-work)
+- [Settings](#settings)
+- [Production build](#production-build)
+- [Docker](#docker)
+- [Railway](#railway)
+- [Day-to-day operations](#day-to-day-operations)
+- [Before real money moves](#before-real-money-moves)
+- [What has and has not been tested](#what-has-and-has-not-been-tested)
+
+## Run it on your own machine
+
+You need Node.js 22.12 or newer. Nothing else: without a database configured,
+SodaPop keeps an embedded one in the `data/` folder.
+
+```sh
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The API runs on port 4000 and the web app's
+development server forwards to it.
+
+The first start loads sample data: two stables, four accounts, and five horses
+at different stages (two open for reservations, one racing, one wound up and
+one waiting for review). The sign-in page lists the accounts
+and their shared password while sample data is showing.
+
+| Account | What it is for |
+| --- | --- |
+| `member@sodapop.test` | A member who owns shares in three horses |
+| `stable@sodapop.test` | Owner of Cherry Fizz Racing, with horses at every stage |
+| `barn@sodapop.test` | Owner of Root Beer Stables, with an offering open |
+| `admin@sodapop.test` | SodaPop staff: reviews listings, verifies stables and members |
+
+To start again from nothing, stop the server and delete the `data/` folder.
+To start without samples, put `SEED_DEMO=false` in a `.env` file
+(copy `.env.example`).
+
+## Check your work
+
+```sh
+npm run check        # type-check everything, then run every test
+npm test             # tests only
+npm run build        # production build of the web app and the server
+```
+
+The tests run against an in-memory database by default. To run the API tests
+against a real Postgres server as well (each test file creates and drops its
+own throwaway database, so the user needs permission to create databases):
+
+```sh
+TEST_DATABASE_URL=postgres://user:password@localhost:5432/postgres npx vitest run backend/test
+```
+
+## Settings
+
+Every setting is an environment variable, and every one is optional in
+development. `.env.example` lists them all with comments. The ones that matter
+in production:
+
+| Variable | What to set | Why |
+| --- | --- | --- |
+| `NODE_ENV` | `production` | Secure cookies, no sample data, correct handling of the proxy in front of the app. The Docker image sets it for you. |
+| `DATABASE_URL` | A Postgres connection string | Without it the server falls back to the embedded database, which is for development and demos. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your email and a password of 12 characters or more | Creates the first administrator at startup. If an account with that email already exists it is promoted instead, and its password is left alone. |
+| `PORT` | Usually set by the host | The port the server listens on. Defaults to 4000. |
+| `DATA_DIR` | A folder on a persistent disk | Uploaded files live in `DATA_DIR/uploads`. The Docker image uses `/app/data`. |
+| `PLACEMENT_FEE_BPS` | Leave at `0` until counsel says otherwise | A fee that grows with the amount raised is the kind of pay that needs a registered broker-dealer or funding portal. See the company plan. |
+| `SERVICING_FEE_MONTHLY_CENTS` | `7500` unless you change the price | SodaPop's flat monthly fee per horse, shown in every listing's costs. |
+
+The server creates its tables, and applies any later changes to them, each time
+it starts. There is no separate migration step.
+
+## Production build
+
+Without Docker:
+
+```sh
+npm ci
+npm run build
+NODE_ENV=production DATABASE_URL=postgres://... ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='...' npm start
+```
+
+`npm run build` writes the web app to `frontend/dist` and the server to
+`backend/dist`. `npm start` runs `node backend/dist/server.js`, which serves
+both. Put it behind HTTPS: in production, sign-in cookies are only sent over
+HTTPS, so the site will not keep you signed in over plain `http://`.
+
+## Docker
+
+The `Dockerfile` at the top of the repository builds one image with the server
+and the web app in it.
+
+```sh
+docker build -t sodapop .
+
+docker run -d --name sodapop -p 4000:4000 \
+  -e DATABASE_URL=postgres://user:password@host:5432/sodapop \
+  -e ADMIN_EMAIL=you@example.com \
+  -e ADMIN_PASSWORD='a long password' \
+  -v sodapop-data:/app/data \
+  sodapop
+```
+
+- `/app/data` holds uploaded files (and the embedded database, if you leave out
+  `DATABASE_URL`). Mount a volume there or they are lost when the container is
+  replaced.
+- The container starts as root for one job: hosting platforms usually mount
+  volumes owned by root, so the entry point hands `/app/data` to an unprivileged
+  user. It then drops to that user before the server starts. If your platform
+  starts containers as some other user, the volume must already be writable by
+  it; the server says so plainly at startup if it is not.
+- `GET /healthz` answers `{"ok":true}` once the database is reachable. Point the
+  platform's health check at it.
+- To try the image over plain http on your own machine, add
+  `-e SECURE_COOKIES=false`. Never do that on the public site.
+
+## Railway
+
+There is an existing Railway project for SodaPop. This is what it looked like on
+9 December 2026, read from Railway without changing anything:
+
+- One service, deploying from the `main` branch, with a public address that
+  sends traffic to port 8080.
+- The last deployment, in September 2025, failed.
+- No database.
+- Variables left over from the first version of the project.
+
+The new code has not been deployed there. To deploy it:
+
+1. **Decide when `main` changes.** Railway deploys whatever is on `main`. The
+   work is on its own branch until you merge it, so nothing goes live by
+   accident.
+2. **Add a database.** In the project, choose New, then Database, then
+   PostgreSQL. On the SodaPop service, add a variable `DATABASE_URL` with the
+   value `${{Postgres.DATABASE_URL}}`, which points at the new database over
+   Railway's private network.
+3. **Add a disk for uploads.** Attach a volume to the SodaPop service with the
+   mount path `/app/data`.
+4. **Clear out the old variables.** The new server reads none of these, so
+   delete them from the service: `ALCHEMY_API_URL`, `DEPLOYER_PRIVATE_KEY`,
+   `JWT_EXPIRES_IN`, `JWT_SECRET`, `MONGO_URI`, `OPENAI_API_KEY`,
+   `RAILPACK_SPA_OUTPUT_DIR`, `VITE_HORSE_FACTORY_ADDRESS`,
+   `VITE_NFT_STORAGE_KEY`. Several of them are live credentials for services
+   the project no longer uses. Deleting the variable does not cancel the
+   credential, so also revoke the OpenAI key, the NFT storage key, the Alchemy
+   key and the MongoDB user at their own providers, and move anything of value
+   out of the wallet behind `DEPLOYER_PRIVATE_KEY`.
+5. **Set the new variables.**
+   - `ADMIN_EMAIL`: your email.
+   - `ADMIN_PASSWORD`: 12 characters or more. You can remove this variable
+     again after the first successful start; the account stays.
+   - `PORT`: `8080`, to match the port the public address already points at.
+     (Or change the address's target port instead. They only need to agree.)
+   - Leave `SEED_DEMO` unset for the real site. For a demonstration site with
+     the sample horses, set `SEED_DEMO=true` and a `DEMO_PASSWORD`.
+6. **Set the health check.** In the service's settings, set the health check
+   path to `/healthz`. Railway then waits for the new version to answer before
+   it switches traffic over.
+7. **Deploy.** Railway finds the `Dockerfile` and builds from it; no build or
+   start command is needed, and any old ones in the service's settings should
+   be cleared. When the deployment is up, open `/healthz` on the public
+   address, then sign in with the administrator account.
+
+Railway is retiring `railway.json` files on 1 January 2027, so the repository
+does not use one. Everything above is set in the Railway dashboard.
+
+## Day-to-day operations
+
+**Back up two things.** The Postgres database holds every record: accounts,
+offerings, the ledger, the audit log. The uploads folder holds photographs and
+documents. Turn on the database provider's scheduled backups, and copy the
+volume as well. Restore both together.
+
+**Reset a password.** SodaPop does not send email yet, so there is no
+"forgot my password" link. An administrator with access to the server runs:
+
+```sh
+npm run reset-password -- someone@example.com        # from a checkout
+node backend/dist/reset-password.js someone@example.com   # inside the image
+```
+
+It prints a temporary password once, signs that person out everywhere, and
+records the reset in the audit log. Pass the password to them by a channel you
+trust and ask them to change it under Account. With the embedded database,
+stop the server first; with Postgres it can stay up.
+
+**Make someone an administrator.** Set `ADMIN_EMAIL` to their email (with any
+`ADMIN_PASSWORD` of 12 characters or more) and restart. An existing account is
+promoted and keeps its own password.
+
+**Verify people.** Administrators mark members' identities as verified, and
+stables as verified, on the Admin page. A member's payment cannot be recorded
+until their identity is verified, unless `REQUIRE_KYC_TO_FUND=false`. The
+software records that the check was done. It does not do the check: someone has
+to look at the documents, or a verification service has to be connected.
+
+**Read the audit log.** Every review decision, payment record, ledger entry and
+payout is written to an audit log with who did it and when. Administrators see
+it on the Admin page.
+
+**Update the site.** Deploy the new version. The server brings the database up
+to date when it starts.
+
+## Before real money moves
+
+The software is a system of record. It does not hold or move money, check
+identities, or send email, and it does not make an offering lawful. Section 8
+of [the company plan](company-plan.md) lists what is missing and section 9 is
+the launch checklist. In short, before a member pays for a share:
+
+- Counsel has chosen the legal route for the offering, and the listing's
+  review records it.
+- Money goes through an escrow or payment arrangement that counsel has
+  approved, not through SodaPop's own bank account.
+- Members' identities are checked by a service built for it.
+- Terms of use and a privacy policy are published.
+- The site runs on Postgres with backups, on HTTPS, on its own domain.
+- Email works, so members hear about results, payouts and calls for more money.
+
+## What has and has not been tested
+
+Tested on 9 December 2026, in the sandbox this version was built in:
+
+- The full test suite, against the in-memory database and against Postgres 16.
+- The Docker image: it builds, serves the web app and the API, signs an
+  administrator in, keeps its data across restarts, runs against Postgres,
+  takes over a volume owned by root, fails with a clear message when it cannot
+  write to its volume, and shuts down cleanly. The password reset and sample
+  data commands were run inside it.
+- The whole path through the web app in a real browser, from a stable writing a
+  listing to a member reading a statement.
+
+Not tested:
+
+- A deployment to Railway. Nothing was deployed or changed there. The steps
+  above follow Railway's documentation as it stood on 9 December 2026.
+- Real payments, identity checks and email. None are connected.
+- Load. The server has rate limits and should be comfortable with a pilot's
+  worth of traffic, but nobody has measured it.

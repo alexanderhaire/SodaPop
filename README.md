@@ -1,141 +1,122 @@
-# SodaPop Ascension Hub
+# SodaPop
 
-SodaPop is a full-stack Solana launchpad that helps creators mint SPL tokens, stage rich listings, and provide investors with real-time portfolio telemetry. The project combines a Vite + React front end with a Node.js/Express API, MongoDB persistence, and OpenAI-powered assistants that generate launch copy, media summaries, and conversational guidance.
+Shared racehorse ownership with the books open.
 
-## Table of contents
-1. [Highlights](#highlights)
-2. [Architecture](#architecture)
-3. [Directory structure](#directory-structure)
-4. [Getting started](#getting-started)
-5. [Environment variables](#environment-variables)
-6. [Running the app](#running-the-app)
-7. [Testing](#testing)
-8. [Notable endpoints & scripts](#notable-endpoints--scripts)
-9. [Contributing](#contributing)
-10. [License](#license)
+A stable lists a horse. Members buy shares. From then on every purse, every
+bill, every payout and every request for more money is on a ledger that the
+stable and its partners read together, divided by the rules of the track the
+horse runs at.
 
-## Highlights
-- **Launch Forge** – Create SPL tokens end-to-end from the browser. The form validates supply math, uploads hero art and supporting documents, and records the mint through the backend so new assets surface in the spotlight feed.
-- **Spotlight marketplace** – Browse freshly launched tokens with curated metadata, hero imagery, and creator context pulled from MongoDB and on-chain activity.
-- **Portfolio telemetry** – Wallet holders can review live holdings, creator allocations, and bonding-curve performance dashboards rendered with Recharts.
-- **SodaSpot market view** – A trading-style surface that includes lightweight charts, order book mocks, and trade history to prototype price discovery flows.
-- **SodaBot** – An OpenAI-powered copilot that summarizes ownership history, suggests next moves, and auto-fills launch copy or image alt text when creatives leave fields blank.
-- **Image-to-metadata assist** – `/api/items/describe` accepts base64 images and returns a generated title/description pair to streamline listings.
-- **Operational hardening** – The backend serves the compiled frontend with cache headers, optional email alerts, cron-based jobs, and JWT-protected routes for authenticated flows.
+This repository holds the web app, the API, the racing arithmetic they share,
+and the plan for turning it into a company.
 
-## Architecture
-- **Frontend**: React 18, TypeScript, Chakra UI, Vite, TanStack Query, Recharts, Framer Motion, Solana Wallet Adapter.
-- **Backend**: Node.js + Express, TypeScript, Mongoose, JWT authentication, OpenAI SDK, Multer uploads, cron workers.
-- **Blockchain**: SPL token minting via `@solana/web3.js` and `@solana/spl-token`, plus portfolio persistence through MongoDB holdings.
-- **AI integrations**: GPT-4o for vision-assisted metadata and GPT-4 chat completions for SodaBot.
+## How the money works
 
-## Directory structure
-```
-.
-├── backend/               # Express API (TypeScript)
-│   ├── src/
-│   │   ├── ai/            # Prompt helpers
-│   │   ├── controllers/   # Route handlers (auth, marketplace, portfolio, etc.)
-│   │   ├── jobs/          # Background cron jobs
-│   │   ├── middleware/    # Shared Express middleware
-│   │   ├── models/        # Mongoose schemas (items, tokens, users)
-│   │   ├── routes/        # Feature routes (SodaBot, tokens, items, uploads)
-│   │   └── utils/         # Config, helpers
-│   └── package.json
-├── frontend/              # Vite + React SPA
-│   ├── public/
-│   └── src/
-│       ├── components/    # Reusable UI primitives
-│       ├── features/      # SodaSpot feature module (charts, order book)
-│       ├── hooks/, utils/ # Client helpers
-│       ├── pages/         # App screens (Welcome, Launch Forge, Analytics, etc.)
-│       └── theme.ts       # Chakra theme overrides
-├── shared/                # Cross-package TypeScript types
-├── scripts/               # Tooling (OpenAI-driven auto-improve)
-├── setup.sh               # Install helper for backend/frontend
-├── dev.sh                 # Starts both servers in parallel
-├── jest.config.js         # Root Jest config for backend tests
-└── README.md
-```
+All of this lives in `shared/src`, is used by both the server and the web app,
+and is covered by tests.
 
-## Getting started
-### Prerequisites
-- **Node.js 18+** and **npm**
-- **Git**
-- A Solana wallet (Phantom, Backpack, etc.) for testing mint flows
-- Optional: Access to a MongoDB deployment and an OpenAI API key
+**A share has a worked-out price.** Horse valuation, plus a reserve that
+prepays some months of bills, plus setup costs, divided by the number of
+shares, rounded up to a whole dollar. Nobody types a share price in.
 
-### Clone and install
-```bash
-git clone https://github.com/your-username/SodaPop.git
-cd SodaPop
-./setup.sh            # installs backend and frontend dependencies
-```
-You can install manually with `npm install` inside both `backend/` and `frontend/` if you prefer.
+**A purse is divided before owners see any of it.** By finishing position,
+using the track's own schedule. Then from the horse's part: the jockey (about
+10% of a win, 5% for second and third, a flat mount fee otherwise), the trainer
+(about 10% of first to third), the barn staff's bonus on a win, whatever the
+state takes for its horsemen's group or injury fund, and the charges for
+starting. Presets carry the local numbers for Kentucky, New York, California
+and Florida, with a general one for other states and one for harness racing,
+and the stable can enter the track bookkeeper's statement instead when it
+differs.
 
-## Environment variables
-Create `.env` files in `backend/` and `frontend/` (or export them in your shell) before running the stack.
+**A horse costs money every month whether it runs or not.** Training fees, the
+vet, the farrier, transport, insurance, bookkeeping. Each listing shows its own
+monthly estimate for a horse in training and one laid up, and the first year
+with races in it.
 
-### Backend (`backend/.env`)
-| Variable | Description |
+**Everything is divided by shares.** Payouts, calls for more money when the
+reserve runs low, and the final balance when the horse is sold, claimed or
+retired.
+
+**The picture is not flattering, and the site says so.** The average starter
+in the United States earned about $33,000 in purses in 2025, against $50,000 to
+$60,000 a year to keep a horse in training. About one horse in nine covers its
+costs. Members read that, and tick six separate statements saying they
+understand it, before they can reserve a share.
+
+## What is in the box
+
+| | |
 | --- | --- |
-| `PORT` | API port (default `4000`). |
-| `JWT_SECRET` | Secret string used to sign access tokens. |
-| `JWT_EXPIRES_IN` | Token lifetime (e.g. `1h`, `1d`). |
-| `MONGO_URI` | MongoDB connection string; omit to run stateless prototypes. |
-| `OPENAI_API_KEY` | Required for SodaBot chat and image captioning. |
-| `SOLANA_RPC_URL` | Solana RPC endpoint (defaults to devnet). |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL` | Optional email alert configuration. |
+| For members | Browse horses, read the deal, the costs and the risks, reserve shares, follow each horse's account line by line, download a statement |
+| For stables | Create a stable, write a listing with live arithmetic, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
+| For SodaPop staff | Review listings and record the legal route for each, verify stables and members, read the audit log |
+| For everyone | An explainer of racing economics with a worked example, and a plain account of the risks |
 
-### Frontend (`frontend/.env`)
-| Variable | Description |
-| --- | --- |
-| `VITE_BACKEND_URL` | Origin of the backend when different from the frontend. Appends `/api` automatically. |
-| `VITE_API_BASE_URL` | Explicit API base override (falls back to `/api`). |
-| `VITE_SOLANA_RPC_URL` | Custom RPC URL for the wallet adapter. |
-| `VITE_SAMPLE_METADATA_URL` | Optional JSON used to pre-fill the launch form. |
-| `VITE_CLUSTER` | Display hint for the target cluster (defaults to `mainnet` in the UI copy). |
+## Run it
 
-## Running the app
-### Development
-```bash
-./dev.sh
-```
-This launches `npm run dev` in both `backend/` (ts-node-dev on port 4000) and `frontend/` (Vite on port 5173). The frontend proxies API calls to the backend via `/api`.
+Node.js 22.12 or newer.
 
-You can run the services separately if needed:
-```bash
-cd backend && npm run dev
-cd frontend && npm run dev
+```sh
+npm install
+npm run dev
 ```
 
-### Production build
-```bash
-cd frontend && npm run build    # outputs to frontend/dist
-cd backend && npm run build     # compiles TypeScript to dist/
+Open http://localhost:5173. It starts with sample stables and horses, and the
+sign-in page lists accounts for a member, two stables and staff.
+
+```sh
+npm run check    # types and tests
+npm run build    # production build
+npm start        # serve the production build on port 4000
 ```
-Serve `frontend/dist` behind a static host and point the backend at the same Mongo/OpenAI resources. The Express server automatically serves the built SPA with immutable cache headers for hashed assets.
 
-## Testing
-- **Backend unit tests**: `npm test` (from the repo root or inside `backend/`).
-- **Frontend component tests**: `cd frontend && npm run test` (uses Vitest).
+[docs/deployment.md](docs/deployment.md) covers settings, Docker, hosting,
+backups and password resets.
 
-Add new tests before committing critical changes to ensure existing flows remain stable.
+## Layout
 
-## Notable endpoints & scripts
-- `POST /api/tokens/record` – Persists launched SPL tokens and creator allocations.
-- `GET /api/portfolio?wallet=<address>` – Returns holdings, launch history, and creator share for a wallet.
-- `POST /api/items/describe` – Generates title/description metadata from an image (requires OpenAI vision access).
-- `POST /api/sodabot` – Chat endpoint powering the in-app assistant.
-- `npm run improve -- path/to/file.ts` – Experimental script that asks OpenAI for inline refactors; use with caution.
+```
+shared/     Racing arithmetic and the types both sides use. No I/O.
+              purse.ts        dividing a purse by finishing position
+              settlement.ts   jockey, trainer, barn and track deductions
+              costs.ts        what a horse costs a month
+              offering.ts     share price, closing, payouts, calls
+              projection.ts   a year in outline, break-even
+              presets.ts      rules and costs by jurisdiction, with sources
+backend/    The API: Express and Postgres (an embedded database for development).
+              src/services/   listings, review, reservations, closing, the books
+              src/db/         schema and migrations
+              test/           the life of a listing, end to end
+frontend/   The web app: React, Vite, Tailwind.
+docs/       The company plan, deployment notes and the research behind both.
+```
 
-## Contributing
-1. Fork the repo and create a feature branch:
-   ```bash
-   git checkout -b feature/your-feature
-   ```
-2. Commit with clear messages and push your branch.
-3. Open a pull request describing the change, tests, and any environment considerations.
+## The company
+
+- [docs/company-plan.md](docs/company-plan.md): what SodaPop is, how it earns,
+  the legal routes, what to ask of every stable, a launch checklist and the
+  questions to take to a lawyer.
+- [docs/research/racing-economics.md](docs/research/racing-economics.md): purse
+  splits, jockey and trainer pay, cost of keeping a horse, and what horses
+  actually earn, with sources.
+- [docs/research/regulation.md](docs/research/regulation.md): how the existing
+  companies are structured, securities exemptions, racing licences, payments
+  and tax, with sources.
+
+## Where it stands
+
+The software keeps the records. It does not yet take payments, check
+identities or send email, and using it does not make an offering lawful:
+selling shares in a racehorse to the public is selling securities in the
+United States, and each offering needs a route that a securities lawyer has
+signed off. The company plan sets out the options and what is still missing.
+None of the documents here are legal, tax or financial advice.
+
+An earlier version of this project was a Solana token launchpad. That
+direction was dropped, for reasons the company plan gives, and the code now in
+this repository replaces it. The old code is in the git history.
 
 ## License
-This project is distributed under the Business Source License 1.1. See [LICENSE](./LICENSE) for full terms.
+
+Business Source License 1.1. See [LICENSE](LICENSE).
