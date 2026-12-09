@@ -534,9 +534,9 @@ export function Horse() {
             on.{" "}
             {offering.viewer.signedIn
               ? live && offering.viewer.unitsOwned + offering.viewer.unitsReserved === 0
-                ? "Until you reserve, you will find the horse again under Portfolio."
+                ? "Until you reserve, you will find the horse again under My shares."
                 : null
-              : "Sign in or create an account from this page, and the horse will be kept on your portfolio so you will not need the link again."}
+              : "Sign in or create an account from this page and the horse will be kept under My shares, so you will not need the link again."}
           </Notice>
         ))}
 

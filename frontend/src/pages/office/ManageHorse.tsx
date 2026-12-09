@@ -15,6 +15,7 @@ import { CallsTab } from "../../components/manage/CallsTab.tsx";
 import { CloseTab } from "../../components/manage/CloseTab.tsx";
 import { DocumentsTab } from "../../components/manage/DocumentsTab.tsx";
 import { HorseTab } from "../../components/manage/HorseTab.tsx";
+import { InvitationLink } from "../../components/manage/InvitationLink.tsx";
 import { attentionItems, OverviewTab } from "../../components/manage/OverviewTab.tsx";
 import { OwnersTab } from "../../components/manage/OwnersTab.tsx";
 import { PayoutsTab } from "../../components/manage/PayoutsTab.tsx";
@@ -281,6 +282,7 @@ export function ManageHorse() {
           What you see may be out of date. Check your connection, then reload the page before recording anything.
         </Notice>
       )}
+      <InvitationLink data={data} notify={notify} />
 
       <div ref={tabsRef} className="mt-8 scroll-mt-20">
         <Tabs
