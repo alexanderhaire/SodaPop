@@ -11,6 +11,7 @@ import type {
   DocumentKind,
   HorseSex,
   HorseStatus,
+  InsiderRole,
   InvestorEligibility,
   KycStatus,
   OfferingStatus,
@@ -236,8 +237,48 @@ export interface ViewerDto {
   hasLicences: boolean;
 }
 
+/**
+ * Shares held by people closest to the horse: the stable that manages it,
+ * SodaPop staff, and members who said they work with it when they reserved.
+ * Grouped by what they do; members are never named.
+ */
+export interface InsiderHoldingDto {
+  kind: "stable" | "sodapop_staff" | InsiderRole;
+  /** "Root Beer Stables, which manages the horse", "Its trainer and the trainer's staff". */
+  label: string;
+  /** People in the group who hold or have reserved shares. */
+  people: number;
+  /** Shares paid for. For a stable whose offering is still open, the shares it will keep at closing. */
+  units: number;
+  /** Shares reserved and not yet paid for. */
+  unitsReserved: number;
+  /** Part of the horse paid for, as a percentage. */
+  percent: number;
+  /** When the group's earliest holding or reservation began. Null for shares a stable keeps at a closing still to come. */
+  since: string | null;
+}
+
+/** One item of news on the board, from a horse on the public list. */
+export interface BoardItemDto {
+  id: string;
+  postedAt: string;
+  kind: UpdateKind;
+  title: string;
+  body: string;
+  horse: { slug: string; name: string; breed: Breed; status: HorseStatus };
+  stable: { slug: string; name: string };
+  offeringStatus: OfferingStatus;
+}
+
+export interface BoardPageDto {
+  items: BoardItemDto[];
+  /** Pass as `before` for the next, older page. Null when there is none. */
+  next: string | null;
+}
+
 export interface OfferingDetailDto extends OfferingSummaryDto {
   terms: OfferingTermsDto;
+  insiders: InsiderHoldingDto[];
   costProfile: CostProfile;
   raceTerms: RaceTerms;
   purseSchedule: PurseSchedule;
@@ -311,6 +352,8 @@ export interface HolderDto {
   needsRacingLicence: boolean;
   /** SodaPop has checked every licence this horse needs for this owner, and none has expired. */
   licensed: boolean;
+  /** How this member said they work with the horse when they reserved, if they do. */
+  insiderRole: InsiderRole | null;
   acquiredAt: string;
 }
 

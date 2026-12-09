@@ -134,7 +134,9 @@ describe("sample data", () => {
 
     const sodaPop = mine.body.find((o: OfferingSummaryDto) => o.horse.name === "Soda Pop");
     const office = await stable.get(`/api/manage/offerings/${sodaPop.id}`).expect(200);
-    expect(office.body.holders).toHaveLength(5);
+    // Four members, the trainer (who declared it) and the stable.
+    expect(office.body.holders).toHaveLength(6);
+    expect(office.body.holders.find((holder: { fullName: string }) => holder.fullName === "Reed Holloway").insiderRole).toBe("trainer");
     expect(office.body.offering.horse.record).toMatchObject({ starts: 15, wins: 3 });
     expect(office.body.offering.books.balanceCents).toBeGreaterThan(0);
   });

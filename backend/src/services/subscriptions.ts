@@ -18,6 +18,7 @@ import { today } from "../lib/dates.ts";
 import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
 import { hasInvitation } from "../offerings/read.ts";
+import { declareInsider } from "./board.ts";
 import { isManager, lockOffering } from "./common.ts";
 import { memberLimit } from "./licences.ts";
 
@@ -115,6 +116,16 @@ export async function reserveUnits(
       entityId: id,
       detail: { offeringId, units: input.units, totalCents },
     });
+    // Someone who works with the horse says so; their shares are then shown on its page as an insider's.
+    if (input.insiderRole && (await declareInsider(tx, offeringId, user.id, input.insiderRole))) {
+      await audit(tx, {
+        actorUserId: user.id,
+        action: "insider.declare",
+        entity: "offering",
+        entityId: offeringId,
+        detail: { role: input.insiderRole },
+      });
+    }
     return { id, totalCents };
   });
 }

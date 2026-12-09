@@ -22,11 +22,15 @@ import {
   OFFERING_STATUSES,
   ordinal,
   purseDollarBreakdown,
+  UPDATE_KINDS,
+  type BoardItemDto,
   type OfferingDetailDto,
   type OfferingSummaryDto,
 } from "@sodapop/shared";
 import type { AppContext } from "./context.ts";
+import { HttpError } from "./lib/errors.ts";
 import { publicHorse, publicHorses, racePayout, yearOfRacing } from "./publicData.ts";
+import { listBoard, type BoardKind } from "./services/board.ts";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
@@ -126,9 +130,38 @@ function detail(origin: string, offering: OfferingDetailDto) {
       purseMoneyEarned: dollars(race.grossPurseCents),
       afterRaceDayCosts: dollars(race.netCents),
     })),
-    updates: offering.updates.map((update) => ({ date: update.createdAt.slice(0, 10), title: update.title, body: update.body })),
+    insiders: offering.insiders.map((insider) => ({
+      who: insider.label,
+      people: insider.people,
+      sharesPaidFor: insider.units,
+      sharesReserved: insider.unitsReserved,
+      partOfTheHorse: `${insider.percent}%`,
+      since: insider.since,
+    })),
+    updates: offering.updates.map((update) => ({
+      postedAt: update.createdAt,
+      kind: UPDATE_KINDS[update.kind],
+      title: update.title,
+      body: update.body,
+    })),
   };
 }
+
+function newsItem(origin: string, item: BoardItemDto) {
+  return {
+    id: item.id,
+    postedAt: item.postedAt,
+    horse: item.horse.name,
+    slug: item.horse.slug,
+    stable: item.stable.name,
+    kind: UPDATE_KINDS[item.kind],
+    title: item.title,
+    body: item.body,
+    page: `${origin}/horses/${item.horse.slug}`,
+  };
+}
+
+const NEWS_KINDS = Object.keys(UPDATE_KINDS).filter((kind) => kind !== "owners_note") as [BoardKind, ...BoardKind[]];
 
 function yearInWords(netCents: number, shares: number): string {
   const perShare = dollars(Math.abs(Math.round(netCents / shares)));
@@ -187,14 +220,52 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
       if (!offering) return refusal(NOT_FOUND);
       const data = detail(origin, offering);
       const year = yearOfRacing(offering);
+      const insiders = data.insiders.length
+        ? `Insiders: ${data.insiders
+            .map((insider) => `${insider.who}, ${insider.sharesPaidFor} shares paid for${insider.sharesReserved ? ` and ${insider.sharesReserved} reserved` : ""}`)
+            .join("; ")}.`
+        : "No insider holds shares.";
       const text = [
         `${data.name}: ${data.description}, trained by ${data.trainer}. Listed by ${data.stable}. ${data.listing}.`,
         `Record: ${data.record.starts} starts, ${data.record.wins} wins, ${data.record.seconds} seconds, ${data.record.thirds} thirds, ${data.record.earnings} earned.`,
         `Deal: ${data.pricePerShare} a share; ${data.sharesInHorse} shares in the whole horse, valued at ${data.deal.valueOfWholeHorse}; bills ${data.deal.billsPaid}.`,
         `A year of racing (an illustration, not a promise): ${data.aYearOfRacing.starts} starts, ${data.aYearOfRacing.expectedPurseMoneyAfterRaceDayCosts} expected purse money after race-day costs, against ${data.aYearOfRacing.costOfKeepingTheHorse} to keep the horse: ${yearInWords(year.expectedNetCents, offering.terms.unitsTotal)}.`,
+        insiders,
         `Full details: ${data.page}`,
       ].join("\n");
       return answer(data, text);
+    },
+  );
+
+  server.registerTool(
+    "get_news",
+    {
+      title: "Get the news",
+      description:
+        "News that stables have posted about horses on SodaPop's public list, newest first: works, race entries, results, vet reports and money. Every owner and every visitor sees the same news at the same moment. To follow it, ask again with since set to the newest postedAt you have.",
+      inputSchema: {
+        horse: z.string().min(1).max(120).optional().describe("Only this horse, by its slug, as list_horses gives it."),
+        kind: z.enum(NEWS_KINDS).optional().describe("Only one kind of news."),
+        since: z.string().max(40).optional().describe("Only news posted after this moment, as an ISO date and time such as 2026-12-09T14:30:00Z."),
+        limit: z.number().int().min(1).max(50).optional().describe("How many items, newest first. Defaults to 20."),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ horse, kind, since, limit }) => {
+      let page;
+      try {
+        page = await listBoard(ctx.db, { horse: horse ?? null, kind: kind ?? null, since: since ?? null, limit: limit ?? 20 });
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 400) return refusal(error.message);
+        throw error;
+      }
+      const items = page.items.map((item) => newsItem(origin, item));
+      const text = items.length
+        ? items.map((item) => `${item.postedAt} · ${item.horse} (${item.stable}) · ${item.kind}: ${item.title}\n  ${item.body}`).join("\n")
+        : since
+          ? "Nothing has been posted since then."
+          : "There is no news yet.";
+      return answer({ items, more: page.next !== null }, text);
     },
   );
 

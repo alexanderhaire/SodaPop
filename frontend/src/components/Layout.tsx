@@ -36,6 +36,7 @@ export function Wordmark({ className }: { className?: string }) {
 
 const PUBLIC_LINKS = [
   { to: "/horses", label: "Horses" },
+  { to: "/news", label: "News" },
   { to: "/economics", label: "How the money works" },
   { to: "/owners", label: "For horse owners" },
 ] as const;
@@ -195,6 +196,11 @@ function Footer() {
             <li>
               <Link to="/horses" className="hover:underline">
                 Horses
+              </Link>
+            </li>
+            <li>
+              <Link to="/news" className="hover:underline">
+                News board
               </Link>
             </li>
             <li>

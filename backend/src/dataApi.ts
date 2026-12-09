@@ -8,6 +8,10 @@
  *   GET /data/v1/horses?which=open|all
  *   GET /data/v1/horses/:slug
  *   GET /data/v1/horses/:slug/race-day-payout?purse=40000&finish=1&fieldSize=8
+ *   GET /data/v1/news?kind=&horse=&since=&before=&limit=
+ *
+ * News comes newest first. To follow it, ask with `since` set to the newest
+ * `postedAt` you have; to page back, pass the `next` value as `before`.
  */
 
 import express, { type RequestHandler, type Router } from "express";
@@ -17,6 +21,8 @@ import type { OfferingDetailDto } from "@sodapop/shared";
 import type { AppContext } from "./context.ts";
 import { HttpError } from "./lib/errors.ts";
 import { publicHorse, publicHorses, racePayout, yearOfRacing } from "./publicData.ts";
+import { listBoard } from "./services/board.ts";
+import { boardQueryFrom } from "./services/boardQuery.ts";
 
 export const DATA_API_VERSION = "v1";
 
@@ -68,6 +74,12 @@ export function dataApiRoutes(ctx: AppContext): Router {
   router.get("/horses", async (req, res) => {
     const { which } = parse(listQuery, req.query);
     res.json({ horses: await publicHorses(ctx, which) });
+  });
+
+  // News from every horse on the public list, as the board on the site shows it.
+  router.get("/news", async (req, res) => {
+    res.set("Cache-Control", "public, max-age=5");
+    res.json(await listBoard(ctx.db, boardQueryFrom(req.query)));
   });
 
   router.get("/horses/:slug", async (req, res) => {

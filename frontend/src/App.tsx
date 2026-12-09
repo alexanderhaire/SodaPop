@@ -8,6 +8,7 @@ import { Home } from "./pages/Home.tsx";
 import { Horse } from "./pages/Horse.tsx";
 import { Horses } from "./pages/Horses.tsx";
 import { Licences } from "./pages/Licences.tsx";
+import { News } from "./pages/News.tsx";
 import { Login, Register } from "./pages/Login.tsx";
 import { NotFound } from "./pages/NotFound.tsx";
 import { Owners } from "./pages/Owners.tsx";
@@ -47,6 +48,7 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="horses" element={<Horses />} />
         <Route path="horses/:slug" element={<Horse />} />
+        <Route path="news" element={<News />} />
         <Route path="stables/:slug" element={<StablePage />} />
         <Route path="economics" element={<Economics />} />
         <Route path="owners" element={<Owners />} />

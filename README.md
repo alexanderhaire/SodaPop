@@ -44,15 +44,32 @@ $60,000 a year to keep a horse in training. About one horse in nine covers its
 costs. Members read that, and tick six separate statements saying they
 understand it, before they can reserve a share.
 
+## News, and the people closest to a horse
+
+**News goes to everyone at once.** Everything a stable posts about a horse on
+the public list (a work, an entry, a vet's finding, a result) appears on the
+horse's page, on the news board, in the data API and through the MCP server at
+the same moment. A horse offered by invitation keeps its news on its own page.
+Only a note for owners, such as a farm visit or a meeting, can be kept to
+owners, and nothing else can.
+
+**Insiders are counted, not named.** When members reserve, they say whether
+they work with the horse: as its trainer or the trainer's staff, the stable's
+staff, its vet, its rider, or some other way. Each horse's page shows how much
+of it the stable, each of those groups and SodaPop staff hold, how many people
+are in each group and since when, without names. The stable sees each owner's
+answer in its owner list and export. Members who work with a horse are asked to
+reserve or cancel only once everything they know has been posted.
+
 ## What is in the box
 
 | | |
 | --- | --- |
-| For members | Browse horses, read the deal, the costs and the risks, reserve shares, follow each horse's account line by line, download a statement, work through an owner's licence step by step and send its number for checking |
-| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, enter race results and bills, pay out, call for money, wind up |
+| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), follow each horse's account line by line, download a statement, work through an owner's licence step by step and send its number for checking |
+| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, post news and notes for owners, see which owners work with the horse, enter race results and bills, pay out, call for money, wind up |
 | For SodaPop staff | Review listings and record the legal route for each, verify stables and members, check members' licences and help with applications, read the audit log |
-| For everyone | An explainer of racing economics with a worked example, and a plain account of the risks |
-| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs and results, and what a race would pay |
+| For everyone | A news board with every stable's posts as they happen, how much of each horse its insiders hold, an explainer of racing economics with a worked example, and a plain account of the risks |
+| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results and insiders, the news board, and what a race would pay |
 
 ## Run it
 
@@ -87,12 +104,19 @@ points (1% = 100). Any site may call it.
 
 ```sh
 curl https://<your-site>/data/v1/horses              # shares on offer now (?which=all for every horse)
-curl https://<your-site>/data/v1/horses/soda-pop     # one horse in full, with a year of racing illustrated
+curl https://<your-site>/data/v1/horses/soda-pop     # one horse in full: terms, insiders, a year of racing illustrated
 curl "https://<your-site>/data/v1/horses/soda-pop/race-day-payout?purse=60000&finish=1&fieldSize=8"
+curl "https://<your-site>/data/v1/news?since=2026-12-01T00:00:00Z"   # the news board, newest first
 ```
 
+The news comes newest first, each item with its `postedAt` time to the
+microsecond. Filter with `kind` and `horse`, ask for up to 100 items with
+`limit`, page back with `before` set to the `next` value of the last answer,
+and poll with `since` set to the newest `postedAt` you have seen. Answers may be
+cached for up to five seconds.
+
 **MCP server**, for AI assistants, at `https://<your-site>/mcp` (Streamable
-HTTP). Tools: `list_horses`, `get_horse` and `race_day_payout`, answering in
+HTTP). Tools: `list_horses`, `get_horse`, `get_news` and `race_day_payout`, answering in
 plain words with the same figures as structured data. Add it to an assistant
 as a remote MCP server using that address.
 

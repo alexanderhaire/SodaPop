@@ -1,6 +1,7 @@
 /**
  * The box beside a listing where a member reserves shares, and the
- * confirmation step where they accept what they are getting into.
+ * confirmation step where they accept what they are getting into and say
+ * whether they work with the horse.
  */
 
 import { useState } from "react";
@@ -8,8 +9,10 @@ import { Minus, Plus } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import {
   describeLicences,
+  INSIDER_ROLES,
   licencesNeededFor,
   RISK_ACKNOWLEDGEMENTS,
+  type InsiderRole,
   type LicensingAuthorityId,
   type OfferingDetailDto,
   type SubscriptionInput,
@@ -73,6 +76,52 @@ function Quantity({ value, max, onChange }: { value: number; max: number; onChan
   );
 }
 
+const INSIDER_CHOICES: { value: InsiderRole | "no"; label: string }[] = [
+  { value: "no", label: "No" },
+  ...Object.entries(INSIDER_ROLES).map(([value, label]) => ({ value: value as InsiderRole, label })),
+];
+
+/** The question every member answers before reserving: do they work with the horse? */
+function InsiderQuestion({
+  offering,
+  value,
+  onChange,
+}: {
+  offering: OfferingDetailDto;
+  value: InsiderRole | "no" | null;
+  onChange: (value: InsiderRole | "no") => void;
+}) {
+  return (
+    <fieldset className="mt-5">
+      <legend className="text-sm font-semibold">Do you work with {offering.horse.name}?</legend>
+      <p className="mt-1 text-sm leading-snug text-ink-faint">
+        {offering.stable.name} sees your answer. The horse&rsquo;s page shows how much of it belongs to people who work with it,
+        without their names.
+      </p>
+      <div className="mt-3 space-y-2.5">
+        {INSIDER_CHOICES.map((choice) => (
+          <label key={choice.value} className="flex cursor-pointer items-start gap-3 text-sm leading-snug">
+            <input
+              type="radio"
+              name="insider-role"
+              className="mt-0.5 size-4.5 shrink-0 accent-turf"
+              checked={value === choice.value}
+              onChange={() => onChange(choice.value)}
+            />
+            <span>{choice.label}</span>
+          </label>
+        ))}
+      </div>
+      {value !== null && value !== "no" && (
+        <p className="mt-3 rounded-md bg-gold-soft/60 px-3 py-2 text-sm leading-snug">
+          People who work with a horse often hear news first. Reserve or cancel only once everything you know about{" "}
+          {offering.horse.name} has been posted for everyone.
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 function ConfirmDialog({
   offering,
   units,
@@ -86,6 +135,7 @@ function ConfirmDialog({
 }) {
   const { user } = useSession();
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
+  const [insider, setInsider] = useState<InsiderRole | "no" | null>(null);
   const [done, setDone] = useState<{ totalCents: number; units: number } | null>(null);
   const reserve = useSave((input: SubscriptionInput) =>
     api.post<{ id: string; totalCents: number }>(`/offerings/${offering.id}/reservations`, input),
@@ -97,6 +147,7 @@ function ConfirmDialog({
     onClose();
     // Start clean the next time the dialog opens.
     setAccepted(new Set());
+    setInsider(null);
     setDone(null);
     reserve.reset();
   };
@@ -137,6 +188,7 @@ function ConfirmDialog({
           strong
         />
       </div>
+      <InsiderQuestion offering={offering} value={insider} onChange={setInsider} />
       <p className="mt-5 text-sm font-semibold">Please confirm each of these. They are true of every racehorse.</p>
       <div className="mt-3 space-y-3">
         {RISK_ACKNOWLEDGEMENTS.map((statement) => (
@@ -164,11 +216,11 @@ function ConfirmDialog({
           Not now
         </Button>
         <Button
-          disabled={!allAccepted}
+          disabled={!allAccepted || insider === null}
           busy={reserve.isPending}
           onClick={() =>
             reserve.mutate(
-              { units, acknowledgements: [...accepted] },
+              { units, insiderRole: insider === "no" || insider === null ? null : insider, acknowledgements: [...accepted] },
               { onSuccess: (result) => setDone({ totalCents: result.totalCents, units }) },
             )
           }

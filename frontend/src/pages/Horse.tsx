@@ -18,6 +18,7 @@ import {
   SECURITIES_PATHS,
   UPDATE_KINDS,
   WIND_UP_REASONS,
+  type InsiderHoldingDto,
   type OfferingDetailDto,
   type OfferingTerms,
   type RaceTerms,
@@ -47,6 +48,7 @@ import {
   count,
   describeHorse,
   formatDate,
+  formatDateTime,
   pct,
   percentOfHorse,
   plural,
@@ -88,6 +90,41 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <dt className="shrink-0 text-ink-faint">{label}</dt>
       <dd className="text-right">{children}</dd>
     </div>
+  );
+}
+
+/** Shares held by the people closest to the horse, by what they do. Nobody is named. */
+function Insiders({ offering }: { offering: OfferingDetailDto }) {
+  const { insiders, horse } = offering;
+  if (insiders.length === 0) {
+    return <p className="text-ink-soft">Nobody who works with {horse.name} holds or has reserved shares.</p>;
+  }
+  const people = (group: InsiderHoldingDto) => (group.people === 1 ? "1 person" : `${count(group.people)} people`);
+  return (
+    <ul className="divide-y divide-rule-soft border-y border-rule-soft">
+      {insiders.map((group) => (
+        <li key={group.kind} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3.5">
+          <div className="min-w-0">
+            <p className="font-semibold">{group.label}</p>
+            <p className="text-sm text-ink-faint">
+              {group.kind === "stable"
+                ? group.since
+                  ? `Has held them since ${formatDate(group.since)}`
+                  : "Keeps them when the offering closes"
+                : `${people(group)}${group.since ? `, since ${formatDate(group.since)}` : ""}`}
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="figure font-medium">{group.units > 0 ? percentOfHorse(group.percent) : "None paid for yet"}</p>
+            <p className="text-sm text-ink-faint">
+              {group.units > 0 && plural(group.units, "share")}
+              {group.units > 0 && group.unitsReserved > 0 && ", and "}
+              {group.unitsReserved > 0 && `${plural(group.unitsReserved, "share")} reserved`}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -436,7 +473,8 @@ const NAV = [
   { id: "race-day", label: "Race day" },
   { id: "year", label: "A year" },
   { id: "record", label: "Record" },
-  { id: "updates", label: "Updates" },
+  { id: "news", label: "News" },
+  { id: "insiders", label: "Insiders" },
   { id: "paperwork", label: "Paperwork" },
   { id: "risks", label: "Risks" },
 ];
@@ -473,6 +511,8 @@ export function Horse() {
   const { horse, stable, terms } = offering;
   const live = offering.status === "live";
   const byInvitation = offering.compliance.audience === "invited";
+  // The news board carries public listings that are open, racing or wound up.
+  const onBoard = !byInvitation && (live || offering.status === "active" || offering.status === "wound_up");
   const shareUnits = live ? units : ownedUnits > 0 ? ownedUnits : undefined;
   const benchmark = BENCHMARKS.find((entry) => entry.key === "average_earnings");
   const nav = offering.books ? [...NAV, { id: "books", label: "The books" }] : NAV;
@@ -679,16 +719,33 @@ export function Horse() {
             )}
           </Section>
 
-          <Section id="updates" title="From the stable">
+          <Section
+            id="news"
+            title="News"
+            intro={
+              <>
+                What {stable.name} has posted about {horse.name}. News about the horse goes to everyone at the same moment
+                {onBoard && (
+                  <>
+                    , here and on the{" "}
+                    <Link to={`/news?horse=${encodeURIComponent(horse.slug)}`} className="font-semibold text-turf hover:underline">
+                      news board
+                    </Link>
+                  </>
+                )}
+                .
+              </>
+            }
+          >
             {offering.updates.length === 0 ? (
-              <p className="text-ink-soft">No updates yet.</p>
+              <p className="text-ink-soft">No news yet.</p>
             ) : (
               <ol className="space-y-7">
                 {offering.updates.map((update) => (
                   <li key={update.id} className="border-l-2 border-rule pl-5">
                     <div className="flex flex-wrap items-center gap-2 text-sm text-ink-faint">
                       <Badge tone={update.kind === "race_result" ? "gold" : "neutral"}>{UPDATE_KINDS[update.kind]}</Badge>
-                      <span>{formatDate(update.createdAt)}</span>
+                      <time dateTime={update.createdAt}>{formatDateTime(update.createdAt)}</time>
                       <span>· {update.authorName}</span>
                       {update.visibility === "owners" && (
                         <span className="inline-flex items-center gap-1">
@@ -702,6 +759,19 @@ export function Horse() {
                 ))}
               </ol>
             )}
+          </Section>
+
+          <Section
+            id="insiders"
+            title="Insiders"
+            intro={
+              <>
+                People who work with {horse.name} can hear news before it is posted. This is how much of the horse they hold, so you
+                can take that into account. Members say whether they work with the horse when they reserve; nobody is named.
+              </>
+            }
+          >
+            <Insiders offering={offering} />
           </Section>
 
           <Section id="paperwork" title="Paperwork">

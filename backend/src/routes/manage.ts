@@ -7,6 +7,7 @@ import {
   distributionPaymentSchema,
   documentInputSchema,
   horseCareInputSchema,
+  INSIDER_LABELS,
   ledgerEntryInputSchema,
   listingInputSchema,
   paymentReferenceSchema,
@@ -127,6 +128,7 @@ export function manageRoutes(ctx: AppContext): Router {
         "Listing stable",
         "At or above licensing threshold",
         "Licences checked by SodaPop",
+        "Works with the horse",
       ],
       ...view.holders.map((holder) => [
         holder.fullName,
@@ -136,6 +138,7 @@ export function manageRoutes(ctx: AppContext): Router {
         holder.isStable ? "yes" : "no",
         holder.needsRacingLicence ? "yes" : "no",
         holder.licensed ? "yes" : "no",
+        holder.insiderRole ? INSIDER_LABELS[holder.insiderRole] : "",
       ]),
     ];
     res

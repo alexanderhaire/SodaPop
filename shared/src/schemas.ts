@@ -7,9 +7,11 @@ import {
   ACCREDITATION_STATUSES,
   AUDIENCES,
   BREEDS,
+  canBeOwnersOnly,
   DOCUMENT_KINDS,
   HORSE_SEXES,
   HORSE_STATUSES,
+  INSIDER_ROLES,
   INVESTOR_ELIGIBILITY,
   KYC_STATUSES,
   PATHS_WITHOUT_ADVERTISING,
@@ -366,6 +368,11 @@ export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
 
 export const subscriptionInputSchema = z.object({
   units: z.number({ error: "Enter the number of shares" }).int().min(1, "Reserve at least one share").max(100_000),
+  /** How the member works with the horse, if they do. Left out or null: they do not. */
+  insiderRole: z
+    .enum(keysOf(INSIDER_ROLES))
+    .nullish()
+    .transform((value) => value ?? null),
   acknowledgements: z
     .array(z.string())
     .refine((accepted) => RISK_ACKNOWLEDGEMENT_KEYS.every((key) => accepted.includes(key)), {
@@ -470,12 +477,30 @@ export const capitalCallInputSchema = z
   .refine((call) => call.dueOn >= call.calledOn, { message: "Due date cannot be before the call date", path: ["dueOn"] });
 export type CapitalCallInput = z.infer<typeof capitalCallInputSchema>;
 
-export const updateInputSchema = z.object({
-  kind: z.enum(keysOf(UPDATE_KINDS)),
-  title: requiredText(3, 140, "A headline"),
-  body: requiredText(10, 6_000, "The update"),
-  visibility: z.enum(["public", "owners"]),
-});
+export const updateInputSchema = z
+  .object({
+    kind: z.enum(keysOf(UPDATE_KINDS)),
+    title: requiredText(3, 140, "A headline"),
+    body: requiredText(10, 6_000, "The update"),
+    visibility: z.enum(["public", "owners"]),
+  })
+  .superRefine((update, ctx) => {
+    if (update.visibility === "owners" && !canBeOwnersOnly(update.kind)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["visibility"],
+        message:
+          "News about the horse goes to everyone at the same moment. Only a note for owners, such as a visit or a meeting, can be kept to owners.",
+      });
+    }
+    if (update.visibility === "public" && canBeOwnersOnly(update.kind)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["kind"],
+        message: "A note for owners stays with the owners. To tell everyone, choose another kind of news.",
+      });
+    }
+  });
 export type UpdateInput = z.infer<typeof updateInputSchema>;
 
 export const windUpInputSchema = z.object({

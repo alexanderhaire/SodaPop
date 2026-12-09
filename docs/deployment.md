@@ -239,9 +239,10 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 December 2026, in the sandbox this version was built in:
 
-- The full test suite (174 tests) against the in-memory database. The 82 API
+- The full test suite (184 tests) against the in-memory database. The 82 API
   tests written before the licence helper also passed against Postgres 16; the
-  11 licence tests have run only on the in-memory database so far.
+  11 licence tests and the 7 news board tests have run only on the in-memory
+  database so far.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - The Docker image: it builds, serves the web app and the API, signs an
@@ -269,12 +270,17 @@ Tested on 9 December 2026, in the sandbox this version was built in:
     and turning another down with a note, which the member then sees; a stable
     setting a higher limit for licensed owners; and the reserve box for a
     visitor, a member without licences and a member whose licences are
-    checked.
+    checked;
+  - the news board: a member reserving and saying they train the horse, which
+    then shows on its page without their name; a stable posting training news,
+    which went straight to the top of the board, and finding that a note for
+    owners can only go to owners; the board filtered by kind and by horse; and
+    the stable's owner list marking the owner who trains the horse.
 
   No page scrolled sideways at 390 pixels wide or showed a script error, and
-  the public pages, the invitation pages, the licence page and the review
-  desk's licences tab passed an automated accessibility check (axe, WCAG A and
-  AA rules).
+  the public pages, the invitation pages, the licence page, the news board,
+  the stable office's news and owners tabs and the review desk's licences tab
+  passed an automated accessibility check (axe, WCAG A and AA rules).
 
 Not tested:
 

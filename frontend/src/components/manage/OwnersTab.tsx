@@ -3,6 +3,7 @@
  */
 
 import { Download } from "lucide-react";
+import type { InsiderRole } from "@sodapop/shared";
 import { count, formatDate, pct, percentOfHorse, plural } from "../../lib/format.ts";
 import { Badge, LinkButton, Notice, Stat, TableScroll, TD, TD_NUM, TH, TH_NUM } from "../ui.tsx";
 import { ReservationHistory } from "./ReservationsTab.tsx";
@@ -14,6 +15,20 @@ function LicenceNote({ holder }: { holder: TabProps["data"]["holders"][number] }
   if (holder.licensed) return <Badge tone="turf">Licences checked by SodaPop</Badge>;
   if (holder.needsRacingLicence) return <Badge tone="gold">Needs a racing licence</Badge>;
   return null;
+}
+
+const INSIDER_BADGES: Record<InsiderRole, string> = {
+  trainer: "Insider: trainer",
+  stable_staff: "Insider: stable staff",
+  vet: "Insider: vet",
+  rider: "Insider: rider",
+  other: "Insider: works with the horse",
+};
+
+/** How a member said they work with the horse when they reserved. */
+function InsiderNote({ holder }: { holder: TabProps["data"]["holders"][number] }) {
+  if (holder.isStable || !holder.insiderRole) return null;
+  return <Badge tone="neutral">{INSIDER_BADGES[holder.insiderRole]}</Badge>;
 }
 
 export function OwnersTab({ data }: TabProps) {
@@ -92,6 +107,7 @@ export function OwnersTab({ data }: TabProps) {
               <p className="text-sm text-ink-soft">Owner since {formatDate(holder.acquiredAt)}</p>
               {holder.isStable && <Badge tone="ink">The stable</Badge>}
               <LicenceNote holder={holder} />
+              <InsiderNote holder={holder} />
             </div>
           </li>
         ))}
@@ -130,6 +146,7 @@ export function OwnersTab({ data }: TabProps) {
                     <div className="flex flex-wrap gap-1.5">
                       {holder.isStable && <Badge tone="ink">The stable</Badge>}
                       <LicenceNote holder={holder} />
+                      <InsiderNote holder={holder} />
                     </div>
                   </td>
                 </tr>

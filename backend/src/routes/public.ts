@@ -4,6 +4,8 @@ import { notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { INVITE_CODE_PATTERN } from "../lib/security.ts";
 import { buildOfferingDetail, listPublicOfferings, listStableOfferings, resolveOffering } from "../offerings/read.ts";
+import { boardQueryFrom } from "../services/boardQuery.ts";
+import { listBoard } from "../services/board.ts";
 import { findStableBySlug } from "../services/listings.ts";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -23,6 +25,11 @@ export function publicRoutes(ctx: AppContext): Router {
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
     res.json(await buildOfferingDetail(ctx.db, access.row, req.user, access));
+  });
+
+  // The board: news from every horse on the public list, newest first.
+  router.get("/board", async (req, res) => {
+    res.json(await listBoard(ctx.db, boardQueryFrom(req.query)));
   });
 
   router.get("/stables/:slug", async (req, res) => {

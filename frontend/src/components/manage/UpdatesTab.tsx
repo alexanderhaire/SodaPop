@@ -1,15 +1,16 @@
 /**
  * News from the stable: how the horse is training, where it is entered, what
- * the vet said.
+ * the vet said. News goes to everyone at the same moment, on the horse's page
+ * and the news board; only a note for owners stays with the owners.
  */
 
 import { useState } from "react";
-import { Lock } from "lucide-react";
-import { UPDATE_KINDS, updateInputSchema, type UpdateInput, type UpdateKind } from "@sodapop/shared";
+import { Globe, Lock } from "lucide-react";
+import { canBeOwnersOnly, UPDATE_KINDS, updateInputSchema, type UpdateInput, type UpdateKind } from "@sodapop/shared";
 import { api, fieldErrors } from "../../lib/api.ts";
-import { count, formatDate } from "../../lib/format.ts";
+import { count, formatDateTime } from "../../lib/format.ts";
 import { useSave } from "../../lib/session.tsx";
-import { Badge, Button, optionsFrom, Segmented, SelectField, TextAreaField, TextField } from "../ui.tsx";
+import { Badge, Button, optionsFrom, SelectField, TextAreaField, TextField } from "../ui.tsx";
 import { check, ConfirmDialog, Panel, useFormErrors, type TabProps } from "./shared.tsx";
 
 type Visibility = UpdateInput["visibility"];
@@ -17,17 +18,23 @@ type Visibility = UpdateInput["visibility"];
 export function UpdatesTab({ data, notify }: TabProps) {
   const { offering, holders } = data;
   const [kind, setKind] = useState<UpdateKind>("training");
-  const [visibility, setVisibility] = useState<Visibility>("public");
+  // The kind decides who reads it: news about the horse is for everyone.
+  const visibility: Visibility = canBeOwnersOnly(kind) ? "owners" : "public";
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [ready, setReady] = useState<UpdateInput | null>(null);
   const save = useSave((input: UpdateInput) => api.post<{ id: string }>(`/manage/offerings/${offering.id}/updates`, input));
   const { errors, setErrors, edit } = useFormErrors();
 
-  const beforeClosing = offering.status === "live";
   const ended = offering.status === "wound_up";
   const owners = holders.filter((holder) => !holder.isStable).length;
   const audience = owners === 1 ? "the one member who owns shares" : `the ${count(owners)} members who own shares`;
+  // Members own their shares once their payment is confirmed, even before the offering closes.
+  const nobodyYet = owners === 0;
+  // A listing by invitation stays off the public news board.
+  const invited = offering.compliance.audience === "invited";
+  const where = invited ? "the horse's page" : "the horse's page and the news board";
+  const everyone = invited ? "everyone who has your invitation link" : "everyone";
   const shown = { ...errors, ...fieldErrors(save.error) };
 
   function review() {
@@ -47,7 +54,7 @@ export function UpdatesTab({ data, notify }: TabProps) {
         setReady(null);
         setTitle("");
         setBody("");
-        notify(input.visibility === "public" ? "Update posted on the horse's public page." : "Update posted for the owners.");
+        notify(input.visibility === "public" ? `Update posted on ${where}.` : "Note posted for the owners.");
       },
     });
   }
@@ -59,7 +66,7 @@ export function UpdatesTab({ data, notify }: TabProps) {
         intro={
           ended
             ? "The partnership has ended, but you can still leave a last word for the owners."
-            : "Tell owners how the horse is doing: a work, an entry, a vet visit, a change of plan. Regular news, good or bad, is most of what owners want from a stable."
+            : "Tell people how the horse is doing: a work, an entry, a vet visit, a change of plan. Regular news, good or bad, is most of what owners want from a stable."
         }
       >
         <form
@@ -74,23 +81,30 @@ export function UpdatesTab({ data, notify }: TabProps) {
             <SelectField label="Kind of news" value={kind} onChange={edit(setKind, "kind")} options={optionsFrom(UPDATE_KINDS)} error={shown.kind} />
             <div>
               <p className="mb-1.5 text-sm font-semibold">Who can read it</p>
-              <Segmented
-                label="Who can read it"
-                value={visibility}
-                onChange={setVisibility}
-                options={[
-                  { value: "public", label: "Everyone" },
-                  { value: "owners", label: "Owners only" },
-                ]}
-              />
+              <p className="flex min-h-11 items-center gap-2 rounded-md border border-rule bg-paper px-3 font-semibold">
+                {visibility === "public" ? (
+                  <>
+                    <Globe className="size-4 text-turf" aria-hidden /> Everyone
+                  </>
+                ) : (
+                  <>
+                    <Lock className="size-4 text-ink-soft" aria-hidden /> Owners only
+                  </>
+                )}
+              </p>
               <p className="mt-1.5 text-sm leading-snug text-ink-faint">
                 {visibility === "public"
-                  ? "Shown on the horse's public page."
-                  : beforeClosing
-                    ? "Nobody owns shares until the offering closes, so for now only you will see it."
+                  ? `Shown on ${where}, to ${everyone} at the same moment.`
+                  : nobodyYet
+                    ? "Nobody has paid for shares yet, so for now only you will see it."
                     : `Shown to ${audience}, and to you.`}
               </p>
             </div>
+            <p className="text-sm leading-relaxed text-ink-soft sm:col-span-2">
+              News about the horse, good or bad, goes to everyone at once, so owners and everyone else learn it together. Only a note
+              for owners, such as a visit to the farm or a meeting, is kept to the owners. Choose &ldquo;{UPDATE_KINDS.owners_note}&rdquo;
+              for that.
+            </p>
             <TextField
               label="Headline"
               value={title}
@@ -128,7 +142,7 @@ export function UpdatesTab({ data, notify }: TabProps) {
               <li key={update.id} className="border-l-2 border-rule pl-5">
                 <div className="flex flex-wrap items-center gap-2 text-sm text-ink-faint">
                   <Badge tone={update.kind === "race_result" ? "gold" : "neutral"}>{UPDATE_KINDS[update.kind]}</Badge>
-                  <span>{formatDate(update.createdAt)}</span>
+                  <time dateTime={update.createdAt}>{formatDateTime(update.createdAt)}</time>
                   <span>· {update.authorName}</span>
                   {update.visibility === "owners" && (
                     <span className="inline-flex items-center gap-1">
@@ -161,9 +175,9 @@ export function UpdatesTab({ data, notify }: TabProps) {
           </div>
           <p>
             {ready.visibility === "public"
-              ? `It goes on ${offering.horse.name}'s public page, where anyone can read it.`
-              : beforeClosing
-                ? "It is kept for owners only. Nobody owns shares yet, so only you will see it until the offering closes."
+              ? `It goes on ${where}, where ${everyone} can read it.`
+              : nobodyYet
+                ? "It is kept for owners only. Nobody has paid for shares yet, so only you will see it until someone does."
                 : `It goes to ${audience}. Nobody else can read it.`}
           </p>
           <p>Once posted it cannot be edited or deleted. To correct something, post another update.</p>

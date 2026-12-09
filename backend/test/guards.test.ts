@@ -147,7 +147,7 @@ describe("access control", () => {
     const stable = await createVerifiedStable(test, admin, "posts@example.test", "Posting Stable");
     const listing = await goLive(stable.agent, admin, sampleListing(stable.stableId, {}, "Quiet Word"));
     await stable.agent.post(`/api/manage/offerings/${listing.id}/updates`).send({ kind: "general", title: "Hello everyone", body: "A public note about the horse.", visibility: "public" }).expect(201);
-    await stable.agent.post(`/api/manage/offerings/${listing.id}/updates`).send({ kind: "health", title: "Owners only", body: "A private note about the vet's visit.", visibility: "owners" }).expect(201);
+    await stable.agent.post(`/api/manage/offerings/${listing.id}/updates`).send({ kind: "owners_note", title: "Owners only", body: "A morning at the barn on Saturday, for owners.", visibility: "owners" }).expect(201);
     await stable.agent.post(`/api/manage/offerings/${listing.id}/documents`).send({ kind: "vet_exam", title: "Vet report", url: "https://example.org/report.pdf", visibility: "owners" }).expect(201);
     await stable.agent.post(`/api/manage/offerings/${listing.id}/documents`).send({ kind: "registration", title: "Papers", url: "https://example.org/papers.pdf", visibility: "public" }).expect(201);
     await stable.agent.post(`/api/manage/offerings/${listing.id}/documents`).send({ kind: "other", title: "Sneaky", url: "javascript:alert(1)", visibility: "public" }).expect(400);

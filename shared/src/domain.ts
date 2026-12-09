@@ -148,8 +148,35 @@ export const UPDATE_KINDS = {
   race_result: "Race result",
   health: "Health",
   financial: "Financial",
+  owners_note: "For owners",
 } as const;
 export type UpdateKind = keyof typeof UPDATE_KINDS;
+
+/**
+ * News that could change what a share is worth goes to everyone at the same
+ * moment, owners or not. Only a note for owners (a visit, a meeting,
+ * paperwork) can be kept to owners.
+ */
+export const canBeOwnersOnly = (kind: UpdateKind): boolean => kind === "owners_note";
+
+/** How a member who reserves shares works with the horse, if they do. Their holding is then shown as an insider's. */
+export const INSIDER_ROLES = {
+  trainer: "I train the horse, or work for its trainer",
+  stable_staff: "I work for the stable that manages it",
+  vet: "I am the horse's vet",
+  rider: "I ride the horse or book its rides",
+  other: "I work with the horse some other way",
+} as const;
+export type InsiderRole = keyof typeof INSIDER_ROLES;
+
+/** The same roles, as the horse's page names them. Members are never named. */
+export const INSIDER_LABELS: Record<InsiderRole, string> = {
+  trainer: "Its trainer and the trainer's staff",
+  stable_staff: "The stable's staff",
+  vet: "Its vet",
+  rider: "Its riders and their agents",
+  other: "Others who work with the horse",
+};
 
 export const DOCUMENT_KINDS = {
   registration: "Registration papers",

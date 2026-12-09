@@ -32,6 +32,7 @@ import { one, type Queryable, type Row } from "../db/index.ts";
 import { iso } from "../lib/dates.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
+import { isInsiderRole, loadInsiders } from "../services/board.ts";
 import { licensedOwners, memberLimit } from "../services/licences.ts";
 import {
   toCapitalCallDto,
@@ -300,10 +301,11 @@ export async function buildOfferingDetail(
     viewerStake(db, row.id, user),
     memberLimit(db, row, row.horse.breed, user?.id ?? null),
   ]);
-  const insider = manages || stake.unitsOwned > 0;
-  const visibility = insider ? "" : "AND visibility = 'public'";
+  // The stable and paying owners see what is kept to owners.
+  const seesOwnersOnly = manages || stake.unitsOwned > 0;
+  const visibility = seesOwnersOnly ? "" : "AND visibility = 'public'";
 
-  const [documents, updates, races, books] = await Promise.all([
+  const [documents, updates, races, books, insiders] = await Promise.all([
     db.query(`SELECT * FROM offering_documents WHERE offering_id = $1 ${visibility} ORDER BY created_at, id`, [row.id]),
     db.query(
       `SELECT u.*, CASE WHEN u.author_user_id = $2 THEN $3 ELSE 'SodaPop' END AS author_name
@@ -312,8 +314,15 @@ export async function buildOfferingDetail(
         ORDER BY u.created_at DESC, u.id`,
       [row.id, row.stable.owner_user_id, row.stable.name],
     ),
-    loadRaces(db, row.id, insider),
-    insider && row.closed_at ? loadBooks(db, row.id, iso(row.closed_at)) : Promise.resolve(null),
+    loadRaces(db, row.id, seesOwnersOnly),
+    seesOwnersOnly && row.closed_at ? loadBooks(db, row.id, iso(row.closed_at)) : Promise.resolve(null),
+    loadInsiders(db, {
+      id: row.id,
+      status: row.status,
+      unitsTotal: row.units_total,
+      unitsRetained: row.units_retained,
+      stableName: row.stable.name,
+    }),
   ]);
 
   const viewer: ViewerDto = {
@@ -330,6 +339,7 @@ export async function buildOfferingDetail(
   return {
     ...toSummaryDto(row),
     terms: toTermsDto(row),
+    insiders,
     costProfile: row.cost_profile,
     raceTerms: row.race_terms,
     purseSchedule: row.purse_schedule,
@@ -337,7 +347,7 @@ export async function buildOfferingDetail(
     documents: documents.map(toDocumentDto),
     updates: updates.map(toUpdateDto),
     races,
-    closingStatement: insider ? (row.closing_statement ?? null) : null,
+    closingStatement: seesOwnersOnly ? (row.closing_statement ?? null) : null,
     windUp: row.wind_up ?? null,
     review: manages ? { notes: row.review_notes ?? null, reviewedAt: iso(row.reviewed_at) } : null,
     books,
@@ -368,8 +378,10 @@ async function loadSubscriptions(db: Queryable, offeringId: string): Promise<Sub
 
 export async function loadHolders(db: Queryable, offering: Row): Promise<HolderDto[]> {
   const rows = await db.query(
-    `SELECT hd.*, u.full_name, u.email
-       FROM holdings hd JOIN users u ON u.id = hd.user_id
+    `SELECT hd.*, u.full_name, u.email, d.role AS insider_role
+       FROM holdings hd
+       JOIN users u ON u.id = hd.user_id
+       LEFT JOIN insider_declarations d ON d.offering_id = hd.offering_id AND d.user_id = hd.user_id
       WHERE hd.offering_id = $1 AND hd.units > 0
       ORDER BY hd.units DESC, hd.acquired_at, hd.user_id`,
     [offering.id],
@@ -390,6 +402,7 @@ export async function loadHolders(db: Queryable, offering: Row): Promise<HolderD
     isStable: row.is_stable,
     needsRacingLicence: threshold !== null && row.units * 10_000 >= threshold * offering.units_total,
     licensed: licensed.has(row.user_id),
+    insiderRole: isInsiderRole(row.insider_role) ? row.insider_role : null,
     acquiredAt: iso(row.acquired_at)!,
   }));
 }

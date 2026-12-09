@@ -52,7 +52,7 @@ afterAll(async () => {
 });
 
 describe("the MCP server", () => {
-  it("introduces itself and offers three read-only tools", async () => {
+  it("introduces itself and offers four read-only tools", async () => {
     const init = await rpc("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
@@ -65,7 +65,7 @@ describe("the MCP server", () => {
 
     const list = await rpc("tools/list");
     const tools = list.body.result.tools as { name: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean } }[];
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["get_horse", "list_horses", "race_day_payout"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["get_horse", "get_news", "list_horses", "race_day_payout"]);
     for (const tool of tools) {
       expect(tool.annotations.readOnlyHint).toBe(true);
       expect(tool.annotations.destructiveHint).toBe(false);

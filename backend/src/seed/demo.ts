@@ -16,10 +16,12 @@ import {
   dollars,
   RISK_ACKNOWLEDGEMENT_KEYS,
   type CostTierId,
+  type InsiderRole,
   type LedgerCategory,
   type ListingInput,
   type RaceResultInput,
   type Silks,
+  type UpdateKind,
 } from "@sodapop/shared";
 import { createUser, findUserById, type AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
@@ -108,6 +110,8 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   const marcus = await person("marcus@sodapop.test", "Marcus Bell", { region: "TN" });
   const priya = await person("priya@sodapop.test", "Priya Nair", { region: "NJ" });
   await person("jo@sodapop.test", "Jo Lindqvist", { region: "MN", kycStatus: "not_started" });
+  // Soda Pop's trainer, who owns a few shares in him and said so when he reserved.
+  const reed = await person("reed@sodapop.test", "Reed Holloway", { region: "KY" });
 
   // --- stables -----------------------------------------------------------------
   const cherryFizzSilks: Silks = {
@@ -175,8 +179,15 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     await resolveOffering(db, { id: offeringId }, member, offering?.invite_code);
   };
 
-  const buy = async (member: AuthUser, manager: AuthUser, offeringId: string, units: number, pay = true) => {
-    const reservation = await reserveUnits(ctx, member, offeringId, { units, acknowledgements });
+  const buy = async (
+    member: AuthUser,
+    manager: AuthUser,
+    offeringId: string,
+    units: number,
+    pay = true,
+    insiderRole: InsiderRole | null = null,
+  ) => {
+    const reservation = await reserveUnits(ctx, member, offeringId, { units, acknowledgements, insiderRole });
     if (pay) await markFunded(ctx, manager, reservation.id, { paymentMethod: "ach", paymentReference: "Sample payment" });
     return reservation.id;
   };
@@ -226,7 +237,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     manager: AuthUser,
     offeringId: string,
     when: string,
-    kind: "general" | "training" | "race_entry" | "race_result" | "health" | "financial",
+    kind: UpdateKind,
     title: string,
     body: string,
     visibility: "public" | "owners" = "public",
@@ -302,6 +313,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await buy(ana, dana, sodaPop.id, 120);
   await buy(marcus, dana, sodaPop.id, 60);
   await buy(priya, dana, sodaPop.id, 30);
+  await buy(reed, dana, sodaPop.id, 25, true, "trainer");
   await backdate(sodaPop.id, 6);
   await closeOffering(ctx, dana, sodaPop.id, { asOf: new Date(`${dateAt(5, 1)}T14:00:00Z`) });
 
@@ -345,7 +357,8 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await update(dana, sodaPop.id, dateAt(5, 2), "general", "Welcome to the Soda Pop partnership", "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.");
   await update(dana, sodaPop.id, dateAt(5, 26), "race_result", "Third at Ellis Park", "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.");
   await update(dana, sodaPop.id, dateAt(3, 20), "race_result", "Winner at Churchill Downs!", "Everything went right. He broke sharply, sat second and wore down the leader inside the final furlong. After the jockey, the trainer, the barn and my management fee, most of the purse reached the operating account. I am proposing a distribution once the reserve is back to twelve months.");
-  await update(dana, sodaPop.id, dateAt(2, 9), "health", "Three weeks at the farm", "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.", "owners");
+  await update(dana, sodaPop.id, dateAt(2, 9), "health", "Three weeks at the farm", "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.");
+  await update(dana, sodaPop.id, dateAt(2, 12), "owners_note", "Visiting him at the farm", "Stonewall Farm is happy to have owners visit on Saturday mornings while he is turned out. Reply to this note and I will set it up.", "owners");
   await update(dana, sodaPop.id, dateAt(1, 15), "race_result", "Fifth at Churchill Downs", "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.");
 
   // --- 2. Cream Soda: bought, raced, claimed away, wound up ------------------------
