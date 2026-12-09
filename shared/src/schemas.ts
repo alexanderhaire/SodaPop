@@ -25,6 +25,7 @@ import {
 import { LEDGER_CATEGORY_KEYS, MANUAL_LEDGER_CATEGORIES, type LedgerCategory } from "./ledger.ts";
 import { MAX_CENTS } from "./money.ts";
 import { OFFERING_LIMITS } from "./offering.ts";
+import { claimRule, RACE_VOTE_LIMITS } from "./raceVotes.ts";
 import { SILK_BODY_PATTERNS, SILK_CAP_PATTERNS, SILK_SLEEVE_PATTERNS } from "./silks.ts";
 
 const keysOf = <T extends Record<string, unknown>>(record: T) =>
@@ -502,6 +503,85 @@ export const updateInputSchema = z
     }
   });
 export type UpdateInput = z.infer<typeof updateInputSchema>;
+
+// --- owners' race votes ------------------------------------------------------------
+
+export const raceOptionInputSchema = z
+  .object({
+    raceDate: isoDate,
+    track: requiredText(2, 80, "Track"),
+    raceNumber: z
+      .number({ error: "Enter the race number" })
+      .int()
+      .min(1, "Race numbers start at 1")
+      .max(20, "Race numbers stop at 20")
+      .nullish()
+      .transform((value) => value ?? null),
+    raceName: optionalText(160),
+    raceClass: z.enum(keysOf(RACE_CLASSES)),
+    surface: z.enum(keysOf(SURFACES)),
+    distance: requiredText(2, 40, "Distance"),
+    purseCents: positiveCents(),
+    claimingPriceCents: positiveCents()
+      .nullish()
+      .transform((value) => value ?? null),
+    conditions: optionalText(600),
+  })
+  .superRefine((option, ctx) => {
+    const rule = claimRule(option.raceClass);
+    if (rule === "required" && option.claimingPriceCents === null) {
+      ctx.addIssue({ code: "custom", path: ["claimingPriceCents"], message: "Enter the claiming price: owners need to see it" });
+    }
+    if (rule === "none" && option.claimingPriceCents !== null) {
+      ctx.addIssue({ code: "custom", path: ["claimingPriceCents"], message: "A horse cannot be claimed in this kind of race" });
+    }
+  });
+export type RaceOptionInput = z.infer<typeof raceOptionInputSchema>;
+
+/** The same race twice: same day and track, and the same race number, or the same race if there is no number. */
+const raceKey = (option: RaceOptionInput) =>
+  [
+    option.raceDate,
+    option.track.toLowerCase(),
+    option.raceNumber ?? `${option.raceClass}|${option.distance.toLowerCase()}|${option.surface}|${option.purseCents}`,
+  ].join("|");
+
+export const raceVoteInputSchema = z
+  .object({
+    options: z
+      .array(raceOptionInputSchema)
+      .min(RACE_VOTE_LIMITS.minOptions, `List at least ${RACE_VOTE_LIMITS.minOptions} races`)
+      .max(RACE_VOTE_LIMITS.maxOptions, `List at most ${RACE_VOTE_LIMITS.maxOptions} races`),
+    /** Index into `options` of the race the trainer recommends. It wins a tie, and stands if nobody votes. */
+    trainerPick: z.number({ error: "Mark the trainer's pick" }).int().min(0),
+    closesAt: z.iso.datetime({ offset: true, error: "Pick when the vote closes" }),
+    note: optionalText(2_000),
+    /** The stable confirms the horse is eligible for every race on the list and fit to run in it. */
+    eligibleAndFit: z.literal(true, { error: "Confirm the horse is eligible for each race and fit to run" }),
+  })
+  .superRefine((vote, ctx) => {
+    if (vote.trainerPick >= vote.options.length) {
+      ctx.addIssue({ code: "custom", path: ["trainerPick"], message: "Mark one of the races as the trainer's pick" });
+    }
+    const seen = new Set<string>();
+    vote.options.forEach((option, index) => {
+      const key = raceKey(option);
+      if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["options", index], message: "This race is on the list twice" });
+      seen.add(key);
+    });
+  });
+export type RaceVoteInput = z.infer<typeof raceVoteInputSchema>;
+
+export const raceBallotInputSchema = z.object({
+  optionId: z.uuid({ error: "Pick one of the races" }),
+});
+export type RaceBallotInput = z.infer<typeof raceBallotInputSchema>;
+
+/** Calling off an open vote, or keeping the horse out of the race owners chose. The reason is posted for everyone. */
+export const raceVoteStopSchema = z.object({
+  reason: requiredText(10, 2_000, "The reason"),
+});
+export type RaceVoteStopInput = z.infer<typeof raceVoteStopSchema>;
 
 export const windUpInputSchema = z.object({
   reason: z.enum(keysOf(WIND_UP_REASONS)),

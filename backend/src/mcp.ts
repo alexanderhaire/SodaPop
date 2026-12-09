@@ -22,6 +22,9 @@ import {
   OFFERING_STATUSES,
   ordinal,
   purseDollarBreakdown,
+  raceOptionHeading,
+  raceOptionSummary,
+  raceVoteOutcome,
   UPDATE_KINDS,
   type BoardItemDto,
   type OfferingDetailDto,
@@ -138,6 +141,22 @@ function detail(origin: string, offering: OfferingDetailDto) {
       partOfTheHorse: `${insider.percent}%`,
       since: insider.since,
     })),
+    votesOnTheNextRace: offering.raceVotes.map((vote) => {
+      const winner = vote.result ? vote.options.find((option) => option.id === vote.result?.optionId) : undefined;
+      return {
+        status: vote.status === "open" ? "owners are voting" : vote.status === "closed" ? "counted" : "called off by the stable",
+        opened: vote.openedAt,
+        closes: vote.closesAt,
+        races: vote.options.map((option) => ({
+          race: `${raceOptionHeading(option)}: ${raceOptionSummary(option)}`,
+          trainersPick: option.isTrainerPick,
+          sharesVotedForIt: option.units,
+        })),
+        turnout: `${vote.peopleVoted} of ${vote.peopleEligible} owners, with ${vote.sharesVoted} of ${vote.sharesEligible} shares`,
+        result: winner && vote.result ? `${raceOptionHeading(winner)}. ${raceVoteOutcome(vote.result.decidedBy, winner.isTrainerPick)}` : null,
+        stableStoppedItBecause: vote.stopped?.reason ?? null,
+      };
+    }),
     updates: offering.updates.map((update) => ({
       postedAt: update.createdAt,
       kind: UPDATE_KINDS[update.kind],
@@ -166,6 +185,21 @@ const NEWS_KINDS = Object.keys(UPDATE_KINDS).filter((kind) => kind !== "owners_n
 function yearInWords(netCents: number, shares: number): string {
   const perShare = dollars(Math.abs(Math.round(netCents / shares)));
   return netCents < 0 ? `a shortfall of ${perShare} a share, met from the reserve or by capital calls` : `${perShare} a share to the good`;
+}
+
+/** The latest vote on the horse's next race, in a sentence, or nothing if there has been none. */
+function nextRaceInWords(offering: OfferingDetailDto): string | null {
+  const vote = offering.raceVotes[0];
+  if (!vote) return null;
+  if (vote.status === "open") {
+    return `Owners are choosing its next race from ${vote.options.length} the stable put forward, until ${vote.closesAt}. The count stays sealed until then; ${vote.peopleVoted} of ${vote.peopleEligible} owners have voted.`;
+  }
+  const winner = vote.options.find((option) => option.id === vote.result?.optionId);
+  if (vote.status === "closed" && winner && vote.result) {
+    const stopped = vote.stopped ? ` The stable then kept it out of that race: ${vote.stopped.reason}` : "";
+    return `Owners chose its next race: ${raceOptionHeading(winner)}. ${raceVoteOutcome(vote.result.decidedBy, winner.isTrainerPick)}${stopped}`;
+  }
+  return `The stable called off the last vote on its next race: ${vote.stopped?.reason ?? "no reason given"}`;
 }
 
 /** One answer for every tool: readable text for the model, the same facts as structured data. */
@@ -211,7 +245,7 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
     {
       title: "Get a horse",
       description:
-        "Everything SodaPop publishes about one horse on its public list: the horse, the stable, the deal, where purse money goes, an illustration of a year of racing, its races on SodaPop and the stable's public updates.",
+        "Everything SodaPop publishes about one horse on its public list: the horse, the stable, the deal, where purse money goes, an illustration of a year of racing, its races on SodaPop, owners' votes on its next race and the stable's public updates.",
       inputSchema: { slug: z.string().min(1).max(120).describe("The horse's slug, as list_horses gives it, for example soda-pop.") },
       annotations: READ_ONLY,
     },
@@ -231,8 +265,11 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
         `Deal: ${data.pricePerShare} a share; ${data.sharesInHorse} shares in the whole horse, valued at ${data.deal.valueOfWholeHorse}; bills ${data.deal.billsPaid}.`,
         `A year of racing (an illustration, not a promise): ${data.aYearOfRacing.starts} starts, ${data.aYearOfRacing.expectedPurseMoneyAfterRaceDayCosts} expected purse money after race-day costs, against ${data.aYearOfRacing.costOfKeepingTheHorse} to keep the horse: ${yearInWords(year.expectedNetCents, offering.terms.unitsTotal)}.`,
         insiders,
+        nextRaceInWords(offering),
         `Full details: ${data.page}`,
-      ].join("\n");
+      ]
+        .filter(Boolean)
+        .join("\n");
       return answer(data, text);
     },
   );

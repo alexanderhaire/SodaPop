@@ -195,7 +195,7 @@ export type DocumentKind = keyof typeof DOCUMENT_KINDS;
  * the acknowledgement stored with each reservation says exactly what was
  * agreed to.
  */
-export const RISK_ACKNOWLEDGEMENT_VERSION = "2026-12";
+export const RISK_ACKNOWLEDGEMENT_VERSION = "2026-12-09";
 export const RISK_ACKNOWLEDGEMENTS = [
   {
     key: "can_lose_all",
@@ -214,8 +214,8 @@ export const RISK_ACKNOWLEDGEMENTS = [
   },
   {
     key: "manager_decides",
-    text: "The managing owner makes the racing, training, veterinary and sale decisions. I do not.",
-    plain: "The managing owner makes the racing, training, veterinary and sale decisions. You do not.",
+    text: "The managing owner makes the training, veterinary and sale decisions and decides when the horse is fit to run. At most, owners vote between races it puts forward.",
+    plain: "The managing owner makes the training, veterinary and sale decisions and decides when the horse is fit to run. At most, owners vote between races it puts forward.",
   },
   {
     key: "more_money",

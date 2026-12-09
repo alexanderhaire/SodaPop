@@ -95,8 +95,13 @@ export function Risks() {
 
       <Risk number={5} title="The stable decides, and its interests are not always yours">
         <p>
-          The managing stable chooses the trainer, the races, the vet work and the moment to sell or retire the horse.
-          Owners of shares do not vote on these.
+          The managing stable chooses the trainer, the vet work and the moment to sell or retire the horse, and it decides
+          when the horse is fit to run. Owners do not vote on these.
+        </p>
+        <p>
+          Owners do vote on which race the horse runs in next, but only between races the stable puts forward, so the
+          stable shapes the choice. If the horse is not fit for the race owners chose, the stable can keep it out. It has
+          to say why, in public.
         </p>
         <p>
           The stable also set the value of the horse when it sold you the share, and it was paid for the part it sold. It

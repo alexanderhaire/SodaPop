@@ -236,7 +236,9 @@ Each of these is a decision or a build, in rough order of need.
 | No limits for Regulation Crowdfunding | The yearly cap for non-accredited members is not calculated | Build with route C |
 | No trading or transfers | Members cannot sell shares to each other yet | Trading on a registered partner's system for Regulation A shares, and transfers the stable approves for the rest (section 12) |
 | No insider trading windows or trade reports | News first and declared insiders are built; the rules for when insiders may trade are not | Counsel's policy, then a build with the trading venue (section 12) |
-| Limits do not count shares held through a stable | A member could pass a licensing line through a stable that owns part of a horse | Build before any stable sells its own shares (section 12) |
+| No shares in a stable | Members can buy into a horse, not into a stable as a fund of its horses, and limits do not count shares held through a stable | Counsel's choice of structure (questions 15 and 18), then the stable listing, limits and statements that count through the stable, and the fee rule (section 12) |
+| A vote's result is not checked against the race run | A stable could run the horse elsewhere without posting a reason | Compare the next race the stable records with the race owners chose, and post any difference on the board |
+| Owners cannot check a vote's count themselves | They see their own vote and the totals SodaPop posts | Receipts that let each owner find their ballot in the published count, if owners ask (section 12) |
 | No limits for Regulation A | The yearly 10% limit for non-accredited members is not calculated | Build with route E |
 | The stable's share of a sale gain is disclosed, not calculated | The stable posts it by hand at wind-up | A sale entry that works it out |
 | Reservations do not expire | An unpaid reservation holds shares until the stable cancels it or the offering closes | A scheduled job |
@@ -310,9 +312,17 @@ From the research, in the order they block decisions:
 14. May the managing stable, the trainer, the vet and the rider trade a horse's shares, under what insider policy
     (trading windows, public reports of their trades, the stable's advance notice of sales)? Do any launch state's
     racing rules bar a jockey, a vet or a racing official from owning part of a horse they ride, treat or judge?
-15. Can a stable sell shares in itself while it holds minority stakes in horse LLCs, and how do shares held through
-    a stable count against the racing licence lines?
+15. Can a stable sell shares in itself while it holds stakes in horse LLCs, and how do shares held through a stable
+    count against the racing licence lines? Which of the three structures in section 12 keeps a stable a racing
+    business rather than an investment company: owning its horses outright, owning more than half of each horse's
+    LLC, or managing each horse's LLC as its largest holder under Rule 3a-1? How does Rule 3a-1's income test apply
+    to a business that usually loses money?
 16. May SodaPop be paid by the trading venue at all, and how, without registering as a broker-dealer?
+17. May the operating agreement let owners choose by vote between races the managing owner puts forward, while it
+    stays the manager and the licensed owner of record and the trainer makes the entry? Does such a vote change who
+    must be licensed or registered as an owner or authorised agent in any launch state?
+18. Is a stable that is paid a fee to run a stable fund an investment adviser under any of the three structures, and
+    if so, which exemption fits a small one?
 
 ## 11. Recheck first
 
@@ -329,7 +339,8 @@ keeping money in USDC, post-quantum encryption, an MCP server for traders, a fas
 stable. A first version of this section advised holding trading back. The founder's answer was that trading and
 speculation are the point: people should be able to buy and sell shares in a horse as its prospects change, a
 trainer who may own a horse should be able to trade it, and people should be able to buy into a stable. This version
-aims at a real market from the start, built so that it is lawful and fair.
+aims at a real market from the start, built so that it is lawful and fair. Later the same day the founder asked for
+owners to vote on each horse's next race, and described a stable as a fund of horses; both are below.
 
 Facts with a section number come from `docs/research/regulation.md`; section 10 there holds the ones gathered for
 this version. Facts marked † are general knowledge that was not rechecked against a primary source for this plan.
@@ -350,8 +361,9 @@ Check them before relying on them.
 | USDC | Payouts in USDC through Stripe for owners who want them, once Stripe opens that to platforms like SodaPop. Bills, purses and the books stay in dollars |
 | Credit cards | Through the broker-dealer or Stripe, for smaller amounts, with the fee shown |
 | Post-quantum encryption | Yes, on the connection between the browser and the site. Nothing changes in the app's own code |
+| Owners choosing the next race | Built: owners vote with their shares between races the stable puts forward, nobody sees the count until the close, and SodaPop posts the result to everyone at once |
 | A stable keeping part of a horse | Works today |
-| Shares in a stable | Later, as the stable's own offering, with licence limits counted through the stable and an Investment Company Act check |
+| Shares in a stable, as a fund of its horses | Yes, once counsel confirms a structure that keeps the stable a racing business rather than an investment company. Licence limits counted through the stable, and no fee charged twice |
 | Members above a state's licensing line | Built: a licence helper, and a higher limit for members whose licences SodaPop has checked |
 
 ### Why build a market, and what makes it fair
@@ -502,24 +514,117 @@ image (22.24) is built with OpenSSL 3.5, which supports ML-KEM for connections t
 9 December 2026). One tension to note: USDC moves on blockchains whose signatures are not post-quantum†, so
 "post-quantum" and "everything in USDC" pull in opposite directions.
 
-### A stable's part of a horse, and shares in a stable
+### Owners choose the next race
+
+Built on 9 December 2026, after the founder asked for a decentralised vote on which race a horse runs in, among the
+races it is eligible for.
+
+**The stable proposes, the owners choose.** While a horse is in training or racing, including before its first start,
+its stable can put two to six races to a vote: races the horse is eligible for and the stable is ready to run it in,
+each with its date, track,
+kind, distance, surface and purse, and the claiming price wherever the horse could be claimed. The stable confirms
+that the horse is eligible for each race and fit to run, and marks one race as the trainer's pick.
+
+**One share, one vote, counted as held when the vote opened.** Every owner who held shares when the vote opened can
+vote, each share counting once, so shares bought during a vote carry no votes in it. Owners who work with the horse
+vote like anyone else, with the shares they bought. The stable's own shares do not vote: its view is the trainer's
+pick, shown on the ballot.
+
+**A sealed count, posted to everyone at once.** Until a vote closes nobody sees how it stands, the stable included;
+the site shows only how many owners and shares have voted. Owners can change their vote until the close, and the log
+records that an owner voted, not how. A vote stays open at least 12 hours and at most 14 days, and closes before the
+day of the first race on the list. At the close SodaPop counts it and posts the result, with the shares for each race
+and the turnout, on the horse's page and the news board, where everyone sees it at the same moment. A tie, or a vote
+nobody cast, goes to the trainer's pick.
+
+**The stable keeps its duties, in public.** The managing owner still decides whether the horse is fit to run, and the
+trainer still makes the entry. The stable can call off an open vote, or keep the horse out of the race owners chose,
+only by posting its reason on the board, and the count of a vote called off is never published. An entry does not
+promise a start: races fill up or are called off, and a trainer can scratch a horse that is not right on the day. The
+risk statement members accept before reserving now says that owners vote, at most, between races the stable puts
+forward.
+
+**Why not on a blockchain.** The decentralised part is who decides: the owners, by shares, rather than the stable
+alone. A blockchain would add little to that. The owners are known, verified people on an LLC's books, which are the
+legal record of who owns what; a public chain would keep a permanent record of how each holder voted, which owners
+may not want; and it would need the shares themselves on a chain, which this section leaves aside until the law
+changes. What a chain would add is a count owners can check without trusting SodaPop. That can come without one if
+owners ask for it: each ballot gets a receipt that only its owner holds, and the result lists every receipt with the
+race it counted for, so each owner can find theirs.
+
+Whether the operating agreement and each launch state's racing rules allow owners this say is question 17 for
+counsel.
+
+### A stable's part of a horse, and a stable as a fund
 
 **A stable keeping part of a horse works today.** A listing says how many shares the stable keeps. At closing they
 become the stable's holding, and the horse's page shows them under insiders. A stable keeping 40% of a horse is
 ordinary.
 
-**Members buying into the stable itself** is the stable raising money for its own business, with its own offering and
-disclosures, and its shares could trade on the same venue. Two checks come first:
+**The founder's model.** On 9 December 2026 the founder put the market this way: horses are like stocks, and
+everything around them is the stock market. A stable is like a venture fund, and its horses like the companies it
+holds. A member could buy shares in one horse, with more risk and more upside, or shares in the stable, which spreads
+the same money across its horses, with less risk and less upside, and pays the stable a fee it sets for running it.
+Most of the pieces exist: the stable's part of each horse it lists would be the fund's holdings, the books already
+show each horse's bills and purses, and the board already carries its news.
 
+**What spreading across horses does.** It narrows the range of outcomes: one poor horse matters less, and so does
+one good one. It does not raise the average, and in racing the average is a loss: roughly nine horses in ten do not
+earn back what they cost to keep (`docs/research/racing-economics.md`, section 6). A share in a stable of ten horses
+will tend to do about as well as the average of those ten, less the stable's fee. So the honest description is less
+chance of losing everything and less chance of a big win, and a stable's listing should show both in dollars. A
+stable earns its fee by choosing and training horses better than average. Its record, horse by horse (starts, wins,
+purses against costs), is what members should judge it on, and SodaPop already keeps those books.
+
+**Fees, once.** Members of a horse already pay the stable's fees on that horse: a monthly management fee, a share of
+purses or a share of the gain on a sale (section 4). A stable fund that owns part of the same horses must not pay
+them twice. The rule to build: the stable's fee on the fund is shown as a yearly percentage and in dollars before
+anyone buys, and the stable charges no horse-level fee on the fund's own part of each horse, or credits it against
+the fund's fee. The horse's bills (the trainer's day rate, the vet, the farrier) are costs, not fees, and are shared
+as they are now.
+
+**Votes.** A fund's members leave the running of its horses to the stable; that is what its fee pays for. So the
+stable's part of a horse still does not vote on the next race, and its view is the trainer's pick. The owners who
+vote are those who bought into that horse directly.
+
+**The legal route.** Shares in a stable are securities, sold under the same routes as a horse's (section 5), and
+under Regulation A Tier 2 they could trade on the same venue. The question is whether the stable is a racing
+business or an investment fund:
+
+- **A fund of shares in horses is an investment company.** A company in the business of holding securities, more
+  than 40% of whose assets (leaving out cash and government securities) are investment securities, can be an
+  investment company†, and shares in horse LLCs are securities. An investment company can use neither Regulation A†
+  nor Regulation Crowdfunding, which also shuts out private funds that rely on section 3(c) of the Act
+  (`docs/research/regulation.md`, section 11). What is left is registering as an investment company, out of reach for
+  a stable, or a private fund sold under Regulation D, with at most 100 owners under section 3(c)(1) or only very
+  wealthy ones under 3(c)(7)†, and no public market.
+- **A stable that runs its horses is a racing business.** Three structures could keep it one, each for counsel
+  (question 15):
+  1. The stable owns its horses outright. Horses are not securities, the position MyRacehorse's filings rest on
+     (regulation.md, section 10). This is the offering of several horses described below, run by the stable.
+  2. The stable owns more than half of each horse's LLC. Securities of a majority-owned subsidiary are not investment
+     securities†.
+  3. The stable manages each horse's LLC and holds more of it than anyone else. Rule 3a-1 deems a company not to be
+     an investment company if no more than 45% of its assets and of its income come from securities other than those
+     of companies it "controls primarily" and through which it runs a business other than investing (regulation.md,
+     section 11). SEC staff read "controls primarily" as control under the Act plus more control than anyone else. A
+     stable that manages each of its horses and is the largest holder of each, at 40% for example, may qualify. This
+     fits SodaPop best, because stables already keep part of each horse they list and manage it, but it rests on
+     staff readings and needs counsel's opinion, including on how the income test applies to a business that usually
+     loses money.
+- **The Advisers Act.** Someone paid to manage a pool of securities for others is generally an investment adviser†,
+  which means registering with the SEC or a state, or an exemption. A stable running horses as a racing business
+  under one of the three structures manages horses, not securities. Question 18.
 - **Licence limits count through the stable.** Owning 25% of a stable that holds 40% of a horse is owning 10% of the
   horse, Florida's line; 12.5% of that stable reaches the 5% line of Kentucky and HISA (section 5). The limit check
   must add what a member owns through a stable to what they own directly. To build before any stable sells its own
   shares.
-- **The Investment Company Act.** A company in the business of holding securities whose securities make up more than
-  40% of its assets can be an investment company†. Shares in other horse LLCs are securities, so a stable whose main
-  assets are minority stakes in horse LLCs could fall in. Owning the horses directly, or more than half of each
-  horse's LLC, avoids that†. MyRacehorse's filings rest on its horses not being securities (section 10). Questions 3
-  and 15 for counsel.
+
+**What to build, once counsel picks a structure.** A stable listing: shares in the stable's racing business, with its
+horses and its part of each, its record across all of them, and its fee in percent and dollars. Limits and statements
+that count through the stable, so a member's statement shows their part of each horse's bills and purses. The fee
+rule above, applied when purses are paid out. The stable's principals declared as insiders of the stable and of each
+of its horses. It builds on the books for several horses below.
 
 **One offering of several horses** remains a good product for first-time owners: one LLC owns a string of three to
 six horses outright and members buy shares in the string. One poor horse matters less, and roughly nine horses in ten
@@ -538,22 +643,25 @@ of a horse needs; that is question 12 for counsel.
 
 ### Recommended next steps
 
-1. ~~The news board and insider declarations, the licence helper, and the read-only MCP server and data API.~~ Done,
-   9 December 2026.
+1. ~~The news board and insider declarations, the licence helper, the read-only MCP server and data API, and owners'
+   race votes.~~ Done, 9 December 2026.
 2. With counsel, choose the route for horses meant to trade (Regulation A Tier 2 through a series LLC) and start the
    offering statement early: the review takes months.
 3. Talk to broker-dealers that run alternative trading systems, Rialto among them, about listing horse series,
    checking buyers' limits and licences with SodaPop, pauses around races and news, and fees.
 4. Have counsel write the insider policy (trading windows, reports of insiders' trades, a stable's advance notice of
    sales), then build the parts the venue does not.
-5. Comment to the SEC asking that its September 2026 exemption extend to Regulation A shares on registered trading
+5. Have counsel check owners' race votes against the operating agreement and each launch state's racing rules
+   (question 17) before the first vote with real owners.
+6. Comment to the SEC asking that its September 2026 exemption extend to Regulation A shares on registered trading
    systems.
-6. Apply to Stripe for approval, and ask about the stablecoin payouts preview.
-7. Agree with counsel when the stable may approve a transfer, for horses that will not trade, then build transfers.
-8. Before any stable sells its own shares: counsel on the Investment Company Act, then count holdings through a stable
-   in the limit check.
-9. A sign-in for programs, so members can read their own holdings and statements through the data API and the MCP
-   server.
-10. Check the live site's key exchange, and add Cloudflare in front if needed.
-11. Leave aside an unregistered market, tokens outside an exemption, and a USDC reserve, and recheck when the law
+7. Apply to Stripe for approval, and ask about the stablecoin payouts preview.
+8. Agree with counsel when the stable may approve a transfer, for horses that will not trade, then build transfers.
+9. Before any stable sells its own shares: counsel's choice of structure and its view on the Advisers Act (questions
+   15 and 18). Then build stable shares: the listing, limits and statements that count through the stable, and the
+   fee rule.
+10. A sign-in for programs, so members can read their own holdings and statements through the data API and the MCP
+    server.
+11. Check the live site's key exchange, and add Cloudflare in front if needed.
+12. Leave aside an unregistered market, tokens outside an exemption, and a USDC reserve, and recheck when the law
     changes.

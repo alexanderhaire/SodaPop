@@ -61,15 +61,35 @@ are in each group and since when, without names. The stable sees each owner's
 answer in its owner list and export. Members who work with a horse are asked to
 reserve or cancel only once everything they know has been posted.
 
+## Owners choose the next race
+
+**The stable puts forward the races; owners choose.** When a horse is in
+training, its stable can open a vote on two to six races the horse is eligible
+for and fit to run in, with the trainer's pick marked and the claiming price
+shown wherever the horse could be claimed. Each share an owner held when the
+vote opened is one vote. The stable's own shares do not vote, because the
+stable chose the list.
+
+**Nobody sees the count before the close, the stable included.** Owners can
+change their vote until then. At the close SodaPop counts it and posts the
+result, with the shares for each race and the turnout, on the horse's page and
+the news board for everyone at the same moment. A tie goes to the trainer's
+pick, and if nobody votes, the pick stands.
+
+**The stable can still say no, but only in public.** If the horse is not fit,
+the stable can call a vote off or keep the horse out of the race owners chose.
+Either way its reason is posted for everyone, and the count of a vote called
+off is never published.
+
 ## What is in the box
 
 | | |
 | --- | --- |
-| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), follow each horse's account line by line, download a statement, work through an owner's licence step by step and send its number for checking |
-| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, post news and notes for owners, see which owners work with the horse, enter race results and bills, pay out, call for money, wind up |
+| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), vote on each horse's next race, follow each horse's account line by line, download a statement, work through an owner's licence step by step and send its number for checking |
+| For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, post news and notes for owners, see which owners work with the horse, let owners vote on the next race, enter race results and bills, pay out, call for money, wind up |
 | For SodaPop staff | Review listings and record the legal route for each, verify stables and members, check members' licences and help with applications, read the audit log |
 | For everyone | A news board with every stable's posts as they happen, how much of each horse its insiders hold, an explainer of racing economics with a worked example, and a plain account of the risks |
-| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results and insiders, the news board, and what a race would pay |
+| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results, insiders and owners' race votes, the news board, and what a race would pay |
 
 ## Run it
 

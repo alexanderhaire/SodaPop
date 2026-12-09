@@ -12,6 +12,8 @@ import {
   listingInputSchema,
   paymentReferenceSchema,
   raceResultInputSchema,
+  raceVoteInputSchema,
+  raceVoteStopSchema,
   stableInputSchema,
   updateInputSchema,
   windUpInputSchema,
@@ -33,6 +35,7 @@ import {
   voidRace,
 } from "../services/books.ts";
 import { closeOffering, windUp } from "../services/closing.ts";
+import { openRaceVote, settleDueRaceVotes, stopRaceVote } from "../services/raceVotes.ts";
 import {
   addDocument,
   createListing,
@@ -114,7 +117,10 @@ export function manageRoutes(ctx: AppContext): Router {
   // --- one horse ----------------------------------------------------------------
 
   router.get("/manage/offerings/:id", async (req, res) => {
-    res.json(await buildManageOffering(ctx.db, uuidParam(req, "id"), requireUser(req)));
+    const offeringId = uuidParam(req, "id");
+    const user = requireUser(req);
+    await settleDueRaceVotes(ctx);
+    res.json(await buildManageOffering(ctx.db, offeringId, user));
   });
 
   router.get("/manage/offerings/:id/owners.csv", async (req, res) => {
@@ -206,6 +212,18 @@ export function manageRoutes(ctx: AppContext): Router {
   router.post("/manage/races/:id/void", async (req, res) => {
     await voidRace(ctx, requireUser(req), uuidParam(req, "id"));
     res.json(ok);
+  });
+
+  // --- owners' race votes -----------------------------------------------------------
+
+  router.post("/manage/offerings/:id/race-votes", async (req, res) => {
+    const user = requireUser(req);
+    res.status(201).json(await openRaceVote(ctx, user, uuidParam(req, "id"), parse(raceVoteInputSchema, req.body)));
+  });
+
+  router.post("/manage/race-votes/:id/stop", async (req, res) => {
+    const user = requireUser(req);
+    res.json(await stopRaceVote(ctx, user, uuidParam(req, "id"), parse(raceVoteStopSchema, req.body)));
   });
 
   router.post("/manage/offerings/:id/distributions", async (req, res) => {

@@ -28,6 +28,7 @@ import { CategoryTotals, ClosingSlip, LedgerTable, RaceTable } from "../componen
 import { attempt, MonthlyCostSlip, PurseDollarBar, PurseSlip, SharePriceSlip, YearOutlookSlip } from "../components/economics.tsx";
 import { HorseArt, OfferingStatusBadge, StableLine } from "../components/horse.tsx";
 import { Page, useTitle } from "../components/Layout.tsx";
+import { NextRace, VotePrompt } from "../components/raceVotes.tsx";
 import { defaultUnits, ReservePanel } from "../components/ReservePanel.tsx";
 import {
   Badge,
@@ -515,7 +516,11 @@ export function Horse() {
   const onBoard = !byInvitation && (live || offering.status === "active" || offering.status === "wound_up");
   const shareUnits = live ? units : ownedUnits > 0 ? ownedUnits : undefined;
   const benchmark = BENCHMARKS.find((entry) => entry.key === "average_earnings");
-  const nav = offering.books ? [...NAV, { id: "books", label: "The books" }] : NAV;
+  const hasVotes = offering.raceVotes.length > 0;
+  const nav = [
+    ...NAV.flatMap((item) => (item.id === "record" && hasVotes ? [item, { id: "next-race", label: "Next race" }] : [item])),
+    ...(offering.books ? [{ id: "books", label: "The books" }] : []),
+  ];
 
   return (
     <Page className="pt-6 sm:pt-8">
@@ -598,6 +603,8 @@ export function Horse() {
               : "Sign in or create an account from this page and the horse will be kept under My shares, so you will not need the link again."}
           </Notice>
         ))}
+
+      <VotePrompt offering={offering} />
 
       {/* --- in-page navigation -------------------------------------------------- */}
       <nav aria-label="On this page" className="sticky top-16 z-20 -mx-5 mt-8 border-y border-rule bg-paper/95 px-5 backdrop-blur-sm">
@@ -719,12 +726,24 @@ export function Horse() {
             )}
           </Section>
 
+          {hasVotes && (
+            <Section
+              id="next-race"
+              title="Next race"
+              intro={`Owners vote on which race ${horse.name} runs in next, choosing between races ${stable.name} puts forward.`}
+            >
+              <NextRace offering={offering} />
+            </Section>
+          )}
+
           <Section
             id="news"
             title="News"
             intro={
               <>
-                What {stable.name} has posted about {horse.name}. News about the horse goes to everyone at the same moment
+                What {stable.name} has posted about {horse.name}
+                {hasVotes ? ", and the results of owners' votes, which SodaPop posts" : ""}. News about the horse goes to everyone at
+                the same moment
                 {onBoard && (
                   <>
                     , here and on the{" "}

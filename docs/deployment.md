@@ -216,6 +216,11 @@ to look at the documents, or a verification service has to be connected.
 payout is written to an audit log with who did it and when. Administrators see
 it on the Admin page.
 
+**Race votes close on their own.** The server counts any vote whose closing
+time has passed every 30 seconds, and again before a horse's page or the news
+board is shown, then posts the result. Running more than one copy of the
+server is safe: each vote is counted once.
+
 **Update the site.** Deploy the new version. The server brings the database up
 to date when it starts.
 
@@ -239,10 +244,10 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 December 2026, in the sandbox this version was built in:
 
-- The full test suite (184 tests) against the in-memory database. The 82 API
+- The full test suite (205 tests) against the in-memory database. The 82 API
   tests written before the licence helper also passed against Postgres 16; the
-  11 licence tests and the 7 news board tests have run only on the in-memory
-  database so far.
+  11 licence tests, the 7 news board tests and the 10 race vote tests have run
+  only on the in-memory database so far.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - The Docker image: it builds, serves the web app and the API, signs an
@@ -276,11 +281,18 @@ Tested on 9 December 2026, in the sandbox this version was built in:
     which went straight to the top of the board, and finding that a note for
     owners can only go to owners; the board filtered by kind and by horse; and
     the stable's owner list marking the owner who trains the horse.
+  - owners' race votes: a visitor reading the races, the turnout and an
+    earlier result; a member prompted to vote, voting and changing the vote;
+    the stable seeing the turnout but no count, calling a vote off with a
+    reason, being stopped by a claiming race without its price and a vote
+    closing after the first race, and opening a new vote; and the call-off and
+    the new vote reaching the horse's page and the news board.
 
   No page scrolled sideways at 390 pixels wide or showed a script error, and
   the public pages, the invitation pages, the licence page, the news board,
-  the stable office's news and owners tabs and the review desk's licences tab
-  passed an automated accessibility check (axe, WCAG A and AA rules).
+  the stable office's news, owners and race votes tabs and the review desk's
+  licences tab passed an automated accessibility check (axe, WCAG A and AA
+  rules).
 
 Not tested:
 

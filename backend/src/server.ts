@@ -11,6 +11,7 @@ import { loadConfig, loadDotEnv } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { createDb } from "./db/index.ts";
 import { migrate } from "./db/migrate.ts";
+import { closeDueRaceVotes } from "./services/raceVotes.ts";
 import { seedDemo } from "./seed/demo.ts";
 
 loadDotEnv();
@@ -61,6 +62,26 @@ void sweep();
 setInterval(sweep, 6 * 60 * 60 * 1000).unref();
 
 let stopping = false;
+
+// Count owners' race votes as they close, so each result reaches everyone at
+// close of voting whether or not anyone has the page open. Pages also close
+// any that are due before they load.
+let counting = false;
+const countVotes = async () => {
+  if (counting || stopping) return;
+  counting = true;
+  try {
+    const closed = await closeDueRaceVotes(db);
+    if (closed > 0) console.log(`[votes] counted ${closed} race vote${closed === 1 ? "" : "s"}`);
+  } catch (error) {
+    console.error("[votes] counting failed", error);
+  } finally {
+    counting = false;
+  }
+};
+void countVotes();
+setInterval(() => void countVotes(), 30 * 1000).unref();
+
 async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;

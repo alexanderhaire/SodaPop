@@ -7,6 +7,7 @@ import { buildOfferingDetail, listPublicOfferings, listStableOfferings, resolveO
 import { boardQueryFrom } from "../services/boardQuery.ts";
 import { listBoard } from "../services/board.ts";
 import { findStableBySlug } from "../services/listings.ts";
+import { settleDueRaceVotes } from "../services/raceVotes.ts";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -24,12 +25,15 @@ export function publicRoutes(ctx: AppContext): Router {
     // A listing by invitation is opened with the code from the stable's link: /horses/<slug>?invite=<code>.
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
+    await settleDueRaceVotes(ctx);
     res.json(await buildOfferingDetail(ctx.db, access.row, req.user, access));
   });
 
   // The board: news from every horse on the public list, newest first.
   router.get("/board", async (req, res) => {
-    res.json(await listBoard(ctx.db, boardQueryFrom(req.query)));
+    const query = boardQueryFrom(req.query);
+    await settleDueRaceVotes(ctx);
+    res.json(await listBoard(ctx.db, query));
   });
 
   router.get("/stables/:slug", async (req, res) => {

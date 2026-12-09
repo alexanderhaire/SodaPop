@@ -29,6 +29,7 @@ export type TabKey =
   | "overview"
   | "books"
   | "races"
+  | "votes"
   | "owners"
   | "payouts"
   | "calls"

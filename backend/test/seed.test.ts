@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import type { OfferingSummaryDto, PortfolioDto, StatementDto } from "@sodapop/shared";
+import type { OfferingDetailDto, OfferingSummaryDto, PortfolioDto, StatementDto } from "@sodapop/shared";
 import { DEMO_ACCOUNTS, seedDemo } from "../src/seed/demo.ts";
 import { ADMIN, createTestApp, signIn, type TestApp } from "./helpers.ts";
 
@@ -93,6 +93,32 @@ describe("sample data", () => {
       expect(races).toHaveLength(4);
       for (const race of races) expect(Number(race.posted)).toBe(Number(race.net_cents));
     }
+  });
+
+  it("has owners choosing Soda Pop's next race, with the last vote counted and this one sealed", async () => {
+    const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
+    const sodaPop = (await member.get("/api/offerings/soda-pop").expect(200)).body as OfferingDetailDto;
+    const [open, last] = sodaPop.raceVotes;
+    expect(open).toMatchObject({ status: "open", sharesEligible: 275, peopleEligible: 5, sharesVoted: 210, peopleVoted: 3, result: null });
+    expect(open!.options.map((option) => option.units)).toEqual([null, null, null]);
+    expect(open!.options.filter((option) => option.claimingPriceCents !== null)).toHaveLength(1);
+    // The sample member has not voted yet, so the demo can.
+    expect(open!.ballot).toEqual({ units: 40, optionId: null });
+    // Last time owners passed over the trainer's pick.
+    expect(last!.status).toBe("closed");
+    expect(last!.options.map((option) => option.units)).toEqual([160, 85]);
+    const winner = last!.options.find((option) => option.id === last!.result?.optionId);
+    expect(winner).toMatchObject({ raceClass: "allowance", isTrainerPick: false });
+    expect(last!.result?.decidedBy).toBe("votes");
+    // The result is on the board, posted by SodaPop, before the race it chose.
+    const result = sodaPop.updates.find((update) => update.title.startsWith("Owners chose Soda Pop's next race"));
+    expect(result?.authorName).toBe("SodaPop");
+    const board = await request(test.app).get("/api/board?horse=soda-pop&kind=race_entry").expect(200);
+    expect(board.body.items.map((item: { title: string }) => item.title)).toEqual([
+      "Owners are choosing Soda Pop's next race",
+      result?.title,
+      "Owners are choosing Soda Pop's next race",
+    ]);
   });
 
   it("gives the sample member a portfolio that reconciles to the statements", async () => {

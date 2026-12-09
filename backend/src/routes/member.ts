@@ -3,6 +3,7 @@ import {
   cancelReasonSchema,
   licenceProgressSchema,
   licenceSubmissionSchema,
+  raceBallotInputSchema,
   subscriptionInputSchema,
 } from "@sodapop/shared";
 import { requireUser } from "../auth.ts";
@@ -16,6 +17,7 @@ import {
   saveLicenceProgress,
   submitLicence,
 } from "../services/licences.ts";
+import { castRaceBallot } from "../services/raceVotes.ts";
 import { cancelReservation, reserveUnits } from "../services/subscriptions.ts";
 import { uuidParam } from "./params.ts";
 
@@ -34,6 +36,13 @@ export function memberRoutes(ctx: AppContext): Router {
     const user = requireUser(req);
     const { reason } = parse(cancelReasonSchema, req.body ?? {});
     await cancelReservation(ctx, user, uuidParam(req, "id"), reason);
+    res.json({ ok: true });
+  });
+
+  // Owners on a vote's roll choose the horse's next race; they can change their vote until it closes.
+  router.post("/race-votes/:id/ballot", async (req, res) => {
+    const user = requireUser(req);
+    await castRaceBallot(ctx, user, uuidParam(req, "id"), parse(raceBallotInputSchema, req.body));
     res.json({ ok: true });
   });
 

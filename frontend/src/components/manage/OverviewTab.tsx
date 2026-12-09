@@ -95,6 +95,20 @@ export function attentionItems(data: ManageOfferingDto): Attention[] {
     });
   }
 
+  // Owners chose a race: the stable enters the horse, or says in public why it will not.
+  const vote = offering.raceVotes[0];
+  const chosen = vote?.status === "closed" && !vote.stopped ? vote.options.find((option) => option.id === vote.result?.optionId) : undefined;
+  if (chosen && chosen.raceDate >= bookToday()) {
+    items.push({
+      key: "entry",
+      tone: "info",
+      title: `Owners chose ${chosen.track}, ${formatDate(chosen.raceDate)}`,
+      body: `Enter ${offering.horse.name} before entries close. If the horse is not fit or cannot get in, say why on the Race votes tab: owners and everyone else will see it.`,
+      tab: "votes",
+      action: "See the result",
+    });
+  }
+
   const latest = offering.updates[0];
   const quietSince = latest ? latest.createdAt : offering.closedAt;
   if (quietSince && daysUntil(quietSince.slice(0, 10)) <= -30) {

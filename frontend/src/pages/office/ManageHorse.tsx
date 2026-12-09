@@ -20,6 +20,7 @@ import { attentionItems, OverviewTab } from "../../components/manage/OverviewTab
 import { OwnersTab } from "../../components/manage/OwnersTab.tsx";
 import { PayoutsTab } from "../../components/manage/PayoutsTab.tsx";
 import { RacesTab } from "../../components/manage/RacesTab.tsx";
+import { RaceVotesTab } from "../../components/manage/RaceVotesTab.tsx";
 import { ReservationsTab } from "../../components/manage/ReservationsTab.tsx";
 import type { TabKey, TabProps } from "../../components/manage/shared.tsx";
 import { StatusTab } from "../../components/manage/StatusTab.tsx";
@@ -37,6 +38,7 @@ const TAB_LABELS: Record<TabKey, string> = {
   overview: "Overview",
   books: "Books",
   races: "Races",
+  votes: "Race votes",
   owners: "Owners",
   payouts: "Payouts",
   calls: "Capital calls",
@@ -52,7 +54,7 @@ function tabsFor(status: OfferingStatus): TabKey[] {
     case "live":
       return ["reservations", "close", "updates", "documents", "horse"];
     case "active":
-      return ["overview", "books", "races", "owners", "payouts", "calls", "updates", "documents", "horse", "windup"];
+      return ["overview", "books", "races", "votes", "owners", "payouts", "calls", "updates", "documents", "horse", "windup"];
     case "wound_up":
       return ["overview", "books", "races", "owners", "payouts", "calls", "updates", "documents"];
     default:
@@ -65,6 +67,7 @@ function tabCounts(data: ManageOfferingDto): Partial<Record<TabKey, number>> {
   return {
     overview: offering.status === "active" ? attentionItems(data).length : 0,
     reservations: subscriptions.filter((subscription) => subscription.status === "reserved").length,
+    votes: offering.raceVotes.filter((vote) => vote.status === "open").length,
     payouts: distributions.flatMap((distribution) => distribution.lines).filter((line) => line.status === "pending").length,
     calls: capitalCalls
       .filter((call) => call.status === "open")
@@ -87,6 +90,8 @@ function TabPanel({ tab, props }: { tab: TabKey; props: TabProps }) {
       return <BooksTab {...props} />;
     case "races":
       return <RacesTab {...props} />;
+    case "votes":
+      return <RaceVotesTab {...props} />;
     case "owners":
       return <OwnersTab {...props} />;
     case "payouts":

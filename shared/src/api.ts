@@ -27,6 +27,7 @@ import type { LicenceStatus, LicensingAuthorityId } from "./licensing.ts";
 import type { ClosingStatement, DealStructure } from "./offering.ts";
 import type { RacingAssumptions } from "./projection.ts";
 import type { PurseSchedule } from "./purse.ts";
+import type { RaceVoteDecision, RaceVoteStatus } from "./raceVotes.ts";
 import type { RaceTerms } from "./settlement.ts";
 import type { Silks } from "./silks.ts";
 
@@ -202,6 +203,48 @@ export interface SettlementLineDto {
   amountCents: number;
 }
 
+export interface RaceVoteOptionDto {
+  id: string;
+  raceDate: string;
+  track: string;
+  raceNumber: number | null;
+  raceName: string | null;
+  raceClass: RaceClass;
+  surface: Surface;
+  distance: string;
+  purseCents: number;
+  /** Anyone licensed to claim can buy the horse for this price in this race. Null: it cannot be claimed here. */
+  claimingPriceCents: number | null;
+  conditions: string | null;
+  isTrainerPick: boolean;
+  /** Shares voted for this race. Null until the vote closes: nobody sees the count before then. */
+  units: number | null;
+}
+
+/** Owners choosing the horse's next race from the stable's shortlist. */
+export interface RaceVoteDto {
+  id: string;
+  status: RaceVoteStatus;
+  openedAt: string;
+  closesAt: string;
+  /** When the count was made and posted. */
+  closedAt: string | null;
+  /** The stable's note to owners, such as why the trainer picked a race. */
+  note: string | null;
+  options: RaceVoteOptionDto[];
+  /** Owners' shares when the vote opened, and how many people held them. The stable's own shares do not vote. */
+  sharesEligible: number;
+  peopleEligible: number;
+  sharesVoted: number;
+  peopleVoted: number;
+  /** Null until the vote closes. */
+  result: { optionId: string; decidedBy: RaceVoteDecision } | null;
+  /** The stable called the vote off, or kept the horse out of the race owners chose, and said why in public. */
+  stopped: { reason: string; at: string } | null;
+  /** The viewer's own vote. Null unless the viewer held shares when the vote opened. */
+  ballot: { units: number; optionId: string | null } | null;
+}
+
 export interface RaceDto {
   id: string;
   raceDate: string;
@@ -286,6 +329,8 @@ export interface OfferingDetailDto extends OfferingSummaryDto {
   documents: DocumentDto[];
   updates: UpdateDto[];
   races: RaceDto[];
+  /** The most recent votes on the horse's next race, newest first. */
+  raceVotes: RaceVoteDto[];
   closingStatement: ClosingStatement | null;
   windUp: { reason: WindUpReason; note: string; effectiveOn: string } | null;
   review: { notes: string | null; reviewedAt: string | null } | null;

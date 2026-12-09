@@ -34,6 +34,7 @@ import { forbidden, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
 import { isInsiderRole, loadInsiders } from "../services/board.ts";
 import { licensedOwners, memberLimit } from "../services/licences.ts";
+import { loadRaceVotes } from "../services/raceVotes.ts";
 import {
   toCapitalCallDto,
   toCapitalCallLineDto,
@@ -305,7 +306,7 @@ export async function buildOfferingDetail(
   const seesOwnersOnly = manages || stake.unitsOwned > 0;
   const visibility = seesOwnersOnly ? "" : "AND visibility = 'public'";
 
-  const [documents, updates, races, books, insiders] = await Promise.all([
+  const [documents, updates, races, books, insiders, raceVotes] = await Promise.all([
     db.query(`SELECT * FROM offering_documents WHERE offering_id = $1 ${visibility} ORDER BY created_at, id`, [row.id]),
     db.query(
       `SELECT u.*, CASE WHEN u.author_user_id = $2 THEN $3 ELSE 'SodaPop' END AS author_name
@@ -323,6 +324,7 @@ export async function buildOfferingDetail(
       unitsRetained: row.units_retained,
       stableName: row.stable.name,
     }),
+    loadRaceVotes(db, row.id, user?.id ?? null),
   ]);
 
   const viewer: ViewerDto = {
@@ -347,6 +349,7 @@ export async function buildOfferingDetail(
     documents: documents.map(toDocumentDto),
     updates: updates.map(toUpdateDto),
     races,
+    raceVotes,
     closingStatement: seesOwnersOnly ? (row.closing_statement ?? null) : null,
     windUp: row.wind_up ?? null,
     review: manages ? { notes: row.review_notes ?? null, reviewedAt: iso(row.reviewed_at) } : null,

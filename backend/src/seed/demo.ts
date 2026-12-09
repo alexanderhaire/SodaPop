@@ -33,6 +33,7 @@ import { setStableVerification } from "../services/admin.ts";
 import { addLedgerEntry, declareDistribution, markDistributionPaid, recordRace } from "../services/books.ts";
 import { closeOffering, windUp } from "../services/closing.ts";
 import { addDocument, createListing, createStable, postUpdate, submitListing } from "../services/listings.ts";
+import { castRaceBallot, closeDueRaceVotes, openRaceVote } from "../services/raceVotes.ts";
 import { reviewOffering } from "../services/review.ts";
 import { markFunded, reserveUnits } from "../services/subscriptions.ts";
 import { DEMO_ACCOUNTS, DEV_DEMO_PASSWORD } from "./accounts.ts";
@@ -360,6 +361,113 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await update(dana, sodaPop.id, dateAt(2, 9), "health", "Three weeks at the farm", "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.");
   await update(dana, sodaPop.id, dateAt(2, 12), "owners_note", "Visiting him at the farm", "Stonewall Farm is happy to have owners visit on Saturday mornings while he is turned out. Reply to this note and I will set it up.", "owners");
   await update(dana, sodaPop.id, dateAt(1, 15), "race_result", "Fifth at Churchill Downs", "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.");
+
+  // Owners chose his last race, and passed over the trainer's pick to do it. He ran fifth.
+  const optionIds = async (voteId: string) =>
+    (await db.query(`SELECT id FROM race_vote_options WHERE vote_id = $1 ORDER BY position`, [voteId])).map((row) => row.id as string);
+  const at = (date: string, time: string) => new Date(`${date}T${time}:00Z`);
+  const churchillVote = await openRaceVote(
+    ctx,
+    dana,
+    sodaPop.id,
+    {
+      options: [
+        {
+          raceDate: dateAt(1, 14),
+          track: "Churchill Downs",
+          raceNumber: 8,
+          raceName: null,
+          raceClass: "allowance",
+          surface: "dirt",
+          distance: "6 furlongs",
+          purseCents: dollars(60_000),
+          claimingPriceCents: null,
+          conditions: "For three-year-olds and upward which have never won two races other than maiden, claiming or starter.",
+        },
+        {
+          raceDate: dateAt(1, 16),
+          track: "Churchill Downs",
+          raceNumber: 4,
+          raceName: null,
+          raceClass: "allowance_optional_claiming",
+          surface: "dirt",
+          distance: "6 furlongs",
+          purseCents: dollars(48_000),
+          claimingPriceCents: dollars(50_000),
+          conditions: null,
+        },
+      ],
+      trainerPick: 1,
+      closesAt: at(dateAt(1, 7), "22:00").toISOString(),
+      note: "Reed's pick is the optional claiming race. The field is easier, and if he were claimed, $50,000 is more than he is valued at. The allowance pays more, but the field will be stronger.",
+      eligibleAndFit: true,
+    },
+    at(dateAt(1, 3), "15:00"),
+  );
+  const [churchillAllowance, churchillOptional] = await optionIds(churchillVote.id);
+  await castRaceBallot(ctx, ana, churchillVote.id, { optionId: churchillAllowance! }, at(dateAt(1, 4), "09:10"));
+  await castRaceBallot(ctx, reed, churchillVote.id, { optionId: churchillOptional! }, at(dateAt(1, 4), "11:45"));
+  await castRaceBallot(ctx, marcus, churchillVote.id, { optionId: churchillOptional! }, at(dateAt(1, 5), "19:30"));
+  await castRaceBallot(ctx, sam, churchillVote.id, { optionId: churchillAllowance! }, at(dateAt(1, 6), "12:05"));
+  await closeDueRaceVotes(db, at(dateAt(1, 7), "22:00"));
+
+  // Owners are choosing his next race now. The count stays sealed until the vote closes.
+  const opened = new Date(Date.now() - 26 * 3_600_000);
+  const nextVote = await openRaceVote(
+    ctx,
+    dana,
+    sodaPop.id,
+    {
+      options: [
+        {
+          raceDate: daysFromNow(10),
+          track: "Turfway Park",
+          raceNumber: 7,
+          raceName: null,
+          raceClass: "allowance",
+          surface: "synthetic",
+          distance: "6 1/2 furlongs",
+          purseCents: dollars(46_000),
+          claimingPriceCents: null,
+          conditions: "For three-year-olds and upward which have never won two races other than maiden, claiming or starter.",
+        },
+        {
+          raceDate: daysFromNow(11),
+          track: "Turfway Park",
+          raceNumber: 3,
+          raceName: null,
+          raceClass: "claiming",
+          surface: "synthetic",
+          distance: "6 furlongs",
+          purseCents: dollars(34_000),
+          claimingPriceCents: dollars(40_000),
+          conditions: null,
+        },
+        {
+          raceDate: daysFromNow(18),
+          track: "Fair Grounds",
+          raceNumber: 6,
+          raceName: null,
+          raceClass: "allowance",
+          surface: "dirt",
+          distance: "6 furlongs",
+          purseCents: dollars(52_000),
+          claimingPriceCents: null,
+          conditions: null,
+        },
+      ],
+      trainerPick: 0,
+      closesAt: `${daysFromNow(3)}T22:00:00.000Z`,
+      note: "Reed's pick is the Turfway allowance: he has trained well on the synthetic track and the trip suits him. The claiming race is the easiest of the three, but anyone licensed to claim could buy him for $40,000. Fair Grounds pays the most, but it means a van ride to New Orleans and about $1,400 in shipping and stabling, paid from the reserve.",
+      eligibleAndFit: true,
+    },
+    opened,
+  );
+  const [turfwayAllowance, , fairGrounds] = await optionIds(nextVote.id);
+  const hoursAfter = (hours: number) => new Date(opened.getTime() + hours * 3_600_000);
+  await castRaceBallot(ctx, ana, nextVote.id, { optionId: turfwayAllowance! }, hoursAfter(2));
+  await castRaceBallot(ctx, marcus, nextVote.id, { optionId: fairGrounds! }, hoursAfter(5));
+  await castRaceBallot(ctx, priya, nextVote.id, { optionId: turfwayAllowance! }, hoursAfter(20));
 
   // --- 2. Cream Soda: bought, raced, claimed away, wound up ------------------------
   const creamSoda = await createListing(
