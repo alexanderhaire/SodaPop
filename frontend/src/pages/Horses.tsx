@@ -1,0 +1,77 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import type { OfferingSummaryDto } from "@sodapop/shared";
+import { HorseCard } from "../components/horse.tsx";
+import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
+import { EmptyState, ErrorNotice, LinkButton, Segmented } from "../components/ui.tsx";
+import { api } from "../lib/api.ts";
+
+type Filter = "all" | "live" | "active" | "wound_up";
+
+const ORDER: Record<string, number> = { live: 0, active: 1, wound_up: 2 };
+
+export function Horses() {
+  useTitle("Horses");
+  const [filter, setFilter] = useState<Filter>("all");
+  const offerings = useQuery({ queryKey: ["offerings"], queryFn: () => api.get<OfferingSummaryDto[]>("/offerings") });
+  const all = [...(offerings.data ?? [])].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9));
+  const countOf = (status: Filter) => (status === "all" ? all.length : all.filter((offering) => offering.status === status).length);
+  const shown = filter === "all" ? all : all.filter((offering) => offering.status === filter);
+
+  return (
+    <Page>
+      <PageHeader eyebrow="The barn" title="Horses">
+        <p>
+          Each horse is listed by the stable that races it. Open one to see the deal, the bills, and the books kept since the
+          day its owners came in, including the horses that did not work out.
+        </p>
+      </PageHeader>
+
+      <Segmented
+        label="Show"
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { value: "all", label: `All (${countOf("all")})` },
+          { value: "live", label: `Shares available (${countOf("live")})` },
+          { value: "active", label: `Racing (${countOf("active")})` },
+          { value: "wound_up", label: `Ended (${countOf("wound_up")})` },
+        ]}
+      />
+
+      <div className="mt-8">
+        <ErrorNotice error={offerings.error} />
+        {offerings.isPending && (
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="sheet aspect-[4/5] animate-pulse bg-paper-deep/60" />
+            ))}
+          </div>
+        )}
+        {offerings.isSuccess && shown.length === 0 && (
+          <EmptyState
+            title={all.length === 0 ? "No horses are listed yet" : "Nothing here right now"}
+            action={
+              all.length === 0 ? (
+                <LinkButton to="/owners">List the first one</LinkButton>
+              ) : (
+                <LinkButton to="/horses" variant="secondary">
+                  Show all horses
+                </LinkButton>
+              )
+            }
+          >
+            {all.length === 0
+              ? "Stables list their horses here once SodaPop has reviewed them."
+              : "Try another filter. Horses move from one list to the next as their offerings close."}
+          </EmptyState>
+        )}
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {shown.map((offering) => (
+            <HorseCard key={offering.id} offering={offering} />
+          ))}
+        </div>
+      </div>
+    </Page>
+  );
+}

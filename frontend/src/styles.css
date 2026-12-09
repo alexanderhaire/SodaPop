@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+/*
+ * The look: a bookkeeper's statement. Cream paper, ink, turf green for
+ * what you can act on, cherry red for money going out and for the brand.
+ */
+@theme {
+  --font-display: "Besley Variable", "Besley", Georgia, "Times New Roman", serif;
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --color-paper: #f5eee0;
+  --color-paper-deep: #ece2cd;
+  --color-card: #fffaf0;
+  --color-ink: #1d1b18;
+  --color-ink-soft: #4b463e;
+  --color-ink-faint: #6b6456;
+  --color-rule: #d8ccb4;
+  --color-rule-soft: #e7ddc8;
+  --color-turf: #1f4d3a;
+  --color-turf-deep: #163829;
+  --color-turf-soft: #dfeadd;
+  --color-cherry: #b3202a;
+  --color-cherry-deep: #8c1820;
+  --color-cherry-soft: #f7e1dc;
+  --color-gold: #a87412;
+  --color-gold-soft: #f4e4b8;
+
+  --shadow-sheet: 0 1px 0 rgb(29 27 24 / 0.04), 0 12px 28px -18px rgb(29 27 24 / 0.35);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100dvh;
+    /* a little tooth in the paper */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11  0 0 0 0 .1  0 0 0 0 .09  0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.012em;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background: var(--color-turf);
+    color: var(--color-card);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-turf);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Number inputs read better without spinners in a ledger. */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    appearance: textfield;
+  }
+
+  dialog::backdrop {
+    background: rgb(29 27 24 / 0.55);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Figures: tabular, monospaced, as on a statement. */
+@utility figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+@utility eyebrow {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* The dotted line between a label and its figure. */
+@utility leader {
+  flex: 1 1 1.5rem;
+  min-width: 1rem;
+  border-bottom: 2px dotted rgb(29 27 24 / 0.3);
+  transform: translateY(-0.3em);
+}
+
+/* A torn-off bottom edge, for receipts. */
+@utility torn-edge {
+  --tooth: 12px;
+  padding-bottom: calc(var(--tooth) / 2 + 0.25rem);
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth) 100%;
+}
+
+@utility rule-double {
+  border-top: 3px double var(--color-ink);
+}
+
+@utility sheet {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-rule);
+  border-radius: 0.5rem;
+}
+
+@utility prose-plain {
+  white-space: pre-line;
+  line-height: 1.65;
+  color: var(--color-ink-soft);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility rise {
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}

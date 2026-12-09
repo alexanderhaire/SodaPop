@@ -1,0 +1,101 @@
+import { formatBps, formatUsd, HORSE_SEXES, type HorseDto } from "@sodapop/shared";
+
+/** $1,234.56, or $1,234 when there are no cents. */
+export const usd = (cents: number) => formatUsd(cents);
+/** Always with cents, for ledgers and statements. */
+export const usd2 = (cents: number) => formatUsd(cents, { cents: "always" });
+/** Rounded to the dollar, for headline figures. */
+export const usd0 = (cents: number) => formatUsd(cents, { cents: "never" });
+/** Signed, with cents: +$120.00 / −$45.10. */
+export const usdSigned = (cents: number) => formatUsd(cents, { cents: "always", signed: true });
+export const pct = (bps: number) => formatBps(bps);
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+function toDate(value: string): Date {
+  // A calendar date has no time zone; pin it to UTC so it never shifts a day.
+  return DATE_ONLY.test(value) ? new Date(`${value}T00:00:00Z`) : new Date(value);
+}
+
+/** "Dec 9, 2026" */
+export function formatDate(value: string | null | undefined): string {
+  if (!value) return "–";
+  const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return "–";
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    ...(DATE_ONLY.test(value) ? { timeZone: "UTC" } : {}),
+  });
+}
+
+/** "December 2026" */
+export function formatMonth(value: string): string {
+  const date = toDate(value);
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    ...(DATE_ONLY.test(value) ? { timeZone: "UTC" } : {}),
+  });
+}
+
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "–";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "–";
+  return date.toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+export function todayIso(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+export function daysUntil(dateOnly: string): number {
+  const target = new Date(`${dateOnly}T00:00:00Z`).getTime();
+  const today = new Date(`${todayIso()}T00:00:00Z`).getTime();
+  return Math.round((target - today) / 86_400_000);
+}
+
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+}
+
+export const count = (value: number) => value.toLocaleString("en-US");
+
+/** A percentage of the horse: 0.1%, 2.5%, 12%. */
+export function percentOfHorse(percent: number): string {
+  const digits = percent < 1 ? 2 : percent < 10 ? 1 : 0;
+  const text = percent.toFixed(digits);
+  // Trim "2.50" to "2.5" and "3.0" to "3", but leave whole numbers such as "60" alone.
+  return `${text.includes(".") ? text.replace(/\.?0+$/, "") : text}%`;
+}
+
+/** Racing age: every Thoroughbred turns a year older on 1 January. */
+export function horseAge(foaledYear: number): number {
+  return Math.max(new Date().getFullYear() - foaledYear, 0);
+}
+
+/** "4-year-old bay gelding" */
+export function describeHorse(horse: Pick<HorseDto, "foaledYear" | "color" | "sex">): string {
+  const age = horseAge(horse.foaledYear);
+  const ageText = age === 0 ? "Foal" : age === 1 ? "Yearling" : `${age}-year-old`;
+  return [ageText, horse.color?.toLowerCase(), HORSE_SEXES[horse.sex].toLowerCase()].filter(Boolean).join(" ");
+}
+
+/** "15: 3–2–1" starts, then wins, seconds, thirds. */
+export function recordLine(record: { starts: number; wins: number; seconds: number; thirds: number }): string {
+  return `${record.starts}: ${record.wins}–${record.seconds}–${record.thirds}`;
+}
+
+/** Months of running costs a balance covers, as "about 7 months". */
+export function runway(balanceCents: number, monthlyCents: number): string {
+  if (monthlyCents <= 0) return "–";
+  const months = balanceCents / monthlyCents;
+  if (months <= 0) return "none";
+  if (months < 1) return "less than a month";
+  const rounded = Math.round(months * 2) / 2;
+  return `about ${rounded} month${rounded === 1 ? "" : "s"}`;
+}

@@ -1,0 +1,73 @@
+import { lazy, Suspense } from "react";
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
+import { Shell } from "./components/Layout.tsx";
+import { PageLoading } from "./components/ui.tsx";
+import { useSession } from "./lib/session.tsx";
+import { Economics } from "./pages/Economics.tsx";
+import { Home } from "./pages/Home.tsx";
+import { Horse } from "./pages/Horse.tsx";
+import { Horses } from "./pages/Horses.tsx";
+import { Login, Register } from "./pages/Login.tsx";
+import { NotFound } from "./pages/NotFound.tsx";
+import { Owners } from "./pages/Owners.tsx";
+import { Risks } from "./pages/Risks.tsx";
+import { StablePage } from "./pages/StablePage.tsx";
+
+// Pages only signed-in people reach are loaded when first needed.
+const Account = lazy(() => import("./pages/Account.tsx").then((module) => ({ default: module.Account })));
+const Portfolio = lazy(() => import("./pages/Portfolio.tsx").then((module) => ({ default: module.Portfolio })));
+const Statement = lazy(() => import("./pages/Statement.tsx").then((module) => ({ default: module.Statement })));
+const Admin = lazy(() => import("./pages/Admin.tsx").then((module) => ({ default: module.Admin })));
+const Office = lazy(() => import("./pages/office/Office.tsx").then((module) => ({ default: module.Office })));
+const ListingEditor = lazy(() => import("./pages/office/ListingEditor.tsx").then((module) => ({ default: module.ListingEditor })));
+const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((module) => ({ default: module.ManageHorse })));
+
+/** Lets signed-in people through and sends everyone else to sign in, then back again. */
+function RequireUser({ admin }: { admin?: boolean }) {
+  const { ready, user } = useSession();
+  const location = useLocation();
+  if (!ready) return <PageLoading />;
+  if (!user) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/login?next=${next}`} replace />;
+  }
+  if (admin && user.role !== "admin") return <NotFound />;
+  return (
+    <Suspense fallback={<PageLoading />}>
+      <Outlet />
+    </Suspense>
+  );
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route element={<Shell />}>
+        <Route index element={<Home />} />
+        <Route path="horses" element={<Horses />} />
+        <Route path="horses/:slug" element={<Horse />} />
+        <Route path="stables/:slug" element={<StablePage />} />
+        <Route path="economics" element={<Economics />} />
+        <Route path="owners" element={<Owners />} />
+        <Route path="risks" element={<Risks />} />
+        <Route path="login" element={<Login />} />
+        <Route path="register" element={<Register />} />
+
+        <Route element={<RequireUser />}>
+          <Route path="account" element={<Account />} />
+          <Route path="portfolio" element={<Portfolio />} />
+          <Route path="portfolio/:offeringId" element={<Statement />} />
+          <Route path="office" element={<Office />} />
+          <Route path="office/list" element={<ListingEditor />} />
+          <Route path="office/listings/:id/edit" element={<ListingEditor />} />
+          <Route path="office/horses/:id" element={<ManageHorse />} />
+        </Route>
+        <Route element={<RequireUser admin />}>
+          <Route path="admin" element={<Admin />} />
+        </Route>
+
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}
