@@ -12,6 +12,7 @@ import multer from "multer";
 import { authRoutes, loadUser } from "./auth.ts";
 import type { AppContext } from "./context.ts";
 import { HttpError } from "./lib/errors.ts";
+import { previewFor, withPreview } from "./preview.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { manageRoutes } from "./routes/manage.ts";
 import { memberRoutes } from "./routes/member.ts";
@@ -143,11 +144,14 @@ export function createApp(ctx: AppContext): Express {
         },
       }),
     );
-    // Client-side routes: any other page request gets the app shell.
-    app.get(/^\/(?!api\/|uploads\/).*$/, (req, res, next) => {
+    // Client-side routes: any other page request gets the app shell, with the
+    // tags that let a pasted link show the horse or stable it points at.
+    const shell = fs.readFileSync(indexHtml, "utf8");
+    app.get(/^\/(?!api\/|uploads\/).*$/, async (req, res, next) => {
       if (path.extname(req.path)) return next();
+      const preview = await previewFor(ctx, req.path);
       res.set("Cache-Control", "no-cache");
-      res.sendFile(indexHtml);
+      res.type("html").send(withPreview(shell, preview, `${req.protocol}://${req.get("host")}`, req.path));
     });
   }
 
