@@ -1,0 +1,656 @@
+/**
+ * Sample data for trying SodaPop out.
+ *
+ * Everything here is fictional: the stables, the people and the horses'
+ * records. It is loaded only into an empty database, only when SEED_DEMO is
+ * on, and the site shows a "sample data" banner for as long as it is there.
+ * The seed drives the same services the API uses, so it doubles as a
+ * rehearsal of the whole life of a listing.
+ */
+
+import {
+  costProfileFromTier,
+  findJurisdictionPreset,
+  purseScheduleFromPreset,
+  raceTermsFromPreset,
+  dollars,
+  RISK_ACKNOWLEDGEMENT_KEYS,
+  type CostTierId,
+  type LedgerCategory,
+  type ListingInput,
+  type RaceResultInput,
+  type Silks,
+} from "@sodapop/shared";
+import { createUser, findUserById, type AuthUser } from "../auth.ts";
+import type { AppContext } from "../context.ts";
+import { one } from "../db/index.ts";
+import { setState, getState } from "../platform.ts";
+import { setStableVerification } from "../services/admin.ts";
+import { addLedgerEntry, declareDistribution, markDistributionPaid, recordRace } from "../services/books.ts";
+import { closeOffering, windUp } from "../services/closing.ts";
+import { addDocument, createListing, createStable, postUpdate, submitListing } from "../services/listings.ts";
+import { reviewOffering } from "../services/review.ts";
+import { markFunded, reserveUnits } from "../services/subscriptions.ts";
+
+const DEV_PASSWORD = "sodapop-demo-2026";
+
+export const DEMO_ACCOUNTS = {
+  admin: "admin@sodapop.test",
+  stable: "stable@sodapop.test",
+  secondStable: "barn@sodapop.test",
+  member: "member@sodapop.test",
+} as const;
+
+/** A date `monthsBack` months before the current month, never later than today. */
+function dateAt(monthsBack: number, day: number): string {
+  const now = new Date();
+  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsBack, Math.min(day, 28)));
+  return (date > now ? now : date).toISOString().slice(0, 10);
+}
+
+function daysFromNow(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+const acknowledgements = [...RISK_ACKNOWLEDGEMENT_KEYS];
+
+interface ListingSpec {
+  stableId: string;
+  jurisdiction: string;
+  tier: CostTierId;
+  horse: ListingInput["horse"];
+  terms: Omit<ListingInput["terms"], "jurisdiction">;
+  insuredValueCents: number;
+  managementMonthlyCents?: number;
+  managementFeeBps?: number;
+  racingAssumptions: ListingInput["racingAssumptions"];
+}
+
+function listingInput(spec: ListingSpec): ListingInput {
+  const preset = findJurisdictionPreset(spec.jurisdiction);
+  if (!preset) throw new Error(`unknown jurisdiction preset ${spec.jurisdiction}`);
+  return {
+    stableId: spec.stableId,
+    horse: spec.horse,
+    terms: { ...spec.terms, jurisdiction: preset.label },
+    costProfile: costProfileFromTier(spec.tier, {
+      insuredValueCents: spec.insuredValueCents,
+      managementMonthlyCents: spec.managementMonthlyCents ?? 0,
+      platformMonthlyCents: 0, // set by the server from the fee schedule
+    }),
+    raceTerms: { ...raceTermsFromPreset(preset), managementFeeBps: spec.managementFeeBps ?? 0 },
+    purseSchedule: purseScheduleFromPreset(preset.pursePreset),
+    racingAssumptions: spec.racingAssumptions,
+  };
+}
+
+export async function seedDemo(ctx: AppContext): Promise<boolean> {
+  const { db } = ctx;
+  if ((await getState(db, "demo_data")) !== null) return false;
+  if (await one(db, "SELECT 1 FROM offerings LIMIT 1")) return false;
+
+  const password = ctx.config.demoPassword ?? (ctx.config.env === "production" ? null : DEV_PASSWORD);
+  if (!password) throw new Error("SEED_DEMO is on in production, so DEMO_PASSWORD must be set for the sample accounts");
+
+  // --- people ------------------------------------------------------------------
+  const person = (email: string, fullName: string, extra: Partial<Parameters<typeof createUser>[1]> = {}) =>
+    createUser(db, { email, password, fullName, kycStatus: "verified", country: "US", ...extra });
+
+  let admin: AuthUser;
+  const existingAdmin = await one(db, "SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1");
+  if (existingAdmin) {
+    admin = (await findUserById(db, existingAdmin.id))!;
+  } else {
+    admin = await person(DEMO_ACCOUNTS.admin, "Avery Stone (SodaPop)", { role: "admin" });
+  }
+  const dana = await person(DEMO_ACCOUNTS.stable, "Dana Whitlock", { region: "KY" });
+  const luis = await person(DEMO_ACCOUNTS.secondStable, "Luis Ortega", { region: "NY" });
+  const sam = await person(DEMO_ACCOUNTS.member, "Sam Rivera", { region: "OH", accreditationStatus: "self_certified" });
+  const ana = await person("ana@sodapop.test", "Ana Kowalczyk", { region: "IL", accreditationStatus: "verified" });
+  const marcus = await person("marcus@sodapop.test", "Marcus Bell", { region: "TN" });
+  const priya = await person("priya@sodapop.test", "Priya Nair", { region: "NJ" });
+  await person("jo@sodapop.test", "Jo Lindqvist", { region: "MN", kycStatus: "not_started" });
+
+  // --- stables -----------------------------------------------------------------
+  const cherryFizzSilks: Silks = {
+    body: "#B3202A",
+    bodyPattern: "sash",
+    bodyAccent: "#F4EBDD",
+    sleeves: "#F4EBDD",
+    sleevePattern: "hoops",
+    sleeveAccent: "#B3202A",
+    cap: "#B3202A",
+    capPattern: "plain",
+    capAccent: "#F4EBDD",
+  };
+  const rootBeerSilks: Silks = {
+    body: "#1F4D3A",
+    bodyPattern: "diamonds",
+    bodyAccent: "#E0B049",
+    sleeves: "#1F4D3A",
+    sleevePattern: "armlet",
+    sleeveAccent: "#E0B049",
+    cap: "#E0B049",
+    capPattern: "quarters",
+    capAccent: "#1F4D3A",
+  };
+  const cherryFizz = await createStable(ctx, dana, {
+    name: "Cherry Fizz Racing",
+    location: "Lexington, Kentucky",
+    about:
+      "A small family stable that claims and develops honest, hard-knocking horses and shares them with people who want to see how the game really works. (Sample stable for demonstration.)",
+    licenseInfo: "Sample: licensed owner, Kentucky and California",
+    silks: cherryFizzSilks,
+  });
+  const rootBeer = await createStable(ctx, luis, {
+    name: "Root Beer Stables",
+    location: "Elmont, New York",
+    about:
+      "New York-breds bought at the yearling sales and raced on the NYRA circuit. (Sample stable for demonstration.)",
+    licenseInfo: "Sample: licensed owner, New York",
+    silks: rootBeerSilks,
+  });
+  await setStableVerification(ctx, admin, cherryFizz.id, "verified");
+  await setStableVerification(ctx, admin, rootBeer.id, "verified");
+
+  const sampleDocument = (title: string, kind: "registration" | "vet_exam" | "operating_agreement" | "insurance") =>
+    ({ kind, title, url: "/images/sample-document.pdf", visibility: kind === "registration" ? "public" : "owners" }) as const;
+
+  const goLive = async (
+    manager: AuthUser,
+    offeringId: string,
+    review: { securitiesPath: "reg_cf" | "reg_d_506c"; licensingThresholdBps: number | null },
+  ) => {
+    await submitListing(ctx, manager, offeringId);
+    await reviewOffering(ctx, admin, offeringId, {
+      decision: "approve",
+      notes: null,
+      securitiesPath: review.securitiesPath,
+      investorEligibility: review.securitiesPath === "reg_d_506c" ? "accredited_only" : "all",
+      licensingThresholdBps: review.licensingThresholdBps,
+    });
+  };
+
+  const buy = async (member: AuthUser, manager: AuthUser, offeringId: string, units: number, pay = true) => {
+    const reservation = await reserveUnits(ctx, member, offeringId, { units, acknowledgements });
+    if (pay) await markFunded(ctx, manager, reservation.id, { paymentMethod: "ach", paymentReference: "Sample payment" });
+    return reservation.id;
+  };
+
+  const monthlyBills = async (
+    manager: AuthUser,
+    offeringId: string,
+    monthsBack: number,
+    bills: { category: LedgerCategory; day: number; amount: number; memo: string; payee: string }[],
+  ) => {
+    for (const bill of bills) {
+      await addLedgerEntry(ctx, manager, offeringId, {
+        entryDate: dateAt(monthsBack, bill.day),
+        category: bill.category,
+        amountCents: dollars(bill.amount),
+        memo: bill.memo,
+        payee: bill.payee,
+        documentUrl: null,
+      });
+    }
+  };
+
+  const race = (input: Partial<RaceResultInput> & Pick<RaceResultInput, "raceDate" | "track" | "purseCents" | "fieldSize" | "finishPosition">): RaceResultInput => ({
+    raceName: null,
+    raceClass: "allowance",
+    surface: "dirt",
+    distance: "6 furlongs",
+    deadHeatCount: 1,
+    jockeyName: null,
+    notes: null,
+    ...input,
+  });
+
+  const backdate = async (offeringId: string, wentLiveMonthsBack: number) => {
+    await db.query(`UPDATE offerings SET went_live_at = $2, submitted_at = $2, reviewed_at = $2 WHERE id = $1`, [
+      offeringId,
+      new Date(`${dateAt(wentLiveMonthsBack, 3)}T15:00:00Z`),
+    ]);
+    await db.query(`UPDATE subscriptions SET created_at = $2, funded_at = $3 WHERE offering_id = $1 AND status = 'funded'`, [
+      offeringId,
+      new Date(`${dateAt(wentLiveMonthsBack, 9)}T15:00:00Z`),
+      new Date(`${dateAt(wentLiveMonthsBack, 16)}T15:00:00Z`),
+    ]);
+  };
+
+  const update = async (
+    manager: AuthUser,
+    offeringId: string,
+    when: string,
+    kind: "general" | "training" | "race_entry" | "race_result" | "health" | "financial",
+    title: string,
+    body: string,
+    visibility: "public" | "owners" = "public",
+  ) => {
+    const { id } = await postUpdate(ctx, manager, offeringId, { kind, title, body, visibility });
+    await db.query(`UPDATE updates SET created_at = $2 WHERE id = $1`, [id, new Date(`${when}T16:30:00Z`)]);
+  };
+
+  // --- 1. Soda Pop: closed five months ago and racing ----------------------------
+  const sodaPop = await createListing(
+    ctx,
+    dana,
+    listingInput({
+      stableId: cherryFizz.id,
+      jurisdiction: "us-ky",
+      tier: "mid",
+      insuredValueCents: dollars(40_000),
+      managementFeeBps: 500,
+      horse: {
+        name: "Soda Pop",
+        breed: "thoroughbred",
+        sex: "gelding",
+        color: "Bay",
+        foaledYear: new Date().getUTCFullYear() - 4,
+        sire: "Fizzy Logic",
+        dam: "Sweet Syrup",
+        damSire: "Old Parlor",
+        registrationNumber: null,
+        trainerName: "Reed Holloway",
+        trainerBase: "The Thoroughbred Center, Lexington, Kentucky",
+        status: "racing",
+        story:
+          "Soda Pop is the horse this site is named after: a big, cheerful bay gelding who tries every time. We claimed him for $32,000 last winter, gave him sixty days off, and he came back a better horse. He is a sprinter who likes to sit just off the pace, and he has been running in allowance company in Kentucky. This is sample data for demonstration.",
+        photoUrl: "/images/soda-pop-portrait.jpg",
+        priorStarts: 11,
+        priorWins: 2,
+        priorSeconds: 2,
+        priorThirds: 1,
+        priorEarningsCents: dollars(71_480),
+      },
+      terms: {
+        structure: "prepaid",
+        valuationCents: dollars(40_000),
+        valuationBasis:
+          "Claimed for $32,000 eleven months ago. Since then he has won an allowance race and earned $41,000; two independent bloodstock agents put him between $38,000 and $45,000.",
+        acquisitionCostCents: dollars(32_000),
+        acquisitionNote: "Claimed at Turfway Park",
+        unitsTotal: 1_000,
+        unitsRetained: 300,
+        reserveMonths: 12,
+        setupCostsCents: dollars(2_500),
+        minUnitsToClose: 200,
+        maxUnitsPerMember: null,
+        closesOn: null,
+        saleCarryBps: 1_000,
+        perks: "Morning workouts by arrangement, paddock and winner's circle access on race days, a monthly owners' call.",
+        riskNotes:
+          "He is a claiming-level horse running in allowance company and may have to drop back into claiming races, where he can be bought by another owner.",
+      },
+      racingAssumptions: {
+        startsPerYear: 8,
+        averagePurseCents: dollars(46_000),
+        fieldSize: 8,
+        finishRatesBps: [1_600, 1_500, 1_400, 1_200, 1_000],
+      },
+    }),
+  );
+  await addDocument(ctx, dana, sodaPop.id, sampleDocument("Jockey Club registration (sample)", "registration"));
+  await addDocument(ctx, dana, sodaPop.id, sampleDocument("Pre-offering veterinary examination (sample)", "vet_exam"));
+  await addDocument(ctx, dana, sodaPop.id, sampleDocument("Co-ownership agreement (sample)", "operating_agreement"));
+  await goLive(dana, sodaPop.id, { securitiesPath: "reg_cf", licensingThresholdBps: 500 });
+  await buy(sam, dana, sodaPop.id, 40);
+  await buy(ana, dana, sodaPop.id, 120);
+  await buy(marcus, dana, sodaPop.id, 60);
+  await buy(priya, dana, sodaPop.id, 30);
+  await backdate(sodaPop.id, 6);
+  await closeOffering(ctx, dana, sodaPop.id, { asOf: new Date(`${dateAt(5, 1)}T14:00:00Z`) });
+
+  await monthlyBills(dana, sodaPop.id, 5, [
+    { category: "professional_fees", day: 3, amount: 1_850, memo: "Co-ownership agreement and entity filing", payee: "Bluegrass Equine Law (sample)" },
+    { category: "veterinary", day: 4, amount: 600, memo: "Pre-offering veterinary examination and X-rays", payee: "Dr. P. Amara, DVM (sample)" },
+  ]);
+  for (const monthsBack of [5, 4, 3, 2, 1]) {
+    const resting = monthsBack === 2;
+    await monthlyBills(dana, sodaPop.id, monthsBack, [
+      { category: "insurance", day: 1, amount: 200, memo: "Mortality insurance, monthly instalment", payee: "Paddock Mutual (sample)" },
+      { category: "platform_fee", day: 1, amount: 75, memo: "SodaPop servicing fee", payee: "SodaPop" },
+      { category: "farrier", day: 12, amount: 150, memo: "Shoeing", payee: "T. Brandt, farrier (sample)" },
+      { category: "veterinary", day: 20, amount: resting ? 240 : 410, memo: resting ? "Routine care at the farm" : "Routine care, joint maintenance", payee: "Dr. P. Amara, DVM (sample)" },
+      ...(resting
+        ? ([
+            { category: "training", day: 28, amount: 1_000, memo: "Training, 10 days at $100", payee: "Reed Holloway Racing (sample)" },
+            { category: "boarding_layup", day: 28, amount: 1_000, memo: "Farm turnout, 20 days at $50", payee: "Stonewall Farm (sample)" },
+            { category: "transport", day: 9, amount: 280, memo: "Van to and from the farm", payee: "Bluegrass Horse Transport (sample)" },
+          ] as const)
+        : ([
+            { category: "training", day: 28, amount: 3_050, memo: "Training, day rate $100", payee: "Reed Holloway Racing (sample)" },
+            { category: "transport", day: 24, amount: 180, memo: "Van to the races", payee: "Bluegrass Horse Transport (sample)" },
+          ] as const)),
+      { category: "supplies", day: 26, amount: 140, memo: "Supplements and tack", payee: "Reed Holloway Racing (sample)" },
+      { category: "professional_fees", day: 15, amount: 100, memo: "Bookkeeping", payee: "Stride Accounting (sample)" },
+    ]);
+  }
+  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(5, 25), track: "Ellis Park", raceClass: "allowance_optional_claiming", purseCents: dollars(52_000), fieldSize: 9, finishPosition: 3, jockeyName: "C. Marlow (sample)" }));
+  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(4, 22), track: "Ellis Park", raceClass: "allowance", purseCents: dollars(55_000), fieldSize: 8, finishPosition: 6, jockeyName: "C. Marlow (sample)", notes: "Broke slowly and was wide throughout." }));
+  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(3, 19), track: "Churchill Downs", raceClass: "allowance_optional_claiming", purseCents: dollars(48_000), fieldSize: 8, finishPosition: 1, jockeyName: "C. Marlow (sample)", notes: "Sat second, took over at the eighth pole, won by a length and a quarter." }));
+  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(1, 14), track: "Churchill Downs", raceClass: "allowance", purseCents: dollars(60_000), fieldSize: 10, finishPosition: 5, jockeyName: "C. Marlow (sample)" }));
+  const sodaPopDistribution = await declareDistribution(ctx, dana, sodaPop.id, {
+    declaredOn: dateAt(2, 5),
+    totalCents: dollars(6_000),
+    memo: "Part of the Churchill Downs win, after topping the reserve back up",
+    kind: "earnings",
+  });
+  await markDistributionPaid(ctx, dana, sodaPopDistribution.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
+
+  await update(dana, sodaPop.id, dateAt(5, 2), "general", "Welcome to the Soda Pop partnership", "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.");
+  await update(dana, sodaPop.id, dateAt(5, 26), "race_result", "Third at Ellis Park", "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.");
+  await update(dana, sodaPop.id, dateAt(3, 20), "race_result", "Winner at Churchill Downs!", "Everything went right. He broke sharply, sat second and wore down the leader inside the final furlong. After the jockey, the trainer, the barn and my management fee, most of the purse reached the operating account. I am proposing a distribution once the reserve is back to twelve months.");
+  await update(dana, sodaPop.id, dateAt(2, 9), "health", "Three weeks at the farm", "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.", "owners");
+  await update(dana, sodaPop.id, dateAt(1, 15), "race_result", "Fifth at Churchill Downs", "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.");
+
+  // --- 2. Cream Soda: bought, raced, claimed away, wound up ------------------------
+  const creamSoda = await createListing(
+    ctx,
+    dana,
+    listingInput({
+      stableId: cherryFizz.id,
+      jurisdiction: "us-ky",
+      tier: "regional",
+      insuredValueCents: dollars(20_000),
+      horse: {
+        name: "Cream Soda",
+        breed: "thoroughbred",
+        sex: "mare",
+        color: "Chestnut",
+        foaledYear: new Date().getUTCFullYear() - 5,
+        sire: "Vanilla Sky High",
+        dam: "Float Away",
+        damSire: "Parlor Trick",
+        registrationNumber: null,
+        trainerName: "Reed Holloway",
+        trainerBase: "Turfway Park, Florence, Kentucky",
+        status: "racing",
+        story:
+          "A hard-trying chestnut mare who ran in $16,000 to $20,000 claiming races on the synthetic at Turfway. This partnership shows what usually happens: she earned some cheques, cost more than she made, and was claimed by another stable. Every dollar is on the record. Sample data for demonstration.",
+        photoUrl: null,
+        priorStarts: 19,
+        priorWins: 3,
+        priorSeconds: 4,
+        priorThirds: 3,
+        priorEarningsCents: dollars(58_900),
+      },
+      terms: {
+        structure: "prepaid",
+        valuationCents: dollars(20_000),
+        valuationBasis: "Claimed for $20,000 three weeks before the offering opened; valued at her claiming price.",
+        acquisitionCostCents: dollars(20_000),
+        acquisitionNote: "Claimed at Turfway Park",
+        unitsTotal: 500,
+        unitsRetained: 250,
+        reserveMonths: 6,
+        setupCostsCents: dollars(1_000),
+        minUnitsToClose: 100,
+        maxUnitsPerMember: null,
+        closesOn: null,
+        saleCarryBps: 0,
+        perks: "Race-day access and a share of the winner's circle photo if she gets there.",
+        riskNotes: "She will run in claiming races and can be claimed at any start.",
+      },
+      racingAssumptions: {
+        startsPerYear: 9,
+        averagePurseCents: dollars(21_000),
+        fieldSize: 9,
+        finishRatesBps: [1_400, 1_500, 1_400, 1_200, 1_100],
+      },
+    }),
+  );
+  await goLive(dana, creamSoda.id, { securitiesPath: "reg_cf", licensingThresholdBps: 500 });
+  await buy(sam, dana, creamSoda.id, 20);
+  await buy(ana, dana, creamSoda.id, 60);
+  await buy(marcus, dana, creamSoda.id, 50);
+  await buy(priya, dana, creamSoda.id, 50);
+  await backdate(creamSoda.id, 11);
+  await closeOffering(ctx, dana, creamSoda.id, { asOf: new Date(`${dateAt(10, 1)}T14:00:00Z`) });
+  await monthlyBills(dana, creamSoda.id, 10, [
+    { category: "professional_fees", day: 4, amount: 900, memo: "Co-ownership agreement", payee: "Bluegrass Equine Law (sample)" },
+  ]);
+  for (const monthsBack of [10, 9, 8, 7, 6]) {
+    await monthlyBills(dana, creamSoda.id, monthsBack, [
+      { category: "insurance", day: 1, amount: 100, memo: "Mortality insurance, monthly instalment", payee: "Paddock Mutual (sample)" },
+      { category: "platform_fee", day: 1, amount: 75, memo: "SodaPop servicing fee", payee: "SodaPop" },
+      { category: "farrier", day: 11, amount: 140, memo: "Shoeing", payee: "T. Brandt, farrier (sample)" },
+      { category: "veterinary", day: 19, amount: 330, memo: "Routine care", payee: "Dr. P. Amara, DVM (sample)" },
+      { category: "training", day: 28, amount: monthsBack === 6 ? 1_400 : 2_130, memo: monthsBack === 6 ? "Training to the day she was claimed, day rate $70" : "Training, day rate $70", payee: "Reed Holloway Racing (sample)" },
+      { category: "supplies", day: 25, amount: 90, memo: "Supplements", payee: "Reed Holloway Racing (sample)" },
+    ]);
+  }
+  const claiming = { raceClass: "claiming" as const, surface: "synthetic" as const, distance: "1 mile" };
+  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(9, 14), track: "Turfway Park", purseCents: dollars(22_000), fieldSize: 10, finishPosition: 5 }));
+  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(8, 18), track: "Turfway Park", purseCents: dollars(21_000), fieldSize: 9, finishPosition: 2 }));
+  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(7, 23), track: "Churchill Downs", surface: "dirt", purseCents: dollars(24_000), fieldSize: 11, finishPosition: 7 }));
+  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(6, 20), track: "Churchill Downs", surface: "dirt", purseCents: dollars(24_000), fieldSize: 9, finishPosition: 4, notes: "Claimed out of the race for $16,000." }));
+  await addLedgerEntry(ctx, dana, creamSoda.id, {
+    entryDate: dateAt(6, 20),
+    category: "sale_proceeds",
+    amountCents: dollars(16_000),
+    memo: "Claimed for $16,000 at Churchill Downs",
+    payee: "Horsemen's bookkeeper",
+    documentUrl: null,
+  });
+  await addLedgerEntry(ctx, dana, creamSoda.id, {
+    entryDate: dateAt(6, 24),
+    category: "aftercare",
+    amountCents: dollars(250),
+    memo: "Donation to an accredited aftercare organisation in her name",
+    payee: "Second Stride (sample)",
+    documentUrl: null,
+  });
+  await addLedgerEntry(ctx, dana, creamSoda.id, {
+    entryDate: dateAt(6, 26),
+    category: "professional_fees",
+    amountCents: dollars(350),
+    memo: "Final accounts and tax statements",
+    payee: "Stride Accounting (sample)",
+    documentUrl: null,
+  });
+  const creamSodaBalance = await one(db, `SELECT SUM(amount_cents) AS balance FROM ledger_entries WHERE offering_id = $1`, [creamSoda.id]);
+  const finalDistribution = await declareDistribution(ctx, dana, creamSoda.id, {
+    declaredOn: dateAt(5, 6),
+    totalCents: Number(creamSodaBalance!.balance),
+    memo: "Everything left after she was claimed: the claim price plus the unspent reserve",
+    kind: "final",
+  });
+  await markDistributionPaid(ctx, dana, finalDistribution.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
+  await windUp(ctx, dana, creamSoda.id, {
+    reason: "claimed",
+    note: "Cream Soda was claimed for $16,000 out of her fourth start for the partnership. The claim price and the unspent reserve were paid out to owners in full and the co-ownership is closed.",
+    effectiveOn: dateAt(6, 20),
+  });
+  await update(dana, creamSoda.id, dateAt(8, 19), "race_result", "Second at Turfway", "She ran her race and just got run down late. Second money is on the ledger.");
+  await update(dana, creamSoda.id, dateAt(6, 21), "general", "Cream Soda has been claimed", "She was claimed for $16,000 yesterday. That is the risk of running where she belongs. The claim price is in the operating account; once the last bills are in I will pay out everything that is left and close the partnership.");
+  await update(dana, creamSoda.id, dateAt(5, 7), "financial", "Final distribution paid", "The final accounts are attached to the ledger. Owners put in more than they got back on this one, and the statement shows exactly where it went. Thank you for being part of it.");
+
+  // --- 3. Iron Comet: open, partly reserved ------------------------------------------
+  const ironComet = await createListing(
+    ctx,
+    luis,
+    listingInput({
+      stableId: rootBeer.id,
+      jurisdiction: "us-ny",
+      tier: "major",
+      insuredValueCents: dollars(85_000),
+      managementMonthlyCents: dollars(250),
+      horse: {
+        name: "Iron Comet",
+        breed: "thoroughbred",
+        sex: "colt",
+        color: "Dark bay",
+        foaledYear: new Date().getUTCFullYear() - 3,
+        sire: "Meteor Shower",
+        dam: "Cast Iron Lady",
+        damSire: "Forge Ahead",
+        registrationNumber: null,
+        trainerName: "Imani Okafor",
+        trainerBase: "Belmont Park, Elmont, New York",
+        status: "racing",
+        story:
+          "A New York-bred colt bought for $70,000 as a yearling. He broke his maiden at Aqueduct at the second attempt and has trained forwardly since. As a state-bred he is eligible for New York-bred races and awards, which carry bigger purses than open company at the same level. Sample data for demonstration.",
+        photoUrl: null,
+        priorStarts: 4,
+        priorWins: 1,
+        priorSeconds: 1,
+        priorThirds: 0,
+        priorEarningsCents: dollars(62_300),
+      },
+      terms: {
+        structure: "prepaid",
+        valuationCents: dollars(85_000),
+        valuationBasis:
+          "Purchased for $70,000 as a yearling. Now a winner at three with $62,300 earned in four starts; valued by an independent appraiser at $85,000.",
+        acquisitionCostCents: dollars(70_000),
+        acquisitionNote: "Yearling sale purchase",
+        unitsTotal: 1_000,
+        unitsRetained: 400,
+        reserveMonths: 12,
+        setupCostsCents: dollars(4_000),
+        minUnitsToClose: 300,
+        maxUnitsPerMember: 29,
+        closesOn: daysFromNow(45),
+        saleCarryBps: 1_500,
+        perks: "Saratoga and Belmont paddock access for owners, quarterly owners' breakfast at the barn.",
+        riskNotes:
+          "He is lightly raced and unproven beyond state-bred company. New York day rates are among the highest in the country.",
+      },
+      racingAssumptions: {
+        startsPerYear: 6,
+        averagePurseCents: dollars(80_000),
+        fieldSize: 8,
+        finishRatesBps: [1_500, 1_500, 1_400, 1_300, 1_100],
+      },
+    }),
+  );
+  await addDocument(ctx, luis, ironComet.id, sampleDocument("Jockey Club registration (sample)", "registration"));
+  await addDocument(ctx, luis, ironComet.id, sampleDocument("Mortality insurance binder (sample)", "insurance"));
+  await goLive(luis, ironComet.id, { securitiesPath: "reg_cf", licensingThresholdBps: 300 });
+  await buy(sam, luis, ironComet.id, 20);
+  await buy(ana, luis, ironComet.id, 29);
+  await buy(marcus, luis, ironComet.id, 25, false);
+  await buy(priya, luis, ironComet.id, 10, false);
+  await update(luis, ironComet.id, daysFromNow(-6), "training", "Half-mile breeze in 48 and change", "He worked in company on the training track this morning and finished well in hand. Imani is pointing him at a state-bred allowance next month.");
+
+  // --- 4. Thunder Bolt: newly listed, accredited investors only -------------------------
+  const thunderBolt = await createListing(
+    ctx,
+    dana,
+    listingInput({
+      stableId: cherryFizz.id,
+      jurisdiction: "us-ca",
+      tier: "major",
+      insuredValueCents: dollars(30_000),
+      horse: {
+        name: "Thunder Bolt",
+        breed: "thoroughbred",
+        sex: "filly",
+        color: "Grey",
+        foaledYear: new Date().getUTCFullYear() - 2,
+        sire: "Storm Cellar",
+        dam: "Bolt From The Blue",
+        damSire: "Clear Skies",
+        registrationNumber: null,
+        trainerName: "Gabriela Ruiz",
+        trainerBase: "San Luis Rey Downs, Bonsall, California",
+        status: "in_training",
+        story:
+          "An unraced two-year-old grey filly, quick in the mornings and still learning her job. Buying into a horse who has never run is the riskiest way to own one: she may be very good, or she may never make the races. Shares are sold in larger pieces with running costs billed as they fall due. Sample data for demonstration.",
+        photoUrl: null,
+        priorStarts: 0,
+        priorWins: 0,
+        priorSeconds: 0,
+        priorThirds: 0,
+        priorEarningsCents: 0,
+      },
+      terms: {
+        structure: "pay_as_you_go",
+        valuationCents: dollars(30_000),
+        valuationBasis: "Bought for $30,000 at a two-year-olds in training sale this spring and valued at her purchase price.",
+        acquisitionCostCents: dollars(30_000),
+        acquisitionNote: "Two-year-olds in training sale",
+        unitsTotal: 100,
+        unitsRetained: 40,
+        reserveMonths: 3,
+        setupCostsCents: dollars(1_500),
+        minUnitsToClose: 20,
+        maxUnitsPerMember: 4,
+        closesOn: daysFromNow(60),
+        saleCarryBps: 1_000,
+        perks: "Morning visits at San Luis Rey Downs by arrangement.",
+        riskNotes:
+          "She has never raced. Running costs are billed quarterly to owners after the first three months, so owning her means paying in more money as she goes.",
+      },
+      racingAssumptions: {
+        startsPerYear: 5,
+        averagePurseCents: dollars(55_000),
+        fieldSize: 8,
+        finishRatesBps: [1_250, 1_250, 1_250, 1_250, 1_250],
+      },
+    }),
+  );
+  await goLive(dana, thunderBolt.id, { securitiesPath: "reg_d_506c", licensingThresholdBps: 500 });
+
+  // --- 5. Ginger Snap: waiting for SodaPop's review ---------------------------------------
+  const gingerSnap = await createListing(
+    ctx,
+    luis,
+    listingInput({
+      stableId: rootBeer.id,
+      jurisdiction: "us-other",
+      tier: "regional",
+      insuredValueCents: dollars(12_500),
+      horse: {
+        name: "Ginger Snap",
+        breed: "thoroughbred",
+        sex: "mare",
+        color: "Chestnut",
+        foaledYear: new Date().getUTCFullYear() - 5,
+        sire: "Snap Decision",
+        dam: "Ginger Beer",
+        damSire: "Old Fashioned",
+        registrationNumber: null,
+        trainerName: "Imani Okafor",
+        trainerBase: "Finger Lakes, Farmington, New York",
+        status: "racing",
+        story:
+          "A consistent mare who runs every three weeks at Finger Lakes and usually brings home a cheque. Small purses, small bills, plenty of starts. Sample data for demonstration.",
+        photoUrl: null,
+        priorStarts: 31,
+        priorWins: 6,
+        priorSeconds: 7,
+        priorThirds: 5,
+        priorEarningsCents: dollars(96_700),
+      },
+      terms: {
+        structure: "prepaid",
+        valuationCents: dollars(12_500),
+        valuationBasis: "She runs for a $12,500 claiming tag and is valued at that price.",
+        acquisitionCostCents: dollars(10_000),
+        acquisitionNote: "Claimed at Finger Lakes",
+        unitsTotal: 250,
+        unitsRetained: 100,
+        reserveMonths: 8,
+        setupCostsCents: dollars(800),
+        minUnitsToClose: 60,
+        maxUnitsPerMember: 12,
+        closesOn: null,
+        saleCarryBps: 0,
+        perks: null,
+        riskNotes: "She runs in claiming races and can be claimed at any start.",
+      },
+      racingAssumptions: {
+        startsPerYear: 12,
+        averagePurseCents: dollars(16_000),
+        fieldSize: 7,
+        finishRatesBps: [1_900, 2_200, 1_600, 1_300, 1_000],
+      },
+    }),
+  );
+  await submitListing(ctx, luis, gingerSnap.id);
+
+  await setState(db, "demo_data", true);
+  return true;
+}

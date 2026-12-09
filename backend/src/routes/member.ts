@@ -1,0 +1,37 @@
+import { Router } from "express";
+import { cancelReasonSchema, subscriptionInputSchema } from "@sodapop/shared";
+import { requireUser } from "../auth.ts";
+import type { AppContext } from "../context.ts";
+import { parse } from "../lib/errors.ts";
+import { buildPortfolio, buildStatement } from "../offerings/read.ts";
+import { cancelReservation, reserveUnits } from "../services/subscriptions.ts";
+import { uuidParam } from "./params.ts";
+
+/** What a signed-in member does with their own money and shares. */
+export function memberRoutes(ctx: AppContext): Router {
+  const router = Router();
+
+  router.post("/offerings/:id/reservations", async (req, res) => {
+    const user = requireUser(req);
+    const input = parse(subscriptionInputSchema, req.body);
+    res.status(201).json(await reserveUnits(ctx, user, uuidParam(req, "id"), input));
+  });
+
+  // Members cancel their own unpaid reservations; a stable can cancel any on its listings.
+  router.post("/reservations/:id/cancel", async (req, res) => {
+    const user = requireUser(req);
+    const { reason } = parse(cancelReasonSchema, req.body ?? {});
+    await cancelReservation(ctx, user, uuidParam(req, "id"), reason);
+    res.json({ ok: true });
+  });
+
+  router.get("/portfolio", async (req, res) => {
+    res.json(await buildPortfolio(ctx.db, requireUser(req)));
+  });
+
+  router.get("/portfolio/:offeringId/statement", async (req, res) => {
+    res.json(await buildStatement(ctx.db, uuidParam(req, "offeringId"), requireUser(req)));
+  });
+
+  return router;
+}

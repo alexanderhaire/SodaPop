@@ -1,0 +1,106 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export type RuntimeEnv = "development" | "test" | "production";
+
+export interface Config {
+  env: RuntimeEnv;
+  host: string;
+  port: number;
+  /** Postgres connection string. When absent, an embedded database is kept under `dataDir`. */
+  databaseUrl: string | null;
+  /** Where the embedded database and uploads live when no external services are configured. */
+  dataDir: string;
+  uploadDir: string;
+  /** Built web app to serve, if present. */
+  frontendDist: string;
+  cookieName: string;
+  secureCookies: boolean;
+  sessionTtlDays: number;
+  trustProxy: boolean | number;
+  /** Extra browser origins allowed to call the API. Normally empty: the web app is same-origin. */
+  allowedOrigins: string[];
+  /** Created (or promoted) as the platform administrator at startup. */
+  adminEmail: string | null;
+  adminPassword: string | null;
+  /**
+   * SodaPop's fee on money raised, applied to new listings. Zero by default:
+   * a fee that scales with the amount raised is transaction-based compensation,
+   * which generally needs a registered broker-dealer or funding portal behind it.
+   */
+  placementFeeBps: number;
+  /** SodaPop's monthly servicing fee per horse, applied to new listings. */
+  servicingFeeMonthlyCents: number;
+  /** Members must pass identity verification before a reservation can be marked funded. */
+  requireKycToFund: boolean;
+  /** Load sample horses and accounts into an empty database at startup. */
+  seedDemo: boolean;
+  demoPassword: string | null;
+}
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+function flag(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value === "") return fallback;
+  return ["1", "true", "yes", "on"].includes(value.toLowerCase());
+}
+
+function integer(value: string | undefined, fallback: number, label: string, min: number, max: number): number {
+  if (value === undefined || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${label} must be a whole number between ${min} and ${max}, got "${value}"`);
+  }
+  return parsed;
+}
+
+export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
+  const rawEnv = source.NODE_ENV ?? "development";
+  const env: RuntimeEnv = rawEnv === "production" ? "production" : rawEnv === "test" ? "test" : "development";
+  const dataDir = path.resolve(repoRoot, source.DATA_DIR ?? "data");
+
+  const config: Config = {
+    env,
+    host: source.HOST ?? "0.0.0.0",
+    port: integer(source.PORT, 4000, "PORT", 1, 65_535),
+    databaseUrl: source.DATABASE_URL?.trim() || null,
+    dataDir,
+    uploadDir: path.resolve(repoRoot, source.UPLOAD_DIR ?? path.join(dataDir, "uploads")),
+    frontendDist: path.resolve(repoRoot, "frontend", "dist"),
+    cookieName: "sodapop_session",
+    secureCookies: flag(source.SECURE_COOKIES, env === "production"),
+    sessionTtlDays: integer(source.SESSION_TTL_DAYS, 30, "SESSION_TTL_DAYS", 1, 365),
+    trustProxy: env === "production" ? integer(source.TRUST_PROXY_HOPS, 1, "TRUST_PROXY_HOPS", 0, 10) : false,
+    allowedOrigins: (source.ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    adminEmail: source.ADMIN_EMAIL?.trim().toLowerCase() || null,
+    adminPassword: source.ADMIN_PASSWORD || null,
+    placementFeeBps: integer(source.PLACEMENT_FEE_BPS, 0, "PLACEMENT_FEE_BPS", 0, 1_500),
+    servicingFeeMonthlyCents: integer(
+      source.SERVICING_FEE_MONTHLY_CENTS,
+      7_500,
+      "SERVICING_FEE_MONTHLY_CENTS",
+      0,
+      1_000_000,
+    ),
+    requireKycToFund: flag(source.REQUIRE_KYC_TO_FUND, true),
+    seedDemo: flag(source.SEED_DEMO, env === "development"),
+    demoPassword: source.DEMO_PASSWORD || null,
+  };
+
+  if (config.env === "production" && !config.databaseUrl) {
+    console.warn(
+      "[config] DATABASE_URL is not set. Using the embedded database under DATA_DIR – " +
+        "fine for a demo, but data is lost unless that directory is on a persistent volume.",
+    );
+  }
+  if (config.adminEmail && !config.adminPassword) {
+    throw new Error("ADMIN_EMAIL is set but ADMIN_PASSWORD is not");
+  }
+  if (config.adminPassword && config.adminPassword.length < 12) {
+    throw new Error("ADMIN_PASSWORD must be at least 12 characters");
+  }
+  return config;
+}
