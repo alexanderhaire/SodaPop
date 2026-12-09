@@ -166,10 +166,10 @@ export const LEDGER_CATEGORIES = {
 
   // --- capital -------------------------------------------------------------
   reserve_funding: {
-    label: "Operating reserve funded",
+    label: "Paid in at closing",
     direction: "in",
     group: "capital",
-    hint: "Cash set aside at closing to pay the horse's bills.",
+    hint: "The operating reserve, and the money for setup costs, put into the account when the offering closed.",
   },
   capital_call: {
     label: "Owner contributions",

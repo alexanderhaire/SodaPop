@@ -25,6 +25,13 @@ describe("sample data", () => {
     expect(await seedDemo(test.ctx)).toBe(false);
     const session = await request(test.app).get("/api/session").expect(200);
     expect(session.body.platform.demoMode).toBe(true);
+    // The test app had its own administrator, so the sample one was not created or offered.
+    expect(session.body.platform.demoLogins.map((login: { email: string }) => login.email)).toEqual([
+      DEMO_ACCOUNTS.member,
+      DEMO_ACCOUNTS.stable,
+      DEMO_ACCOUNTS.secondStable,
+    ]);
+    expect(session.body.platform.demoPassword).toBe(DEMO_PASSWORD);
   });
 
   it("shows open, racing and wound-up horses, and keeps the unreviewed one back", async () => {

@@ -59,6 +59,10 @@ export interface SessionDto {
 export interface PlatformInfoDto {
   /** True when the database holds seeded sample data rather than real offerings. */
   demoMode: boolean;
+  /** Sample accounts a visitor can try while the site shows sample data. */
+  demoLogins: { email: string; label: string }[];
+  /** Their shared password. Sent in development only; null when it was set privately. */
+  demoPassword: string | null;
   placementFeeBps: number;
   servicingFeeMonthlyCents: number;
 }

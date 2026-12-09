@@ -157,26 +157,32 @@ export const RISK_ACKNOWLEDGEMENTS = [
   {
     key: "can_lose_all",
     text: "I can lose everything I put in. Most racehorses earn less in purses than they cost to keep.",
+    plain: "You can lose everything you put in. Most racehorses earn less in purses than they cost to keep.",
   },
   {
     key: "illiquid",
     text: "I may not be able to sell or transfer my shares, and there is no market for them.",
+    plain: "You may not be able to sell or transfer your shares, and there is no market for them.",
   },
   {
     key: "horse_risk",
     text: "Horses get injured, fall ill, can be claimed away in a claiming race, and may never race or win.",
+    plain: "Horses get injured, fall ill, can be claimed away in a claiming race, and may never race or win.",
   },
   {
     key: "manager_decides",
     text: "The managing owner makes the racing, training, veterinary and sale decisions. I do not.",
+    plain: "The managing owner makes the racing, training, veterinary and sale decisions. You do not.",
   },
   {
     key: "more_money",
     text: "If the reserve runs out, owners can be asked for more money or the horse may be sold.",
+    plain: "If the reserve runs out, owners can be asked for more money or the horse may be sold.",
   },
   {
     key: "not_advice",
     text: "Figures on this page are illustrations and estimates, not promises or advice. I have read the offering terms.",
+    plain: "Figures on this site are illustrations and estimates, not promises or advice. The offering terms are what count.",
   },
 ] as const;
 export const RISK_ACKNOWLEDGEMENT_KEYS = RISK_ACKNOWLEDGEMENTS.map((a) => a.key);

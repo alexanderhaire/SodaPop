@@ -36,8 +36,8 @@ describe("accounts", () => {
     const { agent } = await signUp(test.app, "pat@example.test", "Pat Example");
     const session = await agent.get("/api/session").expect(200);
     expect(session.body.user).toMatchObject({ email: "pat@example.test", role: "member", kycStatus: "not_started" });
-    expect(JSON.stringify(session.body)).not.toMatch(/scrypt|password/i);
-    expect(session.body.platform).toMatchObject({ demoMode: false });
+    expect(JSON.stringify(session.body.user)).not.toMatch(/scrypt|password|hash/i);
+    expect(session.body.platform).toMatchObject({ demoMode: false, demoLogins: [], demoPassword: null });
 
     await agent.post("/api/auth/logout").send({}).expect(200);
     const after = await agent.get("/api/session").expect(200);
@@ -207,10 +207,13 @@ describe("share supply", () => {
 
     const page = await request(test.app).get(`/api/offerings/${listing.slug}`).expect(200);
     expect(page.body.progress).toMatchObject({ unitsOffered: 10, unitsReserved: 8, unitsAvailable: 2 });
-    const tooMany = await buyers[5]!.agent.post(`/api/offerings/${listing.id}/reservations`).send({ units: 3, acknowledgements }).expect(409);
+    // On a real database server any two of the six can win the race, so carry on
+    // with two who were turned away, not with whoever happened to ask last.
+    const [late, later] = buyers.filter((_, index) => results[index]!.status === 409);
+    const tooMany = await late!.agent.post(`/api/offerings/${listing.id}/reservations`).send({ units: 3, acknowledgements }).expect(409);
     expect(tooMany.body.error.message).toMatch(/Only 2 shares are still available/);
-    await buyers[5]!.agent.post(`/api/offerings/${listing.id}/reservations`).send({ units: 2, acknowledgements }).expect(201);
-    const soldOut = await buyers[4]!.agent.post(`/api/offerings/${listing.id}/reservations`).send({ units: 1, acknowledgements }).expect(409);
+    await late!.agent.post(`/api/offerings/${listing.id}/reservations`).send({ units: 2, acknowledgements }).expect(201);
+    const soldOut = await later!.agent.post(`/api/offerings/${listing.id}/reservations`).send({ units: 1, acknowledgements }).expect(409);
     expect(soldOut.body.error.message).toMatch(/Every share/);
   });
 

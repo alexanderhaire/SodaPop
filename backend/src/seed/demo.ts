@@ -31,15 +31,9 @@ import { closeOffering, windUp } from "../services/closing.ts";
 import { addDocument, createListing, createStable, postUpdate, submitListing } from "../services/listings.ts";
 import { reviewOffering } from "../services/review.ts";
 import { markFunded, reserveUnits } from "../services/subscriptions.ts";
+import { DEMO_ACCOUNTS, DEV_DEMO_PASSWORD } from "./accounts.ts";
 
-const DEV_PASSWORD = "sodapop-demo-2026";
-
-export const DEMO_ACCOUNTS = {
-  admin: "admin@sodapop.test",
-  stable: "stable@sodapop.test",
-  secondStable: "barn@sodapop.test",
-  member: "member@sodapop.test",
-} as const;
+export { DEMO_ACCOUNTS };
 
 /** A date `monthsBack` months before the current month, never later than today. */
 function dateAt(monthsBack: number, day: number): string {
@@ -89,7 +83,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   if ((await getState(db, "demo_data")) !== null) return false;
   if (await one(db, "SELECT 1 FROM offerings LIMIT 1")) return false;
 
-  const password = ctx.config.demoPassword ?? (ctx.config.env === "production" ? null : DEV_PASSWORD);
+  const password = ctx.config.demoPassword ?? (ctx.config.env === "production" ? null : DEV_DEMO_PASSWORD);
   if (!password) throw new Error("SEED_DEMO is on in production, so DEMO_PASSWORD must be set for the sample accounts");
 
   // --- people ------------------------------------------------------------------
