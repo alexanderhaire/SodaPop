@@ -2,7 +2,7 @@
   "name": "sodapop",
   "version": "2.0.0",
   "private": true,
-  "description": "SodaPop — fractional racehorse ownership with the books open.",
+  "description": "Shared racehorse ownership with the books open.",
   "license": "BUSL-1.1",
   "type": "module",
   "engines": {
@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "typecheck": "npm run typecheck -ws",
     "seed:demo": "npm run seed:demo -w backend",
+    "reset-password": "npm run reset-password -w backend --",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {

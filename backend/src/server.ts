@@ -5,20 +5,36 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createApp } from "./app.ts";
 import { ensureAdmin } from "./auth.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, loadDotEnv } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { createDb } from "./db/index.ts";
 import { migrate } from "./db/migrate.ts";
 import { seedDemo } from "./seed/demo.ts";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const envFile = path.join(repoRoot, ".env");
-if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
-
+loadDotEnv();
 const config = loadConfig();
+
+// Fail early, and say why, if the places this process writes to are not writable.
+// The usual cause is a mounted volume owned by another user.
+function ensureWritable(directory: string, purpose: string): void {
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.accessSync(directory, fs.constants.W_OK);
+  } catch (error) {
+    console.error(
+      `[config] Cannot write to ${directory} (${purpose}): ${(error as Error).message}\n` +
+        "         Check who owns that directory, or point DATA_DIR / UPLOAD_DIR somewhere writable. " +
+        "In the Docker image, start the container as root (the default): it hands the directory " +
+        "to an unprivileged user before the server starts.",
+    );
+    process.exit(1);
+  }
+}
+if (!config.databaseUrl) ensureWritable(config.dataDir, "the embedded database");
+ensureWritable(config.uploadDir, "uploaded photographs and documents");
+
 const db = await createDb({ databaseUrl: config.databaseUrl, dataDir: config.dataDir });
 const applied = await migrate(db);
 if (applied.length > 0) console.log(`[db] applied migration${applied.length === 1 ? "" : "s"} ${applied.join(", ")}`);
@@ -29,8 +45,6 @@ if (config.seedDemo) {
   const seeded = await seedDemo(ctx);
   if (seeded) console.log("[seed] loaded sample stables and horses (demo mode)");
 }
-fs.mkdirSync(config.uploadDir, { recursive: true });
-
 const app = createApp(ctx);
 const server = app.listen(config.port, config.host, () => {
   const hasWebApp = fs.existsSync(path.join(config.frontendDist, "index.html"));

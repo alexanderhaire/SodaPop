@@ -7,19 +7,13 @@
  * at startup when SEED_DEMO is on, which is the default in development.
  */
 
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { ensureAdmin } from "../auth.ts";
-import { loadConfig } from "../config.ts";
+import { loadConfig, loadDotEnv } from "../config.ts";
 import { createDb } from "../db/index.ts";
 import { migrate } from "../db/migrate.ts";
 import { DEMO_ACCOUNTS, seedDemo } from "../seed/demo.ts";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const envFile = path.join(repoRoot, ".env");
-if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
-
+loadDotEnv();
 const config = loadConfig();
 const db = await createDb({ databaseUrl: config.databaseUrl, dataDir: config.dataDir });
 try {

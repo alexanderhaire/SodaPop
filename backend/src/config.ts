@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,6 +40,15 @@ export interface Config {
 }
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/**
+ * Read the repository's .env file into the environment, if there is one.
+ * Resolved from this file, so it works the same from source and from the bundle in backend/dist.
+ */
+export function loadDotEnv(): void {
+  const envFile = path.join(repoRoot, ".env");
+  if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+}
 
 function flag(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined || value === "") return fallback;

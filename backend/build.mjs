@@ -1,5 +1,7 @@
 /**
- * Bundle the API into one file, backend/dist/server.js.
+ * Bundle the API into backend/dist/server.js, with the two maintenance
+ * scripts beside it (seed-demo.js, reset-password.js) so they can be run in
+ * production without the development tools.
  *
  * The shared economics engine is compiled into the bundle; third-party
  * packages stay external and are loaded from node_modules at run time.
@@ -18,8 +20,11 @@ fs.rmSync(path.join(here, "dist"), { recursive: true, force: true });
 
 const result = await build({
   absWorkingDir: here,
-  entryPoints: ["src/server.ts"],
-  outfile: "dist/server.js",
+  entryPoints: ["src/server.ts", "src/scripts/seed-demo.ts", "src/scripts/reset-password.ts"],
+  outdir: "dist",
+  // Keep every entry point directly in dist/: the code finds the repository root
+  // (for .env, the data directory and the built web app) relative to its own file.
+  entryNames: "[name]",
   bundle: true,
   platform: "node",
   target: "node22",
@@ -31,5 +36,6 @@ const result = await build({
   metafile: true,
 });
 
-const bytes = Object.values(result.metafile.outputs).find((output) => output.entryPoint)?.bytes ?? 0;
-console.log(`backend bundle: ${(bytes / 1024).toFixed(0)} kB`);
+for (const [file, output] of Object.entries(result.metafile.outputs)) {
+  if (output.entryPoint) console.log(`${file}: ${(output.bytes / 1024).toFixed(0)} kB`);
+}
