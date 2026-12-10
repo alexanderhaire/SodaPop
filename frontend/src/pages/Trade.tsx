@@ -50,6 +50,7 @@ import {
   DEFAULT_INDICATORS,
   DepthChart,
   INDICATORS,
+  PHONE_DEFAULT_INDICATORS,
   type ChartView,
   type Indicator,
 } from "../components/trade/PriceChart.tsx";
@@ -139,11 +140,20 @@ const INDICATOR_SETS: readonly string[] = Array.from({ length: 2 ** INDICATOR_VA
   INDICATOR_VALUES.filter((_, index) => mask & (2 ** index)).join(","),
 );
 
-function useChartSettings() {
+/** Kept in place of a set of indicators until the member chooses one: the screen's own default then applies. */
+const SCREEN_DEFAULT = "default";
+
+function useChartSettings(wide: boolean) {
   const [view, setView] = useRemembered<ChartView>("chart", VIEW_VALUES, "candles");
   const [interval, setCandleInterval] = useRemembered<CandleInterval>("interval", Object.keys(CANDLE_INTERVALS) as CandleInterval[], "6h");
-  const [stored, setStored] = useRemembered<string>("indicators", INDICATOR_SETS, DEFAULT_INDICATORS.join(","));
-  const indicators = useMemo(() => INDICATOR_VALUES.filter((value) => stored.split(",").includes(value)), [stored]);
+  // Until the member chooses, a phone draws the shares traded with the price and a wide screen adds the book value.
+  // The default is read as the screen draws, so it follows a tablet turned past the width where the layouts change.
+  const [stored, setStored] = useRemembered<string>("indicators", INDICATOR_SETS, SCREEN_DEFAULT);
+  const fallback = wide ? DEFAULT_INDICATORS : PHONE_DEFAULT_INDICATORS;
+  const indicators = useMemo(
+    () => (stored === SCREEN_DEFAULT ? fallback : INDICATOR_VALUES.filter((value) => stored.split(",").includes(value))),
+    [stored, fallback],
+  );
   const toggleIndicator = (indicator: Indicator) => {
     const next = indicators.includes(indicator) ? indicators.filter((value) => value !== indicator) : [...indicators, indicator];
     setStored(INDICATOR_VALUES.filter((value) => next.includes(value)).join(","));
@@ -519,7 +529,7 @@ function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailD
   const horse = offering.horse.name;
   const iconButton = "press grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-ink hover:bg-term-raised";
   return (
-    <div className="px-3 pt-4">
+    <div className="px-3 pt-3.5">
       <div className="flex items-center justify-between gap-3">
         <p
           key={flash?.key ?? 0}
@@ -549,7 +559,7 @@ function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailD
       </div>
       <p
         className={cx(
-          "figure mt-0.5 flex items-center gap-0.5 text-[0.8125rem] leading-5",
+          "figure mt-px flex items-center gap-px pl-0.5 text-[0.6875rem] leading-5",
           way === "up" ? "text-term-buy-text" : way === "down" ? "text-term-sell-text" : "text-ink-soft",
         )}
       >
@@ -557,8 +567,8 @@ function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailD
           <Missing words="No change over 24 hours yet" />
         ) : (
           <>
-            {way === "up" && <ArrowUpRight className="size-3.5" aria-hidden />}
-            {way === "down" && <ArrowDownRight className="size-3.5" aria-hidden />}
+            {way === "up" && <ArrowUpRight className="size-3" aria-hidden />}
+            {way === "down" && <ArrowDownRight className="size-3" aria-hidden />}
             <span className="sr-only">{way === "up" ? "Up " : way === "down" ? "Down " : "No change, "}</span>
             {Math.abs(change.percent).toFixed(2)}%<span className="sr-only"> over 24 hours</span>
           </>
@@ -571,7 +581,7 @@ function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailD
 /** One column of the row of figures: two labels, each beside its figure. */
 function FigurePair({ rows }: { rows: { label: string; words: string; value: ReactNode; tone?: string }[] }) {
   return (
-    <dl className="grid shrink-0 grid-cols-[auto_auto] gap-x-1.5">
+    <dl className="grid shrink-0 grid-cols-[auto_auto] gap-x-1">
       {rows.map((row) => (
         <div key={row.label} className="contents">
           <dt className="text-ink-faint">
@@ -621,7 +631,7 @@ function PhoneFigures({ market }: { market: MarketDto }) {
     <div className="relative mt-3">
       <div
         ref={row}
-        className="relative flex gap-x-11 overflow-x-auto px-3 text-[0.8125rem] leading-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative flex gap-x-12 overflow-x-auto px-3 text-[0.71875rem] leading-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         {...(overflow.scrolls ? { tabIndex: 0, role: "region", "aria-label": "Market figures" } : {})}
       >
         <FigurePair
@@ -757,13 +767,15 @@ function PhoneScreen({
           onChange={(next) => showTab(next)}
           idPrefix={mainPrefix}
           panelId={`${mainPrefix}-panel`}
+          // As on the reference: labels as large as the tabs further down, centred 26px under the bar, and a 2px underline.
+          className="[&>[role=tab]]:pt-4 [&>[role=tab]]:pb-3 [&>[role=tab]]:text-sm [&>span]:h-0.5"
         />
       </div>
 
       <main
         id="trade-main"
         className={cx("w-full flex-1", tab === "trade" && NAV_CLEARANCE)}
-        style={tab === "charts" ? { paddingBottom: `calc(${PINNED_BOTTOM} + 2.5rem + 1.5rem)` } : undefined}
+        style={tab === "charts" ? { paddingBottom: `calc(${PINNED_BOTTOM} + 2.25rem + 1.5rem)` } : undefined}
       >
         <h1 className="sr-only">
           {horse}: shares, priced in US dollars ({marketTicker(offering.horse.slug)})
@@ -776,16 +788,12 @@ function PhoneScreen({
             <div className="mt-3.5 px-3">
               <Controls settings={settings} />
             </div>
-            <div
-              className={cx(
-                "mt-2 bg-term-bg [--chart-surface:var(--color-term-bg)]",
-                settings.view === "depth" ? "h-[19rem]" : "h-[22.5rem]",
-              )}
-            >
+            {/* Right under the chips, and as tall in every view, so the tabs below stay where they are. */}
+            <div className="h-[22.125rem] bg-term-bg [--chart-surface:var(--color-term-bg)]">
               <ChartArea settings={settings} offering={offering} market={market} candles={candles} />
             </div>
 
-            <div className="mt-1">
+            <div>
               <UnderlineTabs
                 label="Book, trades and your orders"
                 tabs={[
@@ -798,12 +806,13 @@ function PhoneScreen({
                 onChange={setLower}
                 idPrefix={lowerPrefix}
                 panelId={`${lowerPrefix}-panel`}
-                // Smaller labels and gaps than the tabs elsewhere, so all four fit across a phone.
-                className="gap-4! px-3! [&>[role=tab]]:text-sm"
+                // Smaller labels and gaps than the tabs elsewhere, so all four fit across a phone, and a 2px underline.
+                className="gap-4! px-3! [&>[role=tab]]:text-sm [&>span]:h-0.5"
               />
               <div id={`${lowerPrefix}-panel`} role="tabpanel" aria-labelledby={`${lowerPrefix}-${lower}`}>
                 {lower === "book" ? (
                   <PairBook
+                    key={offering.id}
                     market={market}
                     onPrice={(cents) => {
                       choosePrice(cents);
@@ -811,7 +820,7 @@ function PhoneScreen({
                     }}
                   />
                 ) : lower === "trades" ? (
-                  <TradeFeed trades={market.trades} titled={false} />
+                  <TradeFeed key={offering.id} trades={market.trades} titled={false} />
                 ) : lower === "shares" ? (
                   <SharesPanel market={market} />
                 ) : (
@@ -829,6 +838,7 @@ function PhoneScreen({
                 Order book
               </h2>
               <PairBook
+                key={offering.id}
                 market={market}
                 levels={6}
                 onPrice={(cents) => {
@@ -841,18 +851,19 @@ function PhoneScreen({
         </div>
 
         {tab === "charts" && (
-          <div className="fixed inset-x-5 z-30 flex gap-2" style={{ bottom: PINNED_BOTTOM }}>
+          // Solid, 36px tall with a light rim, 16px apart and 20px from the sides, 12px over the floating bar.
+          <div className="fixed inset-x-5 z-30 flex gap-4" style={{ bottom: PINNED_BOTTOM }}>
             <button
               type="button"
               onClick={() => pickSide("buy")}
-              className="press h-10 flex-1 cursor-pointer rounded-lg bg-term-buy text-[0.9375rem] font-semibold text-term-bg shadow-lg shadow-black/40 hover:brightness-110"
+              className="press h-9 flex-1 cursor-pointer rounded-md bg-term-buy text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
             >
               Buy
             </button>
             <button
               type="button"
               onClick={() => pickSide("sell")}
-              className="press h-10 flex-1 cursor-pointer rounded-lg bg-term-sell-text text-[0.9375rem] font-semibold text-term-bg shadow-lg shadow-black/40 hover:brightness-110"
+              className="press h-9 flex-1 cursor-pointer rounded-md bg-term-sell-text text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
             >
               Sell
             </button>
@@ -897,7 +908,7 @@ export function Trade() {
   const market = marketQuery.data;
   const trading = market && market.state !== "off" ? market : null;
 
-  const settings = useChartSettings();
+  const settings = useChartSettings(wide);
   const { interval } = settings;
   const candlesQuery = useQuery({
     queryKey: ["candles", slug, invite, interval],

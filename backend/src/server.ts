@@ -16,6 +16,7 @@ import { pruneProgramAccess } from "./services/programs.ts";
 import { closeDueRaceVotes } from "./services/raceVotes.ts";
 import { seedDemo } from "./seed/demo.ts";
 import { seedDemoMarket } from "./seed/demoMarket.ts";
+import { startSampleTraders } from "./seed/sampleTraders.ts";
 
 loadDotEnv();
 const config = loadConfig();
@@ -62,6 +63,13 @@ const server = app.listen(config.port, config.host, () => {
 // After listening, so a large first run never holds up the health check.
 void seedDemoMarket(ctx).catch((error) => console.error("[seed] sample trades failed", error));
 
+// Sample members keep trading in the practice market while someone watches it, once those trades are in.
+// Their first turn comes 6 to 20 seconds from now, well after the server is listening.
+const sampleTraders = config.sampleTraders ? startSampleTraders(ctx) : null;
+if (sampleTraders) {
+  console.log("[market] sample members trade in the practice market while someone watches it (SAMPLE_TRADERS=off stops them)");
+}
+
 // Expired sessions are useless; clear them out now and a few times a day, with
 // programs' spent codes, expired tokens and registrations nobody approved.
 const sweep = async () => {
@@ -98,6 +106,7 @@ async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   console.log(`[server] ${signal} received, shutting down`);
+  sampleTraders?.stop();
   server.close();
   // Give in-flight requests a moment, then close the database cleanly.
   await new Promise((resolve) => setTimeout(resolve, 250));

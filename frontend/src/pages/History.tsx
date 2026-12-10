@@ -35,7 +35,7 @@ function OrderLists() {
   return (
     <div className="lg:overflow-hidden lg:rounded-xl lg:border lg:border-term-line lg:bg-term-panel">
       {/* The tabs stay in view under the bar along the top of a phone. */}
-      <div className="sticky top-14 z-10 bg-term-bg lg:static lg:bg-term-panel">
+      <div className="sticky top-15 z-10 bg-term-bg lg:static lg:bg-term-panel">
         <UnderlineTabs
           label="Your orders"
           tabs={[
@@ -83,7 +83,7 @@ function OrderLists() {
 }
 
 function SignedOut() {
-  const button = "inline-flex h-11 items-center rounded-xl px-5 text-[0.9375rem] font-semibold";
+  const button = "press inline-flex h-11 items-center rounded-xl px-5 text-[0.9375rem] font-semibold";
   return (
     <div className="mx-4 mt-4 rounded-xl border border-term-line bg-term-panel px-5 py-6 lg:mx-0 lg:mt-0">
       <p className="text-[0.9375rem] leading-relaxed text-ink-soft">

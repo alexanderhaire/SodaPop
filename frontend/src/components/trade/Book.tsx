@@ -5,12 +5,12 @@
  * on the right, the best prices first), as the reference screenshots do.
  */
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { InsiderKind, MarketDto, MarketLevelDto, MarketOrderDto, MarketTradeDto, OrderSide } from "@sodapop/shared";
 import { calendarDateOf, calendarZoneName, count, plural, todayIso, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
-import { useWideScreen } from "./common.tsx";
+import { useRowFlash, useWideScreen } from "./common.tsx";
 
 const dollars = (cents: number) => (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -209,12 +209,12 @@ const ASK_TINT = "rgb(201 74 82 / 0.32)";
 /**
  * Text sizes of the side-by-side book and of the trades on a phone. The
  * reference screenshots set the book smaller than the figures above it: its
- * digits stand about 8.7px tall and its headings' capitals 7px, which this
- * font reaches at about 11.5px and 10px. These sizes stay a little larger, to
- * be read with ease.
+ * digits stand about 8.4px tall and its headings' capitals 7px, which this
+ * font reaches at about 11.5px and 10px. These sizes are within a pixel of
+ * that, at 12px and 11px; a wide screen sets its own (lg:).
  */
-const HEAD_TEXT = "text-xs";
-const FIGURE_TEXT = "text-[0.8125rem]";
+const HEAD_TEXT = "text-[0.6875rem]";
+const FIGURE_TEXT = "text-xs";
 
 /** A dot by an amount where the viewer's own orders wait. */
 function OwnDot() {
@@ -244,12 +244,26 @@ export function PairBook({
   const yoursAt = (level: MarketLevelDto, side: OrderSide) => mine.get(`${side}:${level.priceCents}`) ?? 0;
   const anyYours = bids.some((level) => yoursAt(level, "buy") > 0) || asks.some((level) => yoursAt(level, "sell") > 0);
   const rows = Math.max(bids.length, asks.length, 1);
+  // A level whose amount changed, or that just appeared, glows once in its side's colour.
+  const table = useRef<HTMLTableElement>(null);
+  const levelKey = (level: MarketLevelDto, side: OrderSide) => `${side}:${level.priceCents}`;
+  useRowFlash(table, [
+    ...bids.map((level) => [levelKey(level, "buy"), level.units] as const),
+    ...asks.map((level) => [levelKey(level, "sell"), level.units] as const),
+  ]);
+  const glow = (level: MarketLevelDto, side: OrderSide) => ({
+    "data-flash": levelKey(level, side),
+    "data-flash-tone": side === "buy" ? "up" : "down",
+  });
 
   const amountCell = (level: MarketLevelDto | undefined, side: OrderSide) => {
     if (!level) return <td className="p-0" />;
     const yours = yoursAt(level, side);
     return (
-      <td className={cx("figure p-0 whitespace-nowrap text-ink", FIGURE_TEXT, side === "buy" ? "pl-4 text-left" : "pr-4 text-right")}>
+      <td
+        {...glow(level, side)}
+        className={cx("figure p-0 whitespace-nowrap text-ink", FIGURE_TEXT, side === "buy" ? "pl-4 text-left" : "pr-4 text-right")}
+      >
         {yours > 0 && <OwnDot />}
         {count(level.units)}
         {yours > 0 && <span className="sr-only">{yoursWords(yours, level.units)}</span>}
@@ -262,7 +276,7 @@ export function PairBook({
     // The bar's length is a share of the half, measured from the middle; it runs on under the amount.
     const share = Math.max(level.units / most, 0.02);
     return (
-      <td className="relative p-0">
+      <td {...glow(level, side)} className="relative p-0">
         <span
           aria-hidden
           className={cx("pointer-events-none absolute inset-y-px -z-10", side === "buy" ? "right-0" : "left-0")}
@@ -273,7 +287,8 @@ export function PairBook({
           onClick={() => onPrice(level.priceCents)}
           aria-label={priceLabel(level, side, yoursAt(level, side))}
           className={cx(
-            "figure block h-6 w-full cursor-pointer leading-6 whitespace-nowrap -outline-offset-2 hover:underline",
+            // Under a finger the price lights up instead of shrinking, so the columns stay still.
+            "figure press-tint block h-6 w-full cursor-pointer leading-6 whitespace-nowrap -outline-offset-2 hover:underline",
             FIGURE_TEXT,
             side === "buy" ? "pr-1.5 text-right text-term-buy-text" : "pl-1.5 text-left text-term-sell-text",
           )}
@@ -290,11 +305,11 @@ export function PairBook({
     </td>
   );
 
-  const head = cx("pt-2 pb-0.5 align-bottom leading-tight font-normal text-ink-faint", HEAD_TEXT);
+  const head = cx("pt-1.5 pb-1 align-bottom leading-tight font-normal text-ink-faint", HEAD_TEXT);
 
   return (
     <div>
-      <table className="isolate w-full table-fixed border-collapse">
+      <table ref={table} className="isolate w-full table-fixed border-collapse">
         <caption className="sr-only">{label ?? "Order book: bids on the left, asks on the right, best prices first"}</caption>
         <colgroup>
           <col style={{ width: `${AMOUNT_WIDTH}%` }} />
@@ -393,13 +408,13 @@ function insiderNote(trade: MarketTradeDto): string | null {
 export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTradeDto[]; titled?: boolean }) {
   const wide = useWideScreen();
   const headingId = useId();
-  // Trades that arrive while the screen is open glow once.
-  const known = useRef<Set<string> | null>(null);
-  const isNew = (id: string) => known.current !== null && !known.current.has(id);
-  useEffect(() => {
-    known.current = new Set(trades.map((trade) => trade.id));
-  }, [trades]);
   const shown = trades.slice(0, wide ? 60 : 40);
+  // A trade that arrives while the screen is open glows once, in the colour of the side that took.
+  const table = useRef<HTMLTableElement>(null);
+  useRowFlash(
+    table,
+    shown.map((trade) => [trade.id, 1] as const),
+  );
   // A phone sets the trades as it sets the book; the desktop screen keeps them small, in a panel.
   const head = cx("py-1.5 font-normal lg:text-[0.7rem] lg:font-semibold", HEAD_TEXT);
   const cell = cx("py-0 lg:py-[3px] lg:text-[0.8rem]", FIGURE_TEXT);
@@ -417,7 +432,7 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
           // Only a box that scrolls needs to take focus, so a keyboard can scroll it.
           {...(wide ? { tabIndex: 0, role: "region", "aria-label": "Latest trades, newest first" } : {})}
         >
-          <table className="w-full border-collapse">
+          <table ref={table} className="w-full border-collapse">
             {!wide && <caption className="sr-only">Latest trades, newest first</caption>}
             <thead className="lg:sticky lg:top-0 lg:bg-card">
               <tr className="text-ink-faint">
@@ -438,7 +453,7 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
                 const up = trade.takerSide === "buy";
                 const down = trade.takerSide === "sell";
                 return (
-                  <tr key={trade.id} className={cx("h-6 lg:h-auto", isNew(trade.id) && (down ? "flash-down" : "flash-up"))}>
+                  <tr key={trade.id} data-flash={trade.id} data-flash-tone={up ? "up" : down ? "down" : "none"} className="h-6 lg:h-auto">
                     <td className={cx(cell, "pr-2 pl-4 lg:pl-3")}>
                       <span
                         className={cx(
@@ -473,7 +488,12 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
                         )}
                       </span>
                     </td>
-                    <td className="py-0 pr-4 pl-2 text-right text-[0.8125rem] whitespace-nowrap text-ink-soft lg:py-[3px] lg:pr-3 lg:text-[0.75rem]">
+                    <td
+                      className={cx(
+                        "py-0 pr-4 pl-2 text-right whitespace-nowrap text-ink-soft lg:py-[3px] lg:pr-3 lg:text-[0.75rem]",
+                        FIGURE_TEXT,
+                      )}
+                    >
                       <time dateTime={trade.tradedAt}>{tradeClock(trade.tradedAt)}</time>
                     </td>
                   </tr>

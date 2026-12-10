@@ -143,61 +143,92 @@
 }
 
 /*
- * How the dark trading screens move: sheets slide in, menus drop, buttons give
- * a little under a finger, and taps leave no grey flash. Nothing slides or
- * scales for a reader who asked for less motion.
+ * How the dark trading screens move: sheets slide in and out, menus drop,
+ * buttons give a little under a finger, and taps leave no grey flash. Nothing
+ * slides or scales for a reader who asked for less motion.
  */
 .terminal {
   -webkit-tap-highlight-color: transparent;
 }
 
+/*
+ * A control gives a little under a finger. A wide row sets a smaller give
+ * with --press-scale, so its edges do not jump.
+ */
 @utility press {
   transition:
     transform 120ms ease-out,
     background-color 120ms ease-out,
     opacity 120ms ease-out;
-  &:active:not(:disabled) {
-    transform: scale(0.97);
+  @media (prefers-reduced-motion: no-preference) {
+    &:active:not(:disabled, [aria-disabled="true"]) {
+      transform: scale(var(--press-scale, 0.97));
+    }
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .press:active {
-    transform: none;
+/* A figure in a table lights up under a finger instead, so the columns stay still. */
+@utility press-tint {
+  transition: background-color 160ms ease-out;
+  &:active {
+    background-color: color-mix(in srgb, var(--color-ink) 14%, transparent);
+    transition-duration: 0s;
   }
 }
 
+/*
+ * The sheets' motion hangs on their own class names (controls.tsx), apart
+ * from the ledger pages' sheet utility, whose corners would round theirs.
+ */
 @media (prefers-reduced-motion: no-preference) {
-  dialog.sheet[open] {
+  dialog.slide-sheet[open] {
     transition:
       translate 280ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 200ms ease-out;
   }
-  dialog.sheet[open]::backdrop {
+  dialog.slide-sheet[open]::backdrop {
     transition: background-color 240ms ease-out;
   }
   @starting-style {
-    dialog.sheet-bottom[open] {
+    dialog.slide-sheet-bottom[open],
+    dialog.slide-sheet-full[open] {
       translate: 0 100%;
     }
-    dialog.sheet-left[open] {
+    dialog.slide-sheet-left[open] {
       translate: -100% 0;
     }
-    dialog.sheet-full[open] {
-      translate: 0 2.5rem;
-      opacity: 0;
-    }
-    dialog.sheet[open]::backdrop {
+    dialog.slide-sheet[open]::backdrop {
       background-color: transparent;
     }
   }
+  /* A sheet that is closing slides out the way it came, gathering speed, as the dimming lifts; then it closes (controls.tsx). */
+  dialog.slide-sheet[data-closing] {
+    transition:
+      translate 240ms cubic-bezier(0.4, 0, 1, 1),
+      opacity 200ms ease-in;
+  }
+  dialog.slide-sheet-bottom[data-closing],
+  dialog.slide-sheet-full[data-closing] {
+    translate: 0 100%;
+  }
+  dialog.slide-sheet-left[data-closing] {
+    translate: -100% 0;
+  }
+  dialog.slide-sheet[data-closing]::backdrop {
+    background-color: transparent;
+  }
   @media (min-width: 640px) {
     @starting-style {
-      dialog.sheet-bottom[open],
-      dialog.sheet-full[open] {
+      dialog.slide-sheet-bottom[open],
+      dialog.slide-sheet-full[open] {
         translate: 0 1.5rem;
         opacity: 0;
       }
+    }
+    dialog.slide-sheet-bottom[data-closing],
+    dialog.slide-sheet-full[data-closing] {
+      translate: 0 1.5rem;
+      opacity: 0;
     }
   }
   .menu-pop {
@@ -229,7 +260,11 @@
   }
 }
 
-/* A price that just changed glows for a moment in the direction it moved. */
+/*
+ * A price that just changed glows for a moment in the direction it moved.
+ * (Rows of the book and of the trades glow the same way from script, in
+ * common.tsx, for 600ms.)
+ */
 @keyframes flash-up {
   from {
     background-color: rgb(43 181 160 / 0.32);

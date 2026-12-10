@@ -19,6 +19,7 @@ import {
   reopenDueMarkets,
 } from "../services/market.ts";
 import { today } from "../lib/dates.ts";
+import { noteMarketView } from "../seed/sampleTraders.ts";
 import { settleDueRaceVotes } from "../services/raceVotes.ts";
 import { uuidParam } from "./params.ts";
 
@@ -29,7 +30,10 @@ export function marketRoutes(ctx: AppContext): Router {
   const router = Router();
 
   // Every horse whose shares trade here now, with its last price and the last 24 hours.
+  // The trading screen asks for these every few seconds. Each look is noted, in memory only: sample members trade
+  // while someone is watching (seed/sampleTraders.ts).
   router.get("/markets", async (_req, res) => {
+    noteMarketView();
     await settleDueRaceVotes(ctx);
     await reopenDueMarkets(ctx);
     res.json(await listMarkets(ctx));
@@ -37,6 +41,7 @@ export function marketRoutes(ctx: AppContext): Router {
 
   // A horse's market, as its page shows it: the book, the trades, and what the viewer can do.
   router.get("/offerings/:slug/market", async (req, res) => {
+    noteMarketView();
     const slug = String(req.params.slug);
     if (!SLUG.test(slug)) throw notFound("That horse");
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
@@ -49,6 +54,7 @@ export function marketRoutes(ctx: AppContext): Router {
 
   // The price chart: the trades in each quarter hour, hour, four or six hours, day or week. Unknown intervals get days.
   router.get("/offerings/:slug/market/candles", async (req, res) => {
+    noteMarketView();
     const slug = String(req.params.slug);
     if (!SLUG.test(slug)) throw notFound("That horse");
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;

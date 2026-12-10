@@ -8,11 +8,24 @@
  * takes no room, as on other trading screens. The caption says so.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { valueOn, type CandleInterval, type MarketCandleDto, type MarketLevelDto, type ValuePoint } from "@sodapop/shared";
 import { calendarDateOf, calendarZoneName, count, plural, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
+import { useWideScreen } from "./common.tsx";
 import { ChoiceMenu, type Choice } from "./controls.tsx";
 
 // --- what the chips choose -----------------------------------------------------------------------
@@ -68,7 +81,15 @@ export const INDICATORS: readonly Choice<Indicator>[] = [
   { value: "average", label: "Moving average (20)", hint: "The average close of the last 20 candles" },
 ];
 
+/** What a wide screen draws with the price until the member chooses: the shares traded and the book value. */
 export const DEFAULT_INDICATORS: readonly Indicator[] = ["volume", "book"];
+
+/**
+ * What a phone draws with the price until the member chooses: the shares
+ * traded only, as an exchange's phone chart opens. The book value is one tap
+ * away under Indicators, and the figures over the chart give it too.
+ */
+export const PHONE_DEFAULT_INDICATORS: readonly Indicator[] = ["volume"];
 
 /**
  * The chips over the chart: what it shows, the span of each candle, and what
@@ -93,29 +114,20 @@ export function ChartControls({
   className?: string;
 }) {
   return (
-    // Relative: on a phone the indicators menu, wider than its chip, lines up with this row's right edge so it stays on screen.
-    <div role="group" aria-label="Chart settings" className={cx("relative flex flex-wrap items-center gap-1.5", className)}>
+    // Each menu lines up with its chip and moves in as far as it must to stay on screen (ChoiceMenu).
+    <div role="group" aria-label="Chart settings" className={cx("flex flex-wrap items-center gap-1", className)}>
       <ChoiceMenu label={chartViewShort(view)} name="Chart type" choices={CHART_VIEWS} value={view} onChoose={onView} />
       {view !== "depth" && (
         <ChoiceMenu
           label={intervalMeta(interval).long}
-          name="Each candle covers"
+          name="Time per candle"
           choices={INTERVAL_CHOICES}
           value={interval}
           onChoose={onInterval}
         />
       )}
       {view !== "depth" && view !== "table" && (
-        <ChoiceMenu
-          multiple
-          label="Indicators"
-          name="Indicators"
-          choices={INDICATORS}
-          values={indicators}
-          onToggle={onToggleIndicator}
-          align="right"
-          className="max-lg:static!"
-        />
+        <ChoiceMenu multiple label="Indicators" name="Indicators" choices={INDICATORS} values={indicators} onToggle={onToggleIndicator} />
       )}
     </div>
   );
@@ -469,21 +481,78 @@ function pickMarks(marks: readonly TimeMark[], spacing: number): TimeMark[] {
 const SURFACE = "var(--chart-surface, var(--color-term-panel))";
 
 const AXIS_FONT = 12;
-/** The band under the plot that holds the dates. */
+/** A phone's axis figures, as on an exchange's phone chart, where they stand about 8px tall. */
+const PHONE_AXIS_FONT = 11;
+/** The band under the plot that holds the dates, on a wide screen and under the depth chart. */
 const X_AXIS_HEIGHT = 24;
-const TAG_HEIGHT = 34;
+/** The tag on the price axis: the last price over the time left in the candle, 8px either side of its middle. */
+const TAG_HEIGHT = 36;
 const MIN_SLOT = 3;
 const MAX_SLOT = 40;
-/** The bottom of the plot that the bars of shares traded may fill. */
-const VOLUME_SHARE = 0.16;
-/** The empty room right of the newest candle, as a share of the plot's width. */
-const ROOM_SHARE = 0.2;
-/** The least room between two dates under the plot. */
-const LABEL_GAP = 64;
-/** Slots across the plot before the member zooms: about 40 candles and the room on a phone. */
+/** A candle's slot on a phone before the member zooms, as on an exchange's phone chart; a short history gets wider ones. */
+const PHONE_SLOT = 6;
+/** Slots across a wide plot before the member zooms. */
 const SLOTS_ACROSS = 52;
+/** How far the price scale reaches either side of the middle of what is in view, as a share of its span. */
+const PHONE_REACH = 0.675;
+const WIDE_REACH = 0.58;
+
+/**
+ * How the chart is laid out on a phone and on a wide screen. On a phone it
+ * takes the screen's width as an exchange's phone chart does: the legend floats
+ * over the top of the plot, the price axis runs to the screen's edge, the price
+ * scale leaves about an eighth of the plot free above and below what is in view, and
+ * the buttons to reset and zoom sit at the bottom of the plot. A wide screen
+ * keeps the legend in a row above the plot and the zoom buttons under it.
+ */
+interface ChartLayout {
+  /** Where the plot starts, under the legend on a wide screen; a phone's legend floats over it. */
+  plotTop: number;
+  /** The band under the plot that holds the dates. */
+  axisHeight: number;
+  /** How much of the plot the tallest bar of shares traded fills. */
+  volumeShare: number;
+  /** The empty room right of the newest candle's middle at rest, as a share of the plot's width. */
+  roomShare: number;
+  /** The least room between two dates under the plot. */
+  labelGap: number;
+  /** A candle's body as a share of its slot. */
+  bodyShare: number;
+  /** No grid line above this, so none runs through the legend. */
+  gridTop: number;
+}
+
+const PHONE_LAYOUT: ChartLayout = {
+  plotTop: 16,
+  axisHeight: 22,
+  volumeShare: 0.25,
+  roomShare: 0.22,
+  labelGap: 84,
+  bodyShare: 0.8,
+  gridTop: 44,
+};
+const WIDE_LAYOUT: ChartLayout = {
+  plotTop: 6,
+  axisHeight: X_AXIS_HEIGHT,
+  volumeShare: 0.16,
+  roomShare: 0.2,
+  labelGap: 64,
+  bodyShare: 0.66,
+  gridTop: 6,
+};
 
 const clampSlot = (slot: number) => clamp(slot, MIN_SLOT, MAX_SLOT);
+
+/**
+ * A flick's glide, in pixels a millisecond: the least speed at the lift that
+ * starts one, the share of its speed it keeps each millisecond, and the speed
+ * at which it stops; and the time before the lift its speed is measured over.
+ * A fast flick carries on about 350px and stops within about a second.
+ */
+const GLIDE = { least: 0.3, keep: 0.996, stop: 0.02, measureMs: 80 } as const;
+
+/** Whether the reader asked for less motion, in which case the chart stops where the finger lifts. */
+const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface CandleChartProps {
   candles: readonly MarketCandleDto[];
@@ -493,7 +562,7 @@ interface CandleChartProps {
   horseName: string;
   /** Candles filled both ways (the default), hollow when the price rose, or a line through the closes. */
   style?: CandleStyle;
-  /** What is drawn with the price: the shares traded and the book value unless the member chose otherwise. */
+  /** What is drawn with the price; until the member chooses, PHONE_DEFAULT_INDICATORS on a phone and DEFAULT_INDICATORS on a wide screen. */
   indicators?: readonly Indicator[];
 }
 
@@ -504,8 +573,12 @@ export function CandleChart({
   lastPriceCents,
   horseName,
   style = "candles",
-  indicators = DEFAULT_INDICATORS,
+  indicators: chosen,
 }: CandleChartProps) {
+  const wide = useWideScreen();
+  const layout = wide ? WIDE_LAYOUT : PHONE_LAYOUT;
+  const axisFont = wide ? AXIS_FONT : PHONE_AXIS_FONT;
+  const indicators = chosen ?? (wide ? DEFAULT_INDICATORS : PHONE_DEFAULT_INDICATORS);
   const [sizeRef, { width, height }] = useSize();
   const [plot, setPlot] = useState<HTMLDivElement | null>(null);
   const plotRef = useCallback(
@@ -526,8 +599,21 @@ export function CandleChart({
   const [keyboard, setKeyboard] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<
-    { kind: "drag"; x: number; right: number; moved: boolean } | { kind: "pinch"; distance: number; slot: number } | null
+    | {
+        kind: "drag";
+        x: number;
+        right: number;
+        moved: boolean;
+        /** Where the finger was lately, for the speed of a flick. */
+        trail: { x: number; at: number }[];
+        /** The touch stopped a glide, so it is not a tap. */
+        caught: boolean;
+      }
+    | { kind: "pinch"; distance: number; slot: number }
+    | null
   >(null);
+  // The frame of a glide under way after a flick; 0 when there is none.
+  const glide = useRef(0);
   const uid = useId();
   const liveId = `${uid}-live`;
   const clipId = `chart-plot-${uid.replace(/[^\w-]/g, "")}`;
@@ -546,28 +632,43 @@ export function CandleChart({
   // candle so it keeps its width while the chart pans.
   let highest = lastPriceCents ?? 0;
   for (const candle of candles) highest = Math.max(highest, candle.highCents);
-  const tagWidth = Math.ceil(
-    Math.max(
-      textWidth(dollars(Math.round(highest * 1.1)), AXIS_FONT),
-      textWidth(interval === "15m" ? "00:00" : "00:00:00", AXIS_FONT),
-      36,
-    ) + 13,
+  const tagText = Math.max(
+    textWidth(dollars(Math.round(highest * 1.1)), axisFont),
+    textWidth(interval === "15m" ? "00:00" : "00:00:00", axisFont),
   );
   const plotLeft = 0;
-  const plotRight = Math.max(width - tagWidth - 3, plotLeft + 40);
+  // A wide screen's tag sits whole inside the chart. A phone's figures end 5px from the screen's edge, its tag runs
+  // off that edge with about 5px before its figures, and the grid stops about 13px short of the tag, as on an
+  // exchange's phone chart.
+  let plotRight: number;
+  let tagLeft: number;
+  if (wide) {
+    plotRight = Math.max(width - Math.ceil(Math.max(tagText, 36) + 13) - 3, plotLeft + 40);
+    tagLeft = Math.round(plotRight) + 2;
+  } else {
+    tagLeft = Math.round(width - 10 - tagText);
+    plotRight = Math.max(tagLeft - 3, plotLeft + 40);
+  }
+  const tagRight = wide ? width - 1 : width + 8;
+  const figuresRight = wide ? width - 7 : width - 5;
+  const gridRight = wide ? plotRight : plotRight - 10;
   const plotWidth = plotRight - plotLeft;
-  const plotTop = 6;
-  const plotBottom = Math.max(height - X_AXIS_HEIGHT, plotTop + 60);
+  const plotTop = layout.plotTop;
+  const plotBottom = Math.max(height - layout.axisHeight, plotTop + 60);
   const plotHeight = plotBottom - plotTop;
-  // The candles keep above most of the bars of shares traded, which fill the bottom of the plot behind them.
-  const priceTop = plotTop + 6;
-  const priceBottom = plotBottom - (showVolume ? plotHeight * 0.13 : 6);
+  // On a phone the price scale spans the whole plot, the bars of shares traded behind its lower part. On a wide
+  // screen the candles keep above most of the bars, which fill the bottom of the plot behind them.
+  const priceTop = wide ? plotTop + 6 : plotTop;
+  const priceBottom = wide ? plotBottom - (showVolume ? plotHeight * 0.13 : 6) : plotBottom;
 
-  // About the reference's candle width, or wider where a short history would leave most of the plot empty.
-  const defaultSlot = clamp(Math.round(Math.max(plotWidth / SLOTS_ACROSS, (plotWidth * (1 - ROOM_SHARE)) / Math.max(n, 1)) * 2) / 2, 6, 16);
+  // A phone's candles take 6px each, a wide screen's about a 52nd of the plot, or wider where a short history
+  // would leave most of the plot empty.
+  const baseSlot = wide ? plotWidth / SLOTS_ACROSS : PHONE_SLOT;
+  const defaultSlot = clamp(Math.round(Math.max(baseSlot, (plotWidth * (1 - layout.roomShare)) / Math.max(n, 1)) * 2) / 2, 6, 16);
   const slot = zoomSlot ?? defaultSlot;
   const capacity = plotWidth / slot;
-  const room = Math.round(capacity * ROOM_SHARE);
+  // At rest the newest candle's middle sits roomShare of the plot's width in from its right edge.
+  const room = Math.max(Math.round(capacity * layout.roomShare - 0.5), 0);
   // The slot at the plot's right edge, counted in candles: past the newest candle while there is room after it.
   const liveRight = n - 1 + room;
   const minRight = Math.min(Math.floor(capacity) - 1, liveRight);
@@ -577,6 +678,8 @@ export function CandleChart({
   const end = Math.min(right + 1, n);
   const x = (index: number) => plotRight - (right - index + 0.5) * slot;
   const changed = right !== liveRight || zoomSlot !== null;
+  const canZoomOut = n > 0 && slot > MIN_SLOT;
+  const canZoomIn = n > 0 && slot < MAX_SLOT;
 
   const setRight = (next: number) => {
     const value = clamp(Math.round(next), minRight, liveRight);
@@ -587,7 +690,49 @@ export function CandleChart({
     const index = clamp(value, 0, n - 1);
     setPan({ anchor: candles[index]!.start, extra: value - index });
   };
-  const zoomBy = (factor: number) => setZoomSlot((value) => clampSlot((value ?? defaultSlot) * factor));
+  const stopGlide = () => {
+    if (glide.current) cancelAnimationFrame(glide.current);
+    glide.current = 0;
+  };
+  useEffect(() => stopGlide, []);
+  // A glide reads the latest bounds and candles, which move as trades arrive.
+  const latest = useRef({ setRight, minRight, liveRight });
+  useLayoutEffect(() => {
+    latest.current = { setRight, minRight, liveRight };
+  });
+  /**
+   * After a flick the chart carries on the way the finger went, slowing as a
+   * phone's lists do, until it stops or reaches either end. A touch stops it.
+   */
+  const startGlide = (from: number, travelled: number, speed: number, slotWidth: number) => {
+    stopGlide();
+    let offset = travelled;
+    let velocity = speed;
+    let last = performance.now();
+    let shown = Math.round(from - offset / slotWidth);
+    const step = (time: number) => {
+      const elapsed = clamp(time - last, 0, 64);
+      last = time;
+      offset += velocity * elapsed;
+      velocity *= GLIDE.keep ** elapsed;
+      const target = from - offset / slotWidth;
+      const now = latest.current;
+      if (Math.round(target) !== shown) {
+        shown = Math.round(target);
+        now.setRight(target);
+      }
+      if (Math.abs(velocity) < GLIDE.stop || target <= now.minRight || target >= now.liveRight) {
+        glide.current = 0;
+        return;
+      }
+      glide.current = requestAnimationFrame(step);
+    };
+    glide.current = requestAnimationFrame(step);
+  };
+  const zoomBy = (factor: number) => {
+    stopGlide();
+    setZoomSlot((value) => clampSlot((value ?? defaultSlot) * factor));
+  };
 
   // A pinch on a trackpad, or ctrl and the wheel, zooms the chart rather than the page. React's wheel
   // listener is passive and cannot stop the page zooming, so this one is added by hand.
@@ -596,6 +741,8 @@ export function CandleChart({
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
+      if (glide.current) cancelAnimationFrame(glide.current);
+      glide.current = 0;
       const factor = Math.exp(-clamp(event.deltaY, -40, 40) * 0.01);
       setZoomSlot((value) => clampSlot((value ?? defaultSlot) * factor));
     };
@@ -603,12 +750,12 @@ export function CandleChart({
     return () => plot.removeEventListener("wheel", onWheel);
   }, [plot, defaultSlot]);
 
-  const spacing = Math.max(Math.ceil(LABEL_GAP / slot), 1);
+  const spacing = Math.max(Math.ceil(layout.labelGap / slot), 1);
   const labels = useMemo(() => chooseMarks(marks, spacing), [marks, spacing]);
   // The dates in view that fit whole. The first names its month when it would be a bare day.
   const fits = (index: number, text: string) => {
     const at = x(index);
-    const half = textWidth(text, AXIS_FONT) / 2;
+    const half = textWidth(text, axisFont) / 2;
     return at - half >= plotLeft + 2 && at + half <= width - 2;
   };
   const dates = labels.filter((mark) => mark.index >= start && mark.index < end && fits(mark.index, mark.text));
@@ -641,8 +788,9 @@ export function CandleChart({
   }
   const middle = (low + high) / 2;
   const span = Math.max(high - low, middle * 0.02, 4);
-  const yMin = middle - span * 0.58;
-  const yMax = middle + span * 0.58;
+  const reach = wide ? WIDE_REACH : PHONE_REACH;
+  const yMin = middle - span * reach;
+  const yMax = middle + span * reach;
   const y = (cents: number) => priceTop + ((yMax - cents) / (yMax - yMin)) * (priceBottom - priceTop);
   const priceAt = (pixel: number) => yMax - ((pixel - priceTop) / (priceBottom - priceTop)) * (yMax - yMin);
   // Grid lines run the plot's whole height, over the bars of shares traded too.
@@ -651,9 +799,9 @@ export function CandleChart({
 
   let mostUnits = 1;
   for (let index = start; index < end; index += 1) mostUnits = Math.max(mostUnits, candles[index]!.units);
-  const volumeTop = plotBottom - plotHeight * VOLUME_SHARE;
+  const volumeTop = plotBottom - plotHeight * layout.volumeShare;
   const volumeY = (units: number) => plotBottom - (units / mostUnits) * (plotBottom - volumeTop);
-  const body = Math.max(Math.round(slot * 0.66), 1);
+  const body = Math.max(Math.round(slot * layout.bodyShare), 1);
 
   const focusIndex = focusStart === null ? -1 : candles.findIndex((candle) => candle.start === focusStart);
   const focused = focusIndex >= start && focusIndex < end ? focusIndex : null;
@@ -692,6 +840,7 @@ export function CandleChart({
   const legendWay = legendChange > 0 ? "up" : legendChange < 0 ? "down" : "flat";
   const legendTone = legendWay === "up" ? "text-term-buy-text" : legendWay === "down" ? "text-term-sell-text" : "text-ink-soft";
   const legendSign = legendWay === "up" ? "+" : legendWay === "down" ? "−" : "";
+  const legendMove = `${legendSign}${dollars(Math.abs(legendChange))} (${legendSign}${legendBase ? Math.abs((legendChange / legendBase) * 100).toFixed(2) : "0.00"}%)`;
   const legendBook = legendIndex === null ? null : (books[legendIndex] ?? null);
   const legendAverage = legendIndex === null ? null : (averages[legendIndex] ?? null);
   const legendRose = legendCandle ? legendCandle.closeCents >= legendCandle.openCents : true;
@@ -702,6 +851,7 @@ export function CandleChart({
   };
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    stopGlide();
     if (event.key === "+" || event.key === "=") {
       event.preventDefault();
       zoomBy(1.25);
@@ -733,83 +883,86 @@ export function CandleChart({
   };
 
   const reset = (event: MouseEvent<HTMLButtonElement>) => {
+    stopGlide();
     setPan(null);
     setZoomSlot(null);
     setFocus(null);
     setPointerY(null);
-    // The button goes once the chart is reset; a keyboard carries on from the chart.
-    if (event.detail === 0) plot?.focus();
+    // A wide screen's button goes once the chart is reset, so a keyboard carries on from the chart. A phone's stays.
+    if (wide && event.detail === 0) plot?.focus();
   };
 
   const zoneWords = zone === "America/New_York" ? "New York" : zone;
   const swatch = "inline-block shrink-0 rounded-full";
+  const volumeSwatch = cx("inline-block h-2.5 w-1.5 shrink-0 rounded-[1px]", legendRose ? "bg-term-buy/35" : "bg-term-sell/35");
+  const bookKey = (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cx(swatch, "h-0.5 w-3 bg-term-book")} />
+      Book value <span className="text-ink">{legendBook === null ? "–" : dollars(legendBook)}</span>
+    </span>
+  );
+  const averageKey = (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cx(swatch, "h-[1.5px] w-3 bg-ink-soft")} />
+      Avg (20) <span className="text-ink">{legendAverage === null ? "–" : dollars(Math.round(legendAverage))}</span>
+    </span>
+  );
+  const prices = legendCandle && (
+    <>
+      O <span className="text-ink">{dollars(legendCandle.openCents)}</span> H{" "}
+      <span className="text-ink">{dollars(legendCandle.highCents)}</span> L{" "}
+      <span className="text-ink">{dollars(legendCandle.lowCents)}</span> C{" "}
+      <span className="text-ink">{dollars(legendCandle.closeCents)}</span>
+    </>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-start justify-between gap-x-4 px-3 pt-1 lg:pt-2">
-        <div className="min-w-0" aria-hidden>
-          <p className="figure flex min-h-5 flex-wrap items-baseline gap-x-2.5 text-[0.8125rem] leading-5">
-            {legendCandle && (
-              <>
-                {focused !== null && <span className="text-ink-soft">{candleWhen(legendCandle.start, interval)}</span>}
-                <span className={legendTone}>{dollars(legendCandle.closeCents)}</span>
-                <span className={legendTone}>
-                  {legendSign}
-                  {dollars(Math.abs(legendChange))} ({legendSign}
-                  {legendBase ? Math.abs((legendChange / legendBase) * 100).toFixed(2) : "0.00"}%)
-                </span>
-                <span className="hidden text-ink-soft lg:inline">
-                  O <span className="text-ink">{dollars(legendCandle.openCents)}</span> H{" "}
-                  <span className="text-ink">{dollars(legendCandle.highCents)}</span> L{" "}
-                  <span className="text-ink">{dollars(legendCandle.lowCents)}</span> C{" "}
-                  <span className="text-ink">{dollars(legendCandle.closeCents)}</span>
-                </span>
-              </>
-            )}
-          </p>
-          {legendCandle && (showBook || showAverage || showVolume) && (
-            <p className="figure flex flex-wrap items-center gap-x-3 text-xs leading-5 text-ink-soft">
-              {showBook && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className={cx(swatch, "h-0.5 w-3 bg-term-book")} />
-                  Book value <span className="text-ink">{legendBook === null ? "–" : dollars(legendBook)}</span>
-                </span>
-              )}
-              {showAverage && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className={cx(swatch, "h-[1.5px] w-3 bg-ink-soft")} />
-                  Avg (20) <span className="text-ink">{legendAverage === null ? "–" : dollars(Math.round(legendAverage))}</span>
-                </span>
-              )}
-              {showVolume && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className={cx("inline-block h-2.5 w-1.5 shrink-0 rounded-[1px]", legendRose ? "bg-term-buy/35" : "bg-term-sell/35")}
-                  />
-                  Vol <span className="text-ink">{count(legendCandle.units)}</span> {legendCandle.units === 1 ? "share" : "shares"}
-                </span>
+      {wide && (
+        <div className="flex items-start justify-between gap-x-4 px-3 pt-2">
+          <div className="min-w-0" aria-hidden>
+            <p className="figure flex min-h-5 flex-wrap items-baseline gap-x-2.5 text-[0.8125rem] leading-5">
+              {legendCandle && (
+                <>
+                  {focused !== null && <span className="text-ink-soft">{candleWhen(legendCandle.start, interval)}</span>}
+                  <span className={legendTone}>{dollars(legendCandle.closeCents)}</span>
+                  <span className={legendTone}>{legendMove}</span>
+                  <span className="text-ink-soft">{prices}</span>
+                </>
               )}
             </p>
+            {legendCandle && (showBook || showAverage || showVolume) && (
+              <p className="figure flex flex-wrap items-center gap-x-3 text-xs leading-5 text-ink-soft">
+                {showBook && bookKey}
+                {showAverage && averageKey}
+                {showVolume && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={volumeSwatch} />
+                    Vol <span className="text-ink">{count(legendCandle.units)}</span> {legendCandle.units === 1 ? "share" : "shares"}
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
+          {style !== "line" && n > 0 && (
+            <ul className="flex shrink-0 items-center gap-3 pt-0.5 text-xs text-ink-soft" aria-label="Key">
+              <li className="flex items-center gap-1.5">
+                <span
+                  className={cx(
+                    "inline-block h-2.5 w-2 rounded-[1px]",
+                    style === "hollow" ? "border-[1.5px] border-term-buy" : "bg-term-buy",
+                  )}
+                  aria-hidden
+                />{" "}
+                Rose
+              </li>
+              <li className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2 rounded-[1px] bg-term-sell" aria-hidden /> Fell
+              </li>
+            </ul>
           )}
         </div>
-        {style !== "line" && n > 0 && (
-          <ul className="hidden shrink-0 items-center gap-3 pt-0.5 text-xs text-ink-soft lg:flex" aria-label="Key">
-            <li className="flex items-center gap-1.5">
-              <span
-                className={cx(
-                  "inline-block h-2.5 w-2 rounded-[1px]",
-                  style === "hollow" ? "border-[1.5px] border-term-buy" : "bg-term-buy",
-                )}
-                aria-hidden
-              />{" "}
-              Rose
-            </li>
-            <li className="flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2 rounded-[1px] bg-term-sell" aria-hidden /> Fell
-            </li>
-          </ul>
-        )}
-      </div>
+      )}
 
       <div className="relative min-h-[15rem] flex-1">
         <div
@@ -831,6 +984,9 @@ export function CandleChart({
           onBlur={() => keyboard && setFocus(null)}
           onPointerDown={(event) => {
             if (event.pointerType === "mouse" && event.button !== 0) return;
+            // A touch stops a glide where it is, and is not taken for a tap.
+            const caught = glide.current !== 0;
+            stopGlide();
             const at = point(event);
             pointers.current.set(event.pointerId, at);
             if (event.pointerType !== "touch") event.currentTarget.setPointerCapture(event.pointerId);
@@ -841,7 +997,7 @@ export function CandleChart({
               setFocus(null);
               setPointerY(null);
             } else {
-              gesture.current = { kind: "drag", x: at.x, right, moved: false };
+              gesture.current = { kind: "drag", x: at.x, right, moved: false, trail: [{ x: at.x, at: event.timeStamp }], caught };
             }
           }}
           onPointerMove={(event) => {
@@ -855,6 +1011,8 @@ export function CandleChart({
               return;
             }
             if (current?.kind === "drag" && held) {
+              current.trail.push({ x: at.x, at: event.timeStamp });
+              while (current.trail.length > 2 && current.trail[0]!.at < event.timeStamp - GLIDE.measureMs) current.trail.shift();
               if (Math.abs(at.x - current.x) > 4) current.moved = true;
               if (current.moved) setRight(current.right - Math.round((at.x - current.x) / slot));
             }
@@ -868,13 +1026,30 @@ export function CandleChart({
             const current = gesture.current;
             pointers.current.delete(event.pointerId);
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-            if (current?.kind === "drag" && !current.moved && event.pointerType === "touch" && n > 0) {
+            if (current?.kind === "drag" && !current.moved && !current.caught && event.pointerType === "touch" && n > 0) {
               // A tap shows the candle under it, and a second tap on it hides it again.
               const at = point(event);
               const index = indexAt(at.x);
               setKeyboard(false);
               setFocus(index === focused ? null : index);
               setPointerY(index === focused ? null : inPlot(at.y));
+            }
+            // A finger (or a pen) that lifts while moving fast enough sets the chart gliding on; a mouse does not.
+            if (
+              current?.kind === "drag" &&
+              current.moved &&
+              event.pointerType !== "mouse" &&
+              pointers.current.size === 0 &&
+              !lessMotion()
+            ) {
+              const at = point(event);
+              const recent = [...current.trail, { x: at.x, at: event.timeStamp }].filter(
+                (sample) => sample.at >= event.timeStamp - GLIDE.measureMs,
+              );
+              const first = recent[0];
+              const took = first ? event.timeStamp - first.at : 0;
+              const speed = first && took > 0 ? (at.x - first.x) / took : 0;
+              if (Math.abs(speed) >= GLIDE.least) startGlide(current.right, at.x - current.x, speed, slot);
             }
             if (pointers.current.size === 0) gesture.current = null;
           }}
@@ -898,23 +1073,24 @@ export function CandleChart({
                 </clipPath>
               </defs>
 
-              {/* faint grid lines, and the prices at the right */}
+              {/* faint grid lines, and the prices at the right. One too near the plot's top or bottom for its price is
+                  left out, so no unlabelled line sits on the base of the bars of shares traded. One under the tag
+                  keeps its line, as on an exchange's phone chart. */}
               {gridPrices.map((tick) => {
                 const lineY = Math.round(y(tick)) + 0.5;
-                if (lineY < plotTop || lineY > plotBottom) return null;
+                if (lineY < layout.gridTop || lineY < plotTop + 7 || lineY > plotBottom - 7) return null;
                 const underTag = tagTop !== null && lineY > tagTop - 6 && lineY < tagTop + TAG_HEIGHT + 6;
-                const atEdge = lineY < plotTop + 7 || lineY > plotBottom - 7;
                 return (
                   <g key={tick}>
-                    <line x1={plotLeft} x2={plotRight} y1={lineY} y2={lineY} stroke="var(--color-term-line)" strokeWidth={1} />
-                    {!underTag && !atEdge && (
+                    <line x1={plotLeft} x2={gridRight} y1={lineY} y2={lineY} stroke="var(--color-term-line)" strokeWidth={1} />
+                    {!underTag && (
                       <text
-                        x={width - 6}
+                        x={wide ? width - 6 : figuresRight}
                         y={lineY}
                         dy="0.35em"
                         textAnchor="end"
                         className="figure"
-                        fontSize={AXIS_FONT}
+                        fontSize={axisFont}
                         fill="var(--color-ink-faint)"
                       >
                         {dollars(tick)}
@@ -1015,17 +1191,21 @@ export function CandleChart({
                 <>
                   <line
                     x1={plotLeft}
-                    x2={plotRight + 2}
+                    x2={wide ? plotRight + 2 : plotRight}
                     y1={lastY}
                     y2={lastY}
                     stroke="var(--color-ink-faint)"
-                    strokeDasharray="3 3"
+                    strokeOpacity={wide ? 1 : 0.42}
+                    strokeDasharray={wide ? "3 3" : "4 4"}
                     strokeWidth={1}
                   />
                   <LastPriceTag
-                    left={Math.round(plotRight) + 2}
+                    left={tagLeft}
                     top={tagTop}
-                    right={width - 1}
+                    right={tagRight}
+                    figuresRight={figuresRight}
+                    faint={!wide}
+                    fontSize={axisFont}
                     price={dollars(lastPriceCents)}
                     interval={interval}
                   />
@@ -1040,7 +1220,7 @@ export function CandleChart({
                   y={plotBottom + 16}
                   textAnchor="middle"
                   className="figure"
-                  fontSize={AXIS_FONT}
+                  fontSize={axisFont}
                   fill="var(--color-ink-faint)"
                 >
                   {mark.text}
@@ -1071,20 +1251,20 @@ export function CandleChart({
                         strokeWidth={1}
                       />
                       <rect
-                        x={Math.round(plotRight) + 2}
+                        x={tagLeft}
                         y={clamp(pointerY - 10, plotTop, plotBottom - 20)}
-                        width={width - 1 - (Math.round(plotRight) + 2)}
+                        width={Math.max(tagRight - tagLeft, 0)}
                         height={20}
                         rx={4}
                         fill="var(--color-term-raised)"
                       />
                       <text
-                        x={width - 7}
+                        x={figuresRight}
                         y={clamp(pointerY - 10, plotTop, plotBottom - 20) + 10}
                         dy="0.35em"
                         textAnchor="end"
                         className="figure"
-                        fontSize={AXIS_FONT}
+                        fontSize={axisFont}
                         fill="var(--color-ink)"
                       >
                         {dollars(priceAt(pointerY))}
@@ -1121,71 +1301,165 @@ export function CandleChart({
               : ""}
           </p>
         </div>
-        {/* Shown once the member pans or zooms: a small round button, with a target 44px across. */}
-        {changed && (
+
+        {/* A phone's legend floats over the top of the plot: one line at rest, as on an exchange's phone chart; a tap on
+            a candle adds its time and prices, and the book value and the average add their keys. */}
+        {!wide && legendCandle && (
+          <div className="pointer-events-none absolute top-5 left-2 max-w-[calc(100%-4.5rem)] text-[0.6875rem] leading-5" aria-hidden>
+            <p className="figure flex flex-wrap items-baseline gap-x-2.5">
+              {focused !== null && <span className="text-ink-soft">{candleWhen(legendCandle.start, interval)}</span>}
+              <span className={legendTone}>{dollars(legendCandle.closeCents)}</span>
+              <span className={legendTone}>{legendMove}</span>
+              {showVolume && (
+                <span className="inline-flex items-center gap-1 self-center text-ink-faint">
+                  <span className={volumeSwatch} />
+                  Vol {count(legendCandle.units)}
+                </span>
+              )}
+            </p>
+            {(focused !== null || showBook || showAverage) && (
+              <p className="figure flex flex-wrap items-center gap-x-3 text-ink-soft">
+                {focused !== null && <span>{prices}</span>}
+                {showBook && bookKey}
+                {showAverage && averageKey}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* A phone's chart always shows a button to reset it at the bottom of the plot, as on an exchange's phone chart,
+            with quieter zoom out and zoom in either side, so a pinch and a drag each have a one-finger way round them.
+            Each target is 44px across; they meet without overlapping (PlotButton). */}
+        {!wide && n > 0 && (
+          <div
+            className="pointer-events-none absolute inset-x-0 flex items-center justify-center gap-2.5"
+            style={{ bottom: layout.axisHeight + 12 }}
+          >
+            <PlotButton label="Zoom out" onClick={() => zoomBy(1 / 1.4)} available={canZoomOut} side="left">
+              <Minus className="size-3.5" aria-hidden />
+            </PlotButton>
+            <PlotButton label="Reset the chart" onClick={reset} side="middle">
+              <RotateCcw className="size-[0.8125rem]" aria-hidden />
+            </PlotButton>
+            <PlotButton label="Zoom in" onClick={() => zoomBy(1.4)} available={canZoomIn} side="right">
+              <Plus className="size-3.5" aria-hidden />
+            </PlotButton>
+          </div>
+        )}
+
+        {/* A wide screen's reset shows once the member pans or zooms: a small round button, with a target 44px across. */}
+        {wide && changed && (
           <button
             type="button"
             onClick={reset}
             aria-label="Reset the chart"
             title="Reset the chart"
             className="absolute left-1/2 grid size-8 -translate-x-1/2 cursor-pointer place-items-center rounded-full bg-term-raised text-ink-soft shadow-md shadow-black/40 after:absolute after:-inset-1.5 after:rounded-full hover:text-ink"
-            style={{ bottom: X_AXIS_HEIGHT + 6 }}
+            style={{ bottom: layout.axisHeight + 6 }}
           >
             <RotateCcw className="size-4" aria-hidden />
           </button>
         )}
       </div>
 
-      <p className="px-3 pt-0.5 pb-2 text-xs text-ink-faint lg:hidden">
-        Practice trades, {zoneWords} time. Spans with no trades are left out.
-      </p>
-      <div className="hidden items-center justify-between gap-x-4 border-t border-term-line px-3 py-1.5 text-xs text-ink-faint lg:flex">
-        <p>
-          Practice trades on sample data, in {zoneWords} time. {meta.empty} with no trades are left out.
-          {showBook && " Book value is the estimate from the horse’s books."}
-        </p>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            className="cursor-pointer rounded p-1 text-ink-soft hover:bg-term-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-            onClick={() => zoomBy(1 / 1.4)}
-            disabled={n === 0 || slot <= MIN_SLOT}
-            aria-label="Show more candles"
-            title="Show more candles"
-          >
-            <Minus className="size-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            className="cursor-pointer rounded p-1 text-ink-soft hover:bg-term-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-            onClick={() => zoomBy(1.4)}
-            disabled={n === 0 || slot >= MAX_SLOT}
-            aria-label="Show fewer, wider candles"
-            title="Show fewer, wider candles"
-          >
-            <Plus className="size-4" aria-hidden />
-          </button>
+      {wide ? (
+        <div className="flex items-center justify-between gap-x-4 border-t border-term-line px-3 py-1.5 text-xs text-ink-faint">
+          <p>
+            Practice trades on sample data, in {zoneWords} time. {meta.empty} with no trades are left out.
+            {showBook && " Book value is the estimate from the horse’s books."}
+          </p>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              className="cursor-pointer rounded p-1 text-ink-soft hover:bg-term-raised hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+              onClick={() => canZoomOut && zoomBy(1 / 1.4)}
+              aria-disabled={!canZoomOut || undefined}
+              aria-label="Show more candles"
+              title="Show more candles"
+            >
+              <Minus className="size-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="cursor-pointer rounded p-1 text-ink-soft hover:bg-term-raised hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+              onClick={() => canZoomIn && zoomBy(1.4)}
+              aria-disabled={!canZoomIn || undefined}
+              aria-label="Show fewer, wider candles"
+              title="Show fewer, wider candles"
+            >
+              <Plus className="size-4" aria-hidden />
+            </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className="px-3 pb-1 text-xs leading-4 text-ink-faint">Practice trades, {zoneWords} time. Spans with no trades are left out.</p>
+      )}
     </div>
+  );
+}
+
+/**
+ * A button at the bottom of a phone's plot. The one in the middle is a 24px
+ * square a shade lighter than the chart; the ones either side are bare 20px
+ * glyphs that take a fill under a finger or the pointer. Their middles are
+ * 32px apart, and each target is 44px across: the middle one's around it,
+ * the side ones' reaching outwards, so the three meet without overlapping.
+ * A side button at the end of the zoom is unavailable rather than disabled,
+ * so it keeps a keyboard's focus.
+ */
+function PlotButton({
+  label,
+  onClick,
+  available = true,
+  side,
+  children,
+}: {
+  label: string;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  available?: boolean;
+  side: "left" | "middle" | "right";
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-disabled={!available || undefined}
+      onClick={(event) => available && onClick(event)}
+      className={cx(
+        "press pointer-events-auto relative grid cursor-pointer place-items-center rounded-md text-ink-faint after:absolute hover:bg-term-raised hover:text-ink active:bg-term-raised aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent",
+        side === "middle"
+          ? "size-6 bg-term-panel after:-inset-2.5"
+          : cx("size-5 after:-inset-y-3", side === "left" ? "after:right-0 after:-left-6" : "after:-right-6 after:left-0"),
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
 /**
  * The tag on the price axis: the last price and, under it, the time left in
  * the current candle. It ticks each second on its own, so the chart around it
- * does not redraw.
+ * does not redraw. On a phone it runs off the screen's edge, its border as
+ * faint as the dashed line that leads to it.
  */
 function LastPriceTag({
   left,
   top,
   right,
+  figuresRight,
+  faint,
+  fontSize,
   price,
   interval,
 }: {
   left: number;
   top: number;
   right: number;
+  figuresRight: number;
+  faint: boolean;
+  fontSize: number;
   price: string;
   interval: CandleInterval;
 }) {
@@ -1200,23 +1474,42 @@ function LastPriceTag({
     timer = window.setTimeout(tick, 1_010 - (Date.now() % 1_000));
     return () => window.clearTimeout(timer);
   }, []);
-  const textX = right - 6;
+  const middle = top + TAG_HEIGHT / 2;
   return (
     <g>
       <rect
         x={left + 0.5}
         y={top + 0.5}
-        width={right - left - 1}
+        width={Math.max(right - left - 1, 0)}
         height={TAG_HEIGHT - 1}
         rx={4}
         fill={SURFACE}
         stroke="var(--color-ink-faint)"
+        strokeOpacity={faint ? 0.42 : 1}
         strokeWidth={1}
       />
-      <text x={textX} y={top + 11} dy="0.35em" textAnchor="end" className="figure" fontSize={AXIS_FONT} fill="var(--color-ink)">
+      <text
+        x={figuresRight}
+        y={middle - 8}
+        dy="0.35em"
+        textAnchor="end"
+        className="figure"
+        fontSize={fontSize}
+        fontWeight={faint ? 500 : undefined}
+        fill="var(--color-ink)"
+      >
         {price}
       </text>
-      <text x={textX} y={top + 24} dy="0.35em" textAnchor="end" className="figure" fontSize={AXIS_FONT} fill="var(--color-ink)">
+      <text
+        x={figuresRight}
+        y={middle + 8}
+        dy="0.35em"
+        textAnchor="end"
+        className="figure"
+        fontSize={fontSize}
+        fontWeight={faint ? 500 : undefined}
+        fill="var(--color-ink)"
+      >
         {countdownText(spanEnd(interval, now) - now, interval)}
       </text>
     </g>

@@ -107,7 +107,7 @@ function CancelAll({ orderIds, cancels, size }: { orderIds: readonly string[]; c
   }, [cancels.confirming]);
 
   const button = cx(
-    "cursor-pointer font-semibold disabled:cursor-not-allowed disabled:opacity-50",
+    "press cursor-pointer font-semibold disabled:cursor-not-allowed disabled:opacity-50",
     size === "large" ? "h-10 rounded-lg px-3.5 text-sm" : "min-h-6 rounded px-2 text-xs",
   );
   if (!cancels.confirming) {
@@ -160,7 +160,7 @@ function SignInLine({ what, className }: { what: "orders" | "shares"; className?
     <p className={cx("text-ink-soft", className)}>
       <Link
         to={withNext("/login", location.pathname + location.search)}
-        className="font-semibold text-turf underline underline-offset-2 hover:text-turf-deep"
+        className="font-semibold text-turf underline underline-offset-2 hover:text-turf-deep active:opacity-70"
       >
         Sign in
       </Link>{" "}
@@ -221,7 +221,10 @@ export function OrderCard({
           <span className={cx("font-semibold", buy ? "text-term-buy-text" : "text-term-sell-text")}>{buy ? "Buy" : "Sell"}</span>
           <span className="text-ink-soft">{ORDER_TYPES[order.type]}</span>
           {showHorse && (
-            <Link to={`/horses/${order.horseSlug}/trade`} className="min-w-0 font-semibold text-ink underline-offset-2 hover:underline">
+            <Link
+              to={`/horses/${order.horseSlug}/trade`}
+              className="press min-w-0 font-semibold text-ink underline-offset-2 hover:underline active:opacity-70"
+            >
               {marketTicker(order.horseSlug)} <span className="font-normal text-ink-soft">{order.horseName}</span>
             </Link>
           )}
@@ -232,7 +235,7 @@ export function OrderCard({
             onClick={onCancel}
             disabled={cancelling}
             aria-label={cancelLabel(order, showHorse)}
-            className="h-9 shrink-0 cursor-pointer rounded-lg bg-term-raised px-3.5 text-sm font-semibold text-ink hover:bg-term-line disabled:cursor-not-allowed disabled:opacity-60"
+            className="press h-9 shrink-0 cursor-pointer rounded-lg bg-term-raised px-3.5 text-sm font-semibold text-ink hover:bg-term-line disabled:cursor-not-allowed disabled:opacity-60"
           >
             {cancelling ? "Cancelling…" : "Cancel"}
           </button>
@@ -302,7 +305,10 @@ export function OpenOrdersPanel({ market, horseName }: { market: MarketDto; hors
         </>
       )}
       <p className="border-t border-term-line py-1">
-        <Link to="/orders" className="inline-flex min-h-10 items-center gap-1 text-[0.9375rem] font-semibold text-ink hover:underline">
+        <Link
+          to="/orders"
+          className="press inline-flex min-h-10 items-center gap-1 text-[0.9375rem] font-semibold text-ink hover:underline"
+        >
           See all your orders
           <ChevronRight className="size-4 text-ink-soft" aria-hidden />
         </Link>

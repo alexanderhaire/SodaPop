@@ -61,13 +61,15 @@ import { placedAt } from "./Orders.tsx";
 
 /**
  * How far the top of the floating bar sits above the bottom of the screen, as
- * a CSS length: its gap from the edge (at least the phone's home bar) plus its
- * height. Anything pinned above the bar, such as Buy and Sell, sits on this.
+ * a CSS length: its gap from the edge (21px, as on the reference screenshots,
+ * or the phone's home bar if that is more) plus its height (62px, its
+ * hairline included). Anything pinned above the bar, such as Buy and Sell,
+ * sits on this.
  */
-export const NAV_TOP = "calc(max(1rem, env(safe-area-inset-bottom)) + 3.625rem)";
+export const NAV_TOP = "calc(max(1.3125rem, env(safe-area-inset-bottom)) + 3.875rem)";
 
 /** Bottom padding for a page under the floating bar, so its last lines scroll clear of it. */
-export const NAV_CLEARANCE = "pb-[calc(max(1rem,env(safe-area-inset-bottom))_+_3.625rem_+_1.5rem)]";
+export const NAV_CLEARANCE = "pb-[calc(max(1.3125rem,env(safe-area-inset-bottom))_+_3.875rem_+_1.5rem)]";
 
 /** The markets, as the trading screen and the list of markets share them. */
 function useMarkets(enabled = true) {
@@ -79,8 +81,16 @@ function useMarkets(enabled = true) {
   });
 }
 
+/** A whole row gives a little under a finger, less than a button so its edges barely move, and darkens. */
+const ROW_PRESS = "press [--press-scale:0.985] active:bg-term-raised/70";
+
+/**
+ * A round button in the bar along the top: 36px across, as on the reference,
+ * with a rim lit along its top and bottom edges. Its ::before reaches 4px
+ * further out, so the target a finger finds is 44px.
+ */
 const ROUND_BUTTON =
-  "press relative grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-term-raised bg-linear-to-b from-ink/6 to-ink/2 text-ink ring-1 ring-term-line ring-inset inset-shadow-2xs inset-shadow-ink/10 hover:bg-term-line";
+  "press relative grid size-9 shrink-0 cursor-pointer place-items-center rounded-full bg-term-line text-ink shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-ink)_16%,transparent),inset_0_-1px_0_color-mix(in_srgb,var(--color-ink)_9%,transparent)] before:absolute before:-inset-1 before:rounded-full hover:bg-rule";
 
 // --- the change over 24 hours, on a small pill ------------------------------------------------------
 
@@ -192,7 +202,10 @@ export function MarketList({
                 to={`/horses/${market.slug}/trade`}
                 aria-current={current ? "page" : undefined}
                 onClick={onNavigate}
-                className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pr-2 pl-4 -outline-offset-2 hover:bg-term-raised/40"
+                className={cx(
+                  "flex min-w-0 flex-1 items-center gap-3 py-2.5 pr-2 pl-4 -outline-offset-2 hover:bg-term-raised/40",
+                  ROW_PRESS,
+                )}
               >
                 <Initial name={market.horseName} />
                 <span className="min-w-0 flex-1">
@@ -293,7 +306,10 @@ function MarketSheet({ open, onClose, currentSlug }: { open: boolean; onClose: (
 
 // --- the menu ------------------------------------------------------------------------------------------
 
-const MENU_ROW = "flex h-12 w-full cursor-pointer items-center gap-3 px-4 text-left text-[0.9375rem] font-semibold -outline-offset-2";
+const MENU_ROW = cx(
+  "flex h-12 w-full cursor-pointer items-center gap-3 px-4 text-left text-[0.9375rem] font-semibold -outline-offset-2",
+  ROW_PRESS,
+);
 
 function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { ready, user } = useSession();
@@ -384,7 +400,10 @@ function HelpTopic({ title, children }: { title: string; children: ReactNode }) 
 }
 
 function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () => void; horseLink?: string | undefined }) {
-  const linkClass = "flex min-h-11 items-center justify-between gap-3 text-[0.9375rem] font-semibold text-ink hover:underline";
+  const linkClass = cx(
+    "-mx-4 flex min-h-11 items-center justify-between gap-3 px-4 text-[0.9375rem] font-semibold text-ink hover:underline",
+    ROW_PRESS,
+  );
   return (
     <Sheet open={open} onClose={onClose} title="How this market works">
       <div className="space-y-4 px-4 py-4">
@@ -592,7 +611,7 @@ function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => 
         <Link
           to={withNext("/login", location.pathname + location.search)}
           onClick={onClose}
-          className="font-semibold text-ink underline underline-offset-2"
+          className="font-semibold text-ink underline underline-offset-2 active:opacity-70"
         >
           Sign in
         </Link>{" "}
@@ -613,7 +632,7 @@ function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => 
               <Link
                 to={`/horses/${order.horseSlug}/trade`}
                 onClick={onClose}
-                className="flex items-start gap-3 px-4 py-3 -outline-offset-2 hover:bg-term-raised/40"
+                className={cx("flex items-start gap-3 px-4 py-3 -outline-offset-2 hover:bg-term-raised/40", ROW_PRESS)}
               >
                 <Initial name={order.horseName} className="mt-0.5" />
                 <span className="min-w-0 flex-1">
@@ -651,7 +670,10 @@ function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => 
           <Link
             to="/orders"
             onClick={onClose}
-            className="flex min-h-12 items-center justify-between gap-3 px-4 text-[0.9375rem] font-semibold text-ink -outline-offset-2 hover:bg-term-raised/40"
+            className={cx(
+              "flex min-h-12 items-center justify-between gap-3 px-4 text-[0.9375rem] font-semibold text-ink -outline-offset-2 hover:bg-term-raised/40",
+              ROW_PRESS,
+            )}
           >
             See all your orders
             <ChevronRight className="size-4 text-ink-soft" aria-hidden />
@@ -669,7 +691,7 @@ function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => 
 type SheetName = "menu" | "markets" | "help" | "alerts";
 
 /**
- * The bar along the top of a phone screen, about 56px tall: the menu at the
+ * The bar along the top of a phone screen, 60px tall: the menu at the
  * left; in the middle the market on screen with its change over 24 hours,
  * which opens the list of markets (or, without a market, the page's title);
  * help and notifications at the right. The page makes it stick to the top.
@@ -693,10 +715,10 @@ export function PhoneTopBar({
 
   return (
     <>
-      <header className="grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-term-bg px-4 max-[389px]:gap-1.5 max-[389px]:px-3">
+      <header className="grid h-15 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-term-bg px-4 max-[389px]:gap-1.5 max-[389px]:px-3">
         <div className="flex">
           <button type="button" aria-label="Menu" aria-haspopup="dialog" onClick={() => setSheet("menu")} className={ROUND_BUTTON}>
-            <Menu className="size-5" aria-hidden />
+            <Menu className="size-[1.125rem]" aria-hidden />
           </button>
         </div>
         <div className="flex min-w-0 justify-center">
@@ -705,12 +727,16 @@ export function PhoneTopBar({
               type="button"
               aria-haspopup="dialog"
               onClick={() => setSheet("markets")}
-              className="press relative flex h-10 min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 hover:bg-term-raised max-[389px]:gap-1 max-[389px]:px-1"
+              className="press relative flex h-9 min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 before:absolute before:inset-x-0 before:-inset-y-1 before:rounded-full hover:bg-term-raised max-[389px]:gap-1 max-[389px]:px-1"
             >
-              {/* The name comes from the text inside, so it holds the ticker the button shows; the pill reads its change in words.
-                  The space keeps the ticker and the change apart in that text. */}
-              <span className="sr-only">Markets. Now showing {market.horseName}, </span>
-              <span className="truncate text-[0.9375rem] font-semibold text-ink">{ticker}</span> <ChangePill stats={market.stats} />
+              {/* The name comes from the text inside and starts with what the button shows: the ticker (14px, as on the
+                  reference, where its capitals stand 10px tall), then the change in words (the pill reads it so; its
+                  figures are 10px here, as on the reference, and 12px in the list of markets), then the horse and where
+                  the button leads. */}
+              <span className="truncate text-sm font-semibold text-ink">{ticker}</span>
+              <span className="sr-only">, </span>
+              <ChangePill stats={market.stats} className="text-[0.625rem]!" />
+              <span className="sr-only">, {market.horseName}. Markets</span>
               <ChevronDown className="size-4 shrink-0 text-ink" strokeWidth={2.5} aria-hidden />
             </button>
           ) : title ? (
@@ -727,7 +753,7 @@ export function PhoneTopBar({
             onClick={() => setSheet("help")}
             className={ROUND_BUTTON}
           >
-            <CircleHelp className="size-[1.125rem]" aria-hidden />
+            <CircleHelp className="size-[0.9375rem]" strokeWidth={2.25} aria-hidden />
           </button>
           <button
             type="button"
@@ -736,9 +762,9 @@ export function PhoneTopBar({
             onClick={() => setSheet("alerts")}
             className={ROUND_BUTTON}
           >
-            <Bell className="size-[1.125rem]" aria-hidden />
+            <Bell className="size-[0.9375rem]" strokeWidth={2.25} aria-hidden />
             {unseen > 0 && (
-              <span className="absolute top-2.5 right-2.5 size-1.5 rounded-full bg-term-sell-text ring-2 ring-term-line" aria-hidden />
+              <span className="absolute top-2.5 right-2.5 size-1 rounded-full bg-term-sell-text ring-[1.5px] ring-term-line" aria-hidden />
             )}
           </button>
         </div>
@@ -757,9 +783,15 @@ type NavItem = "markets" | "trade" | "portfolio" | "history";
 
 /**
  * Markets, Trade, Portfolio and History, on a bar floating over the bottom
- * of a phone screen while the page scrolls under it. Trade goes back to the
- * market opened last. Hidden on a wide screen; pages pad their bottom with
- * NAV_CLEARANCE to clear it.
+ * of a phone screen while the page scrolls under it. The bar is glass, as on
+ * the reference: a grey between term-line and ink at 65%, which over the
+ * page's black reads as the reference's grey, lets about a third of what
+ * scrolls under it show through, a little more vivid and blurred only 4px,
+ * so rows passing under stay readable as soft shapes. Over the brightest
+ * thing that can pass under it (a green order button on a short phone) its
+ * labels keep better than 4.5:1. Trade goes back to the market opened last.
+ * Hidden on a wide screen; pages pad their bottom with NAV_CLEARANCE to clear
+ * it.
  */
 export function BottomNav({ active }: { active: NavItem }) {
   const location = useLocation();
@@ -781,8 +813,10 @@ export function BottomNav({ active }: { active: NavItem }) {
     { value: "history", to: "/orders", label: "History", icon: List },
   ];
   return (
-    <nav aria-label="Trading" className="fixed inset-x-5 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 lg:hidden">
-      <ul className="flex h-[3.625rem] rounded-full border border-ink/10 bg-term-line/80 px-2.5 py-0.75 shadow-[0_8px_24px_rgb(0_0_0/0.5)] inset-shadow-2xs inset-shadow-ink/10 backdrop-blur-md">
+    <nav aria-label="Trading" className="fixed inset-x-5 bottom-[max(1.3125rem,env(safe-area-inset-bottom))] z-30 lg:hidden">
+      {/* Solid where the blur cannot be drawn or the phone asks for less transparency: unblurred, text passing
+          under the bar would leave its labels at about 3:1. */}
+      <ul className="flex h-[3.875rem] rounded-full border border-ink/10 bg-[color-mix(in_srgb,var(--color-ink)_18%,var(--color-term-line))]/65 px-2.5 py-[3px] shadow-[0_8px_24px_rgb(0_0_0/0.45)] inset-shadow-2xs inset-shadow-ink/12 backdrop-blur-xs backdrop-saturate-150 [@media(prefers-reduced-transparency:reduce)]:bg-term-raised [@supports_not_((backdrop-filter:blur(0))_or_(-webkit-backdrop-filter:blur(0)))]:bg-term-raised">
         {items.map((item) => {
           const current = item.value === active;
           return (
@@ -791,12 +825,14 @@ export function BottomNav({ active }: { active: NavItem }) {
                 to={item.to}
                 aria-current={current ? "page" : undefined}
                 className={cx(
-                  "press flex flex-1 flex-col items-center justify-center gap-1 rounded-full text-[0.75rem] leading-none font-semibold text-ink",
-                  // The current item sits on a darker pill, its shadows drawing it a little wider than its share of the bar.
-                  current ? "bg-term-bg shadow-[6px_0_var(--color-term-bg),-6px_0_var(--color-term-bg)]" : "hover:bg-term-bg/40",
+                  "press relative isolate flex flex-1 flex-col items-center justify-center gap-1.5 rounded-full pt-1 text-[0.625rem] leading-3 font-semibold text-ink",
+                  // The current item sits on a darker pill, 5px inside the bar's edge, that reaches 6px past its quarter of the bar on
+                  // either side, as on the reference; the pill takes no taps, so each item's target stays its quarter.
+                  "before:pointer-events-none before:absolute before:inset-y-px before:-inset-x-1.5 before:-z-10 before:rounded-full",
+                  current ? "before:bg-term-bg/70" : "hover:before:bg-term-bg/30",
                 )}
               >
-                <item.icon className="size-6" aria-hidden />
+                <item.icon className="size-[1.375rem]" aria-hidden />
                 {item.label}
               </Link>
             </li>

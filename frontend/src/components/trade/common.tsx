@@ -4,7 +4,7 @@
  * horses a member watches, and the dark page they all sit on.
  */
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { MarketStatsDto } from "@sodapop/shared";
 import { usd2 } from "../../lib/format.ts";
@@ -42,12 +42,31 @@ export function useRemembered<T extends string>(key: string, allowed: readonly T
   return [value, remember];
 }
 
-/** The page is dark to its edges, overscroll included, while it is open. */
+/** The trading screens' page colour (styles.css, --color-term-bg), for the browser's own bars too. */
+const TERMINAL_THEME_COLOR = "#0a0b0d";
+/** How many trading pages are open, and the colour the rest of the site gives the browser's bars (index.html). */
+let terminalPages = 0;
+let siteThemeColor: string | null = null;
+
+/**
+ * The page is dark to its edges, overscroll included, while it is open, and
+ * so are the bars a phone's browser draws around it (theme-color). Leaving
+ * for the rest of the site gives them back their colour.
+ */
 export function useTerminalPage() {
   useEffect(() => {
     const root = document.documentElement;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (terminalPages === 0) siteThemeColor = meta?.content ?? null;
+    terminalPages += 1;
     root.classList.add("terminal-page");
-    return () => root.classList.remove("terminal-page");
+    if (meta) meta.content = TERMINAL_THEME_COLOR;
+    return () => {
+      terminalPages -= 1;
+      if (terminalPages > 0) return;
+      root.classList.remove("terminal-page");
+      if (meta && siteThemeColor !== null) meta.content = siteThemeColor;
+    };
   }, []);
 }
 
@@ -110,6 +129,51 @@ export function ChangePercent({ stats, className }: { stats: MarketStatsDto; cla
       {Math.abs(change.percent).toFixed(2)}%
     </span>
   );
+}
+
+// --- rows that glow when they change --------------------------------------------------------------
+
+/** A row's glow at its brightest: the buy colour, the sell colour, or the ink, faint. */
+const GLOW = {
+  up: "rgb(43 181 160 / 0.3)",
+  down: "rgb(201 74 82 / 0.38)",
+  none: "rgb(245 247 250 / 0.12)",
+} as const;
+
+/** How long a row glows after it changes. */
+const ROW_FLASH_MS = 600;
+
+/**
+ * Rows that changed since the last poll glow once, for 600ms, as an
+ * exchange's book and trades do: a level of the book whose amount changed or
+ * that just appeared, or a trade that just arrived. `rows` pairs each row's
+ * key with what it shows. The elements to light up inside `container` carry
+ * the key in `data-flash`, and `data-flash-tone` ("up", "down" or "none")
+ * picks the colour. The rows seen first do not glow, nor rows on a tab that
+ * is hidden, and nothing glows for a reader who asked for less motion. Each
+ * glow is one animation on the element, with no timer to clear and no state
+ * to set.
+ */
+export function useRowFlash(container: RefObject<HTMLElement | null>, rows: readonly (readonly [key: string, shows: string | number])[]) {
+  const seen = useRef<ReadonlyMap<string, string | number> | null>(null);
+  const signature = rows.map(([key, shows]) => `${key}=${shows}`).join("|");
+  useEffect(() => {
+    const now = new Map(rows);
+    const before = seen.current;
+    seen.current = now;
+    const box = container.current;
+    // A table on a hidden tab has no boxes on screen.
+    if (!before || !box || box.getClientRects().length === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const [key, shows] of now) {
+      if (before.get(key) === shows) continue;
+      for (const element of box.querySelectorAll<HTMLElement>(`[data-flash="${CSS.escape(key)}"]`)) {
+        const tone = element.dataset.flashTone;
+        const glow = tone === "up" || tone === "down" ? GLOW[tone] : GLOW.none;
+        element.animate([{ backgroundColor: glow }, { backgroundColor: "transparent" }], { duration: ROW_FLASH_MS, easing: "ease-out" });
+      }
+    }
+    // Runs when what the rows show changes, not each time the screen draws.
+  }, [signature, container]);
 }
 
 // --- the horses a member watches ------------------------------------------------------------------

@@ -30,12 +30,19 @@ const PLACEMENT: Record<SheetPlacement, string> = {
   left: "m-0 mr-auto h-dvh max-h-none w-[min(21rem,88vw)] max-w-none rounded-r-2xl",
 };
 
+/** Whether the reader asked for less motion, in which case sheets appear and go at once. */
+const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Longer than the slide out (styles.css), in case its end is never reported. */
+const CLOSE_FALLBACK_MS = 320;
+
 /**
  * A modal sheet on the browser's own <dialog>: focus stays inside it, Escape
- * or a tap outside closes it, and the page behind keeps still. It slides in
- * (styles.css, .sheet), and on a phone a sheet from the bottom can be pulled
- * down by its top bar to close. Render it inside the `.terminal` element so
- * it takes the dark colours.
+ * or a tap outside closes it, and the page behind keeps still. It slides in,
+ * and out again the way it came (styles.css, .slide-sheet), and on a phone a sheet
+ * from the bottom, or one that fills the screen, can be pulled down by its top
+ * bar to close. Render it inside the `.terminal` element so it takes the dark
+ * colours.
  */
 export function Sheet({
   open,
@@ -54,24 +61,66 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // What the sheet holds stays while it slides out, and goes once it has.
+  const [shown, setShown] = useState(open);
+  const visible = open || shown;
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
+    if (open) {
+      setShown(true);
+      // Opened again while sliding out: it turns back from where it is.
+      delete dialog.dataset.closing;
+      dialog.style.transition = "";
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
+    if (!dialog.open) {
+      delete dialog.dataset.closing;
+      setShown(false);
+      return;
+    }
+    let done = false;
+    let timer = 0;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      dialog.removeEventListener("transitionend", onEnd);
+      window.clearTimeout(timer);
+      dialog.close();
+      delete dialog.dataset.closing;
+      dialog.style.transition = "";
+      dialog.style.translate = "";
+      setShown(false);
+    };
+    const onEnd = (event: TransitionEvent) => {
+      if (event.target === dialog && event.propertyName === "translate") finish();
+    };
+    if (lessMotion()) {
+      finish();
+      return;
+    }
+    // It slides out the way it came, then closes (styles.css, .slide-sheet[data-closing]).
+    dialog.dataset.closing = "";
+    dialog.addEventListener("transitionend", onEnd);
+    timer = window.setTimeout(finish, CLOSE_FALLBACK_MS);
+    return () => {
+      dialog.removeEventListener("transitionend", onEnd);
+      window.clearTimeout(timer);
+    };
   }, [open]);
   // The page behind does not scroll while the sheet is open.
   useEffect(() => {
-    if (!open) return;
+    if (!visible) return;
     const root = document.documentElement;
     const before = root.style.overflow;
     root.style.overflow = "hidden";
     return () => {
       root.style.overflow = before;
     };
-  }, [open]);
+  }, [visible]);
 
-  // Pulling a bottom sheet down by its top bar closes it, as on a phone. The Close button, Escape and a tap outside do the same.
+  // Pulling a sheet down by its top bar closes it, as on a phone. The Close button, Escape and a tap outside do the same.
   const pull = useRef<{ from: number; moved: number; at: number } | null>(null);
   const letGo = () => {
     const dialog = ref.current;
@@ -80,7 +129,7 @@ export function Sheet({
     dialog.style.translate = "";
   };
   const onGrab = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (placement !== "bottom" || event.pointerType === "mouse" || window.matchMedia("(min-width: 640px)").matches) return;
+    if (placement === "left" || event.pointerType === "mouse" || window.matchMedia("(min-width: 640px)").matches) return;
     if ((event.target as HTMLElement).closest("button")) return;
     pull.current = { from: event.clientY, moved: 0, at: event.timeStamp };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -96,9 +145,19 @@ export function Sheet({
     const pulled = pull.current;
     pull.current = null;
     if (!pulled) return;
-    letGo();
+    const dialog = ref.current;
     const speed = pulled.moved / Math.max(event.timeStamp - pulled.at, 1);
-    if (pulled.moved > 96 || (pulled.moved > 24 && speed > 0.5)) onClose();
+    const closing = pulled.moved > 96 || (pulled.moved > 24 && speed > 0.5);
+    if (closing && dialog && !lessMotion()) {
+      // Let go far or fast enough, it carries on down from where the finger left it, without slowing first.
+      dialog.dataset.closing = "";
+      dialog.style.transition = "translate 200ms cubic-bezier(0.2, 0.6, 0.4, 1)";
+      dialog.style.translate = "";
+    } else {
+      // Short of that, it springs back.
+      letGo();
+    }
+    if (closing) onClose();
   };
 
   return (
@@ -106,17 +165,22 @@ export function Sheet({
       ref={ref}
       aria-labelledby={titleId}
       onClose={onClose}
+      onCancel={(event) => {
+        // Escape slides the sheet out as the Close button does, rather than taking it away at once.
+        event.preventDefault();
+        onClose();
+      }}
       onClick={(event) => {
         // A tap on the backdrop lands on the dialog element itself.
         if (event.target === ref.current) onClose();
       }}
       className={cx(
-        "sheet overflow-hidden border border-term-line bg-term-panel p-0 text-ink shadow-2xl backdrop:bg-black/65",
-        `sheet-${placement}`,
+        "slide-sheet overflow-hidden border border-term-line bg-term-panel p-0 text-ink shadow-2xl backdrop:bg-black/65",
+        `slide-sheet-${placement}`,
         PLACEMENT[placement],
       )}
     >
-      {open && (
+      {visible && (
         <div className={cx("flex flex-col", placement === "bottom" ? "max-h-[85dvh]" : "h-full")}>
           <div
             onPointerDown={onGrab}
@@ -128,11 +192,19 @@ export function Sheet({
             }}
             className={cx(
               "relative flex shrink-0 items-center justify-between gap-3 border-b border-term-line px-4 py-2.5",
-              placement === "bottom" ? "touch-none pt-4 sm:pt-2.5" : "pt-[max(0.625rem,env(safe-area-inset-top))]",
+              placement === "bottom" && "touch-none pt-4 sm:pt-2.5",
+              placement === "full" && "touch-none pt-[calc(env(safe-area-inset-top)+1rem)] sm:touch-auto sm:pt-2.5",
+              placement === "left" && "pt-[max(0.625rem,env(safe-area-inset-top))]",
             )}
           >
-            {placement === "bottom" && (
-              <span className="absolute top-1.5 left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-ink-faint/60 sm:hidden" aria-hidden />
+            {placement !== "left" && (
+              <span
+                className={cx(
+                  "absolute left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-ink-faint/60 sm:hidden",
+                  placement === "full" ? "top-[calc(env(safe-area-inset-top)+0.375rem)]" : "top-1.5",
+                )}
+                aria-hidden
+              />
             )}
             <h2 id={titleId} className="font-sans text-base font-semibold tracking-normal">
               {title}
@@ -167,23 +239,30 @@ export interface Choice<V extends string> {
 type ChoiceMenuProps<V extends string> = {
   /** What the button says: the current choice, or the menu's name. */
   label: string;
-  /** The menu's name, such as "Chart type". Read before the label when they differ. */
+  /** The menu's name, such as "Chart type". Read after the label when they differ: "Candle, chart type". */
   name: string;
   choices: readonly Choice<V>[];
-  /** Which edge of the button the menu lines up with. */
+  /** Which edge of the button the menu lines up with, as far as the screen allows. */
   align?: "left" | "right";
   className?: string;
 } & ({ multiple?: false; value: V; onChoose: (value: V) => void } | { multiple: true; values: readonly V[]; onToggle: (value: V) => void });
 
+/** The least room between an open menu and either side of the screen. */
+const MENU_MARGIN = 12;
+
 /**
  * A chip that opens a menu of choices: one at a time (the menu closes on a
  * choice) or several (each item turns on and off and the menu stays open).
- * The arrow keys move through the items, Escape closes the menu.
+ * The arrow keys move through the items, Escape closes the menu. The chip is
+ * small, as on an exchange's phone screen, with a taller target than it shows.
  */
 export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
   const [open, setOpen] = useState(false);
+  // Where the open menu starts, from the chip's left edge: lined up with the chip, moved in as far as it must to stay on screen.
+  const [left, setLeft] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const menuId = useId();
   const checked = (value: V) => (props.multiple ? props.values.includes(value) : props.value === value);
@@ -203,6 +282,24 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
     return () => document.removeEventListener("pointerdown", onDown);
     // Focus moves only when the menu opens, not each time a choice changes.
   }, [open]);
+
+  // Placed before the menu is first painted, and again if the window changes size while it is open.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const anchor = box.current?.getBoundingClientRect();
+      const list = menu.current;
+      if (!anchor || !list) return;
+      const width = list.offsetWidth;
+      const preferred = props.align === "right" ? anchor.width - width : 0;
+      const lowest = MENU_MARGIN - anchor.left;
+      const highest = document.documentElement.clientWidth - MENU_MARGIN - width - anchor.left;
+      setLeft(Math.round(Math.max(Math.min(preferred, highest), lowest)));
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, props.align]);
 
   const close = (returnFocus: boolean) => {
     setOpen(false);
@@ -235,13 +332,15 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
 
   return (
     <div ref={box} className={cx("relative", props.className)}>
+      {/* 28px tall with a 6px corner and 11px type on a phone, as an exchange's phone chips are (12px on a wide
+          screen); the ::before makes the target 40px tall, and z-10 keeps that above the chart below. */}
       <button
         ref={button}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={props.name === props.label ? undefined : `${props.name}: ${props.label}`}
+        aria-label={props.name === props.label ? undefined : `${props.label}, ${props.name.charAt(0).toLowerCase()}${props.name.slice(1)}`}
         onClick={() => setOpen((value) => !value)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -249,21 +348,20 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
             setOpen(true);
           }
         }}
-        className="press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-term-panel px-3 text-[0.9375rem] font-semibold whitespace-nowrap text-ink select-none hover:bg-term-raised aria-expanded:bg-term-raised"
+        className="press relative z-10 inline-flex h-7 cursor-pointer items-center gap-0.5 rounded-md bg-term-panel pr-1.5 pl-2 text-[0.6875rem] font-semibold whitespace-nowrap text-ink select-none before:absolute before:inset-x-0 before:-inset-y-1.5 hover:bg-term-raised aria-expanded:bg-term-raised lg:text-xs"
       >
         {props.label}
-        <ChevronDown className={cx("size-4 text-ink-soft transition-transform", open && "rotate-180")} aria-hidden />
+        <ChevronDown className={cx("size-3 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={2.5} aria-hidden />
       </button>
       {open && (
         <div
+          ref={menu}
           id={menuId}
           role="menu"
           aria-label={props.name}
           onKeyDown={onMenuKey}
-          className={cx(
-            "menu-pop absolute top-full z-40 mt-1.5 max-h-[min(24rem,60dvh)] w-max max-w-[calc(100vw-1.5rem)] min-w-52 overflow-y-auto rounded-xl border border-term-line bg-term-raised py-1.5 shadow-2xl",
-            props.align === "right" ? "right-0" : "left-0",
-          )}
+          style={{ left }}
+          className="menu-pop absolute top-full z-40 mt-1.5 max-h-[min(24rem,60dvh)] w-max max-w-[calc(100vw-1.5rem)] min-w-52 overflow-y-auto rounded-xl border border-term-line bg-term-raised py-1.5 shadow-2xl"
         >
           {props.choices.map((choice, index) => (
             <button
@@ -304,7 +402,9 @@ export interface TabChoice<V extends string> {
  * A row of tabs with a bar under the chosen one, which slides to the next
  * choice. Each tab's id is `${idPrefix}-${value}`, for its panel's
  * aria-labelledby; the panel's id is `panelId`. The arrow keys, Home and End
- * move between tabs.
+ * move between tabs. A row too long for a narrow screen scrolls sideways, with
+ * a fade at its right edge while tabs are hidden there; it sits on the page's
+ * colour.
  */
 export function UnderlineTabs<V extends string>({
   label,
@@ -348,6 +448,35 @@ export function UnderlineTabs<V extends string>({
     return () => observer.disconnect();
   }, [value, shape]);
 
+  // Whether tabs are hidden past the right edge of a row that scrolls, as the figures row above the chart shows it.
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const element = row.current;
+    if (!element || fill) return;
+    const measure = () => setMore(element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const tab of element.querySelectorAll('[role="tab"]')) observer.observe(tab);
+    element.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", measure);
+    };
+  }, [fill, shape]);
+  // The chosen tab, by a tap, a key or on arrival, comes whole into view in a row that scrolls, clear of the fade.
+  useEffect(() => {
+    const element = row.current;
+    const chosen = element?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!element || !chosen || fill || element.scrollWidth <= element.clientWidth + 1) return;
+    const margin = 12;
+    const left = chosen.offsetLeft - margin;
+    const right = chosen.offsetLeft + chosen.offsetWidth + margin - element.clientWidth;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+    if (element.scrollLeft > left) element.scrollTo({ left, behavior });
+    else if (element.scrollLeft < right) element.scrollTo({ left: right, behavior });
+  }, [value, fill, shape]);
+
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = tabs.findIndex((tab) => tab.value === value);
     let next: number;
@@ -362,45 +491,54 @@ export function UnderlineTabs<V extends string>({
     document.getElementById(`${idPrefix}-${tab.value}`)?.focus();
   };
   return (
-    <div
-      ref={row}
-      role="tablist"
-      aria-label={label}
-      onKeyDown={onKey}
-      className={cx(
-        "relative flex border-b border-term-line px-4",
-        fill ? "gap-4" : "gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-        className,
-      )}
-    >
-      {tabs.map((tab) => {
-        const selected = tab.value === value;
-        return (
-          <button
-            key={tab.value}
-            id={`${idPrefix}-${tab.value}`}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            aria-controls={panelId}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(tab.value)}
-            className={cx(
-              "relative shrink-0 cursor-pointer py-3 font-semibold whitespace-nowrap -outline-offset-2",
-              fill ? "flex-1 text-[1.0625rem]" : "text-base",
-              selected ? "text-ink" : "text-ink-faint hover:text-ink-soft",
-            )}
-          >
-            {tab.label}
-            {tab.count !== undefined && tab.count > 0 && <span className="figure ml-1.5 text-sm text-ink-soft">{tab.count}</span>}
-            {selected && !bar && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-ink" aria-hidden />}
-          </button>
-        );
-      })}
-      {bar && (
+    <div className="relative">
+      <div
+        ref={row}
+        role="tablist"
+        aria-label={label}
+        onKeyDown={onKey}
+        className={cx(
+          "relative flex border-b border-term-line px-4",
+          fill ? "gap-4" : "gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          className,
+        )}
+      >
+        {tabs.map((tab) => {
+          const selected = tab.value === value;
+          return (
+            <button
+              key={tab.value}
+              id={`${idPrefix}-${tab.value}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={panelId}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onChange(tab.value)}
+              className={cx(
+                "relative shrink-0 cursor-pointer py-3 font-semibold whitespace-nowrap -outline-offset-2",
+                fill ? "flex-1 text-[1.0625rem]" : "text-base",
+                selected ? "text-ink" : "text-ink-faint hover:text-ink-soft",
+              )}
+            >
+              {tab.label}
+              {tab.count !== undefined && tab.count > 0 && <span className="figure ml-1.5 text-sm text-ink-soft">{tab.count}</span>}
+              {selected && !bar && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-ink" aria-hidden />}
+            </button>
+          );
+        })}
+        {bar && (
+          <span
+            className="pointer-events-none absolute bottom-0 left-0 h-[3px] rounded-full bg-ink transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            style={{ translate: `${bar.left}px 0`, width: bar.width }}
+            aria-hidden
+          />
+        )}
+      </div>
+      {/* Above the row's hairline, so that runs on to the edge. */}
+      {more && (
         <span
-          className="pointer-events-none absolute bottom-0 left-0 h-[3px] rounded-full bg-ink transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-          style={{ translate: `${bar.left}px 0`, width: bar.width }}
+          className="pointer-events-none absolute top-0 right-0 bottom-px w-16 bg-linear-to-l from-term-bg to-transparent"
           aria-hidden
         />
       )}

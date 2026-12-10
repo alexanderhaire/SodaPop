@@ -50,6 +50,13 @@ export interface Config {
    */
   practiceMarket: boolean;
   /**
+   * Let sample members keep trading in the practice market while someone is
+   * watching a market (SAMPLE_TRADERS), so prices move as a real market's
+   * would. On by default wherever sample data is loaded (SEED_DEMO); "off"
+   * stops them. Like the market itself, they never act without sample data.
+   */
+  sampleTraders: boolean;
+  /**
    * The site's public address (PUBLIC_URL), such as https://sodapop.example.
    * Programs signing in through OAuth are told it. When unset, it is read
    * from each request.
@@ -86,6 +93,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const rawEnv = source.NODE_ENV ?? "development";
   const env: RuntimeEnv = rawEnv === "production" ? "production" : rawEnv === "test" ? "test" : "development";
   const dataDir = path.resolve(repoRoot, source.DATA_DIR ?? "data");
+  const seedDemo = flag(source.SEED_DEMO, env === "development");
 
   const config: Config = {
     env,
@@ -115,9 +123,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     ),
     requireKycToFund: flag(source.REQUIRE_KYC_TO_FUND, true),
     timeZone: source.TIME_ZONE?.trim() || DEFAULT_TIME_ZONE,
-    seedDemo: flag(source.SEED_DEMO, env === "development"),
+    seedDemo,
     demoPassword: source.DEMO_PASSWORD || null,
     practiceMarket: flag(source.PRACTICE_MARKET, true),
+    sampleTraders: flag(source.SAMPLE_TRADERS, seedDemo),
     publicUrl: source.PUBLIC_URL?.trim().replace(/\/+$/, "") || null,
   };
 
