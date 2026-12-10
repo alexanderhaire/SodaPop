@@ -1,0 +1,421 @@
+/**
+ * Calls for more money: asking everyone who owns the stable to pay in more,
+ * each in proportion to their shares.
+ */
+
+import { useState } from "react";
+import { Plus } from "lucide-react";
+import {
+  callLineActionSchema,
+  capitalCallInputSchema,
+  type CallLineActionInput,
+  type CapitalCallInput,
+  type StableCallDto,
+  type StablePaymentLineDto,
+} from "@sodapop/shared";
+import { api, fieldErrors } from "../../lib/api.ts";
+import { formatDate, plural, usd2 } from "../../lib/format.ts";
+import { useSave } from "../../lib/session.tsx";
+import {
+  addDays,
+  bookToday,
+  check,
+  ConfirmDialog,
+  DateField,
+  DialogActions,
+  EMPTY_PAYMENT,
+  Panel,
+  PaymentFields,
+  paymentInput,
+  SummaryRow,
+  useFormErrors,
+  type PaymentValue,
+} from "../manage/shared.tsx";
+import { Badge, Button, cx, Dialog, EmptyState, ErrorNotice, MoneyField, Notice, Stat, TextField, useHoldDialogOpen, type Tone } from "../ui.tsx";
+import { HoldOpen, issuedOn, OwnerSplitTable, StableLines, sumLines, type FundSectionProps } from "./parts.tsx";
+
+function NewCall({ office, onClose, onDone }: { office: FundSectionProps["office"]; onClose: () => void; onDone: (message: string) => void }) {
+  const today = bookToday();
+  const start = issuedOn(office);
+  const [calledOn, setCalledOn] = useState(today);
+  const [dueOn, setDueOn] = useState(addDays(today, 14));
+  const [totalCents, setTotalCents] = useState<number | null>(null);
+  const [purpose, setPurpose] = useState("");
+  const save = useSave((input: CapitalCallInput) => api.post<{ id: string }>(`/manage/stable-shares/${office.fund.id}/calls`, input));
+  useHoldDialogOpen(save.isPending);
+  const { errors, setErrors, edit } = useFormErrors(save);
+  const shown = { ...errors, ...fieldErrors(save.error) };
+
+  function submit() {
+    const problems: Record<string, string> = {};
+    if (calledOn > today) problems.calledOn = "Use today's date or earlier";
+    else if (start && calledOn < start) problems.calledOn = `The account opens on ${formatDate(start)}, the day the shares were issued`;
+    const checked = check(capitalCallInputSchema, { calledOn, dueOn, totalCents, purpose });
+    if (checked.fields || Object.keys(problems).length > 0) {
+      setErrors({ ...checked.fields, ...problems });
+      return;
+    }
+    setErrors({});
+    const input = checked.value;
+    save.mutate(input, {
+      onSuccess: () => onDone(`The stable's owners have been asked for ${usd2(input.totalCents)}, due ${formatDate(input.dueOn)}. Record each payment as it arrives.`),
+    });
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      noValidate
+    >
+      <div className="space-y-1.5 rounded-md bg-paper px-4 py-3">
+        <SummaryRow label="In the account now">
+          <span className={office.balanceCents < 0 ? "text-cherry-deep" : undefined}>{usd2(office.balanceCents)}</span>
+        </SummaryRow>
+      </div>
+
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <MoneyField
+          label="Total to raise"
+          value={totalCents}
+          onChange={edit(setTotalCents, "totalCents")}
+          error={shown.totalCents}
+          className="sm:col-span-2 sm:max-w-xs"
+          hint="From all owners together. Each owes their part by shares."
+        />
+        <DateField
+          label="Date of the call"
+          value={calledOn}
+          onChange={edit(setCalledOn, "calledOn", "dueOn", "date")}
+          min={start}
+          max={today}
+          error={shown.calledOn ?? shown.date}
+        />
+        <DateField
+          label="Due by"
+          value={dueOn}
+          onChange={edit(setDueOn, "dueOn")}
+          min={calledOn}
+          error={shown.dueOn}
+          hint="Give owners a fair time to pay. Two weeks is usual."
+        />
+        <TextField
+          label="What the money is for"
+          value={purpose}
+          onChange={edit(setPurpose, "purpose")}
+          maxLength={300}
+          error={shown.purpose}
+          className="sm:col-span-2"
+          placeholder="The stable's part of its horses' bills for January to March"
+          hint="Owners read this on their statement."
+        />
+      </div>
+
+      <div className="mt-5">
+        <p className="mb-2 text-sm font-semibold">Each owner's part, by shares</p>
+        <OwnerSplitTable owners={office.owners} unitsTotal={office.fund.terms.unitsTotal} totalCents={totalCents} amountLabel="Owes" />
+      </div>
+
+      <p className="mt-4 text-sm leading-relaxed text-ink-soft">
+        When you make the call, every owner of the stable sees what they owe and by when. Nothing goes on the account yet: each payment goes on
+        it the day you record it. SodaPop does not collect the money; owners pay the stable. The stable's principals owe their part too, and
+        cannot waive it. You can cancel the call until the first payment is recorded.
+      </p>
+      <ErrorNotice error={save.error} className="mt-4" />
+      <DialogActions>
+        <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
+          Cancel
+        </Button>
+        <Button type="submit" busy={save.isPending}>
+          {totalCents !== null && totalCents > 0 ? `Ask owners for ${usd2(totalCents)}` : "Make the call"}
+        </Button>
+      </DialogActions>
+    </form>
+  );
+}
+
+function RecordCallPayment({
+  call,
+  line,
+  onClose,
+  onDone,
+}: {
+  call: StableCallDto;
+  line: StablePaymentLineDto;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [payment, setPayment] = useState<PaymentValue>(EMPTY_PAYMENT);
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const save = useSave((input: CallLineActionInput) => api.post(`/manage/stable-calls/${call.id}/lines/${line.id}`, input));
+  useHoldDialogOpen(save.isPending);
+  const shown = { ...problems, ...fieldErrors(save.error) };
+
+  function submit() {
+    const checked = check(callLineActionSchema, { action: "paid", ...paymentInput(payment) });
+    if (checked.fields) {
+      setProblems(checked.fields);
+      return;
+    }
+    setProblems({});
+    save.mutate(checked.value, { onSuccess: () => onDone(`${usd2(line.amountCents)} from ${line.name} recorded and added to the account.`) });
+  }
+
+  return (
+    <>
+      <div className="space-y-1.5 rounded-md bg-paper px-4 py-3">
+        <SummaryRow label={`From ${line.name}`} strong>
+          {usd2(line.amountCents)}
+        </SummaryRow>
+        <p className="text-sm text-ink-faint">{call.purpose}</p>
+      </div>
+      <p className="mt-4 leading-relaxed text-ink-soft">
+        Record this only once the money has arrived in the stable's account. It goes on the account today as an owner's contribution, and{" "}
+        {line.name} sees their part of the call as paid. This cannot be undone.
+      </p>
+      <div className="mt-5">
+        <PaymentFields value={payment} onChange={setPayment} direction="in" errors={shown} />
+      </div>
+      <ErrorNotice error={save.error} className="mt-4" />
+      <DialogActions>
+        <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
+          Not yet
+        </Button>
+        <Button busy={save.isPending} onClick={submit}>
+          Record {usd2(line.amountCents)} as received
+        </Button>
+      </DialogActions>
+    </>
+  );
+}
+
+function WaiveLine({ call, line, onClose, onDone }: { call: StableCallDto; line: StablePaymentLineDto; onClose: () => void; onDone: (message: string) => void }) {
+  const save = useSave((input: CallLineActionInput) => api.post(`/manage/stable-calls/${call.id}/lines/${line.id}`, input));
+  return (
+    <ConfirmDialog
+      open
+      onClose={onClose}
+      title={`Waive ${line.name}'s part?`}
+      confirmLabel={`Waive ${usd2(line.amountCents)}`}
+      backLabel="Keep it owed"
+      danger
+      busy={save.isPending}
+      error={save.error}
+      onConfirm={() => save.mutate({ action: "waived" }, { onSuccess: () => onDone(`${line.name}'s ${usd2(line.amountCents)} has been waived.`) })}
+    >
+      <HoldOpen saving={save.isPending} />
+      <p>
+        Waiving means {line.name} will not be asked for this <span className="figure text-ink">{usd2(line.amountCents)}</span>. Nothing goes on
+        the account for it, so the call brings in that much less.
+      </p>
+      <p>This cannot be undone. The other owners still owe their parts.</p>
+    </ConfirmDialog>
+  );
+}
+
+function CancelCall({ call, onClose, onDone }: { call: StableCallDto; onClose: () => void; onDone: (message: string) => void }) {
+  const save = useSave((_: void) => api.post(`/manage/stable-calls/${call.id}/cancel`));
+  return (
+    <ConfirmDialog
+      open
+      onClose={onClose}
+      title="Cancel this call?"
+      confirmLabel="Cancel the call"
+      backLabel="Keep it"
+      danger
+      busy={save.isPending}
+      error={save.error}
+      onConfirm={() => save.mutate(undefined, { onSuccess: () => onDone(`The call for ${usd2(call.totalCents)} has been cancelled.`) })}
+    >
+      <HoldOpen saving={save.isPending} />
+      <p>
+        No payment has been recorded, so the call can be withdrawn. Owners stop seeing <span className="figure text-ink">{usd2(call.totalCents)}</span>{" "}
+        as owed, and nothing changes on the account.
+      </p>
+      <p>This cannot be undone, but you can make a new call afterwards.</p>
+    </ConfirmDialog>
+  );
+}
+
+const OWED: { label: string; tone: Tone } = { label: "Owed", tone: "gold" };
+
+const LINE_BADGE: Record<string, { label: string; tone: Tone }> = {
+  due: OWED,
+  paid: { label: "Paid", tone: "turf" },
+  waived: { label: "Waived", tone: "neutral" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+};
+
+function CallCard({
+  call,
+  onPay,
+  onWaive,
+  onCancel,
+}: {
+  call: StableCallDto;
+  onPay: (line: StablePaymentLineDto) => void;
+  onWaive: (line: StablePaymentLineDto) => void;
+  onCancel: () => void;
+}) {
+  const open = call.status === "open";
+  const overdue = open && call.dueOn < bookToday();
+  const paid = sumLines(call.lines, "paid");
+  const waived = sumLines(call.lines, "waived");
+  const due = sumLines(call.lines, "due");
+  const badge: { label: string; tone: Tone } =
+    call.status === "cancelled"
+      ? { label: "Cancelled", tone: "neutral" }
+      : call.status === "settled"
+        ? { label: "Settled", tone: "turf" }
+        : overdue
+          ? { label: "Overdue", tone: "cherry" }
+          : { label: "Open", tone: "gold" };
+
+  return (
+    <article className={cx("sheet p-5 sm:p-6", call.status === "cancelled" && "opacity-75")}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-lg font-semibold">Call of {formatDate(call.calledOn)}</h3>
+            <Badge tone={badge.tone}>{badge.label}</Badge>
+          </div>
+          <p className="mt-1 text-sm leading-relaxed text-ink-soft">{call.purpose}</p>
+          <p className="mt-1 text-sm text-ink-faint">Due by {formatDate(call.dueOn)}</p>
+        </div>
+        <p className="figure text-2xl font-medium">{usd2(call.totalCents)}</p>
+      </div>
+
+      {call.status === "cancelled" ? (
+        <p className="mt-3 text-sm text-ink-faint">Withdrawn before any payment was recorded. Nothing went on the account.</p>
+      ) : (
+        <>
+          <p className="mt-3 text-sm text-ink-soft">
+            <span className="figure text-ink">{usd2(paid)}</span> received
+            {waived > 0 && (
+              <>
+                , <span className="figure text-ink">{usd2(waived)}</span> waived
+              </>
+            )}
+            {due > 0 && (
+              <>
+                , <span className={cx("figure", overdue ? "text-cherry-deep" : "text-ink")}>{usd2(due)}</span> still owed
+              </>
+            )}
+            .
+          </p>
+          <div className="mt-3">
+            <StableLines
+              lines={call.lines}
+              stateHeading="Status"
+              state={(line) => {
+                const lineBadge = line.status === "due" && overdue ? { label: "Overdue", tone: "cherry" as Tone } : (LINE_BADGE[line.status] ?? OWED);
+                return (
+                  <>
+                    <Badge tone={lineBadge.tone}>{lineBadge.label}</Badge>
+                    {line.status === "paid" && line.paidAt && <p className="mt-1 text-xs text-ink-faint">{formatDate(line.paidAt)}</p>}
+                  </>
+                );
+              }}
+              actions={(line) =>
+                open && line.status === "due" ? (
+                  <>
+                    <Button size="sm" onClick={() => onPay(line)} aria-label={`Record payment from ${line.name}`}>
+                      Record payment
+                    </Button>
+                    {/* The server does not let the principals waive their own part. */}
+                    {!line.isPrincipal && (
+                      <Button size="sm" variant="danger" onClick={() => onWaive(line)} aria-label={`Waive the amount owed by ${line.name}`}>
+                        Waive
+                      </Button>
+                    )}
+                  </>
+                ) : null
+              }
+            />
+          </div>
+          {open && !call.lines.some((line) => line.status === "paid") && (
+            <div className="mt-4">
+              <Button variant="danger" size="sm" onClick={onCancel}>
+                Cancel this call
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+export function StableCalls({ office, notify }: FundSectionProps) {
+  const { calls, balanceCents } = office;
+  const [asking, setAsking] = useState(false);
+  const [paying, setPaying] = useState<{ call: StableCallDto; line: StablePaymentLineDto } | null>(null);
+  const [waiving, setWaiving] = useState<{ call: StableCallDto; line: StablePaymentLineDto } | null>(null);
+  const [cancelling, setCancelling] = useState<StableCallDto | null>(null);
+
+  const openCall = calls.find((call) => call.status === "open");
+  const kept = calls.filter((call) => call.status !== "cancelled");
+  const received = kept.reduce((sum, call) => sum + sumLines(call.lines, "paid"), 0);
+  const owed = kept.reduce((sum, call) => sum + sumLines(call.lines, "due"), 0);
+  const done = (message: string) => {
+    setAsking(false);
+    setPaying(null);
+    setWaiving(null);
+    setCancelling(null);
+    notify(message);
+  };
+
+  return (
+    <div className="space-y-8">
+      <Panel
+        title="Calls for more money"
+        intro="A call asks everyone who owns the stable for more money, each in proportion to their shares, such as when the stable's part of its horses' bills is more than its account holds. The principals owe their part like everyone else. Nothing reaches the account when you make the call: each payment goes on it the day you record it."
+        action={
+          <Button onClick={() => setAsking(true)} disabled={Boolean(openCall)}>
+            <Plus className="size-4" aria-hidden /> Ask owners for money
+          </Button>
+        }
+      >
+        <div className="grid gap-x-8 gap-y-5 sm:grid-cols-3">
+          <Stat label="In the account" value={usd2(balanceCents)} tone={balanceCents < 0 ? "cherry" : "turf"} />
+          <Stat label="Received from calls" value={usd2(received)} hint={kept.length > 0 ? plural(kept.length, "call") : "No calls made"} />
+          <Stat label="Still owed" value={usd2(owed)} tone={owed > 0 ? "cherry" : undefined} hint={owed > 0 ? undefined : "Nothing outstanding"} />
+        </div>
+        {openCall && (
+          <Notice tone="info" className="mt-5">
+            One call can be open at a time. Record or waive what is still owed on the open call, or cancel it, before making another.
+          </Notice>
+        )}
+      </Panel>
+
+      {calls.length === 0 ? (
+        <EmptyState title="No calls yet">
+          If the stable's account runs low, ask its owners for more here. Each owner's part is worked out from their shares.
+        </EmptyState>
+      ) : (
+        <div className="space-y-5">
+          {calls.map((call) => (
+            <CallCard
+              key={call.id}
+              call={call}
+              onPay={(line) => setPaying({ call, line })}
+              onWaive={(line) => setWaiving({ call, line })}
+              onCancel={() => setCancelling(call)}
+            />
+          ))}
+        </div>
+      )}
+
+      <Dialog open={asking} onClose={() => setAsking(false)} title="Ask owners for money" wide>
+        <NewCall office={office} onClose={() => setAsking(false)} onDone={done} />
+      </Dialog>
+      <Dialog open={paying !== null} onClose={() => setPaying(null)} title="Record a payment">
+        {paying && <RecordCallPayment call={paying.call} line={paying.line} onClose={() => setPaying(null)} onDone={done} />}
+      </Dialog>
+      {waiving && <WaiveLine call={waiving.call} line={waiving.line} onClose={() => setWaiving(null)} onDone={done} />}
+      {cancelling && <CancelCall call={cancelling} onClose={() => setCancelling(null)} onDone={done} />}
+    </div>
+  );
+}

@@ -236,7 +236,7 @@ Each of these is a decision or a build, in rough order of need.
 | No limits for Regulation Crowdfunding | The yearly cap for non-accredited members is not calculated | Build with route C |
 | No trading or transfers | Members cannot sell shares to each other yet | Trading on a registered partner's system for Regulation A shares, and transfers the stable approves for the rest (section 12) |
 | No insider trading windows or trade reports | News first and declared insiders are built; the rules for when insiders may trade are not | Counsel's policy, then a build with the trading venue (section 12) |
-| No shares in a stable | Members can buy into a horse, not into a stable as a fund of its horses, and limits do not count shares held through a stable | Counsel's choice of structure (questions 15 and 18), then the stable listing, limits and statements that count through the stable, and the fee rule (section 12) |
+| Shares in a stable are by invitation only | A stable can sell shares in itself, with limits, statements and fees counted through it, but only to members it invites: never on the public list or its public page. Staff record the legal route for each, and the sample is approved under Regulation D Rule 506(b) | Counsel's choice of structure (questions 15 and 18), then what that structure needs (section 12) |
 | A vote's result is not checked against the race run | A stable could run the horse elsewhere without posting a reason | Compare the next race the stable records with the race owners chose, and post any difference on the board |
 | Owners cannot check a vote's count themselves | They see their own vote and the totals SodaPop posts | Receipts that let each owner find their ballot in the published count, if owners ask (section 12) |
 | No limits for Regulation A | The yearly 10% limit for non-accredited members is not calculated | Build with route E |
@@ -363,7 +363,7 @@ Check them before relying on them.
 | Post-quantum encryption | Yes, on the connection between the browser and the site. Nothing changes in the app's own code |
 | Owners choosing the next race | Built: owners vote with their shares between races the stable puts forward, nobody sees the count until the close, and SodaPop posts the result to everyone at once |
 | A stable keeping part of a horse | Works today |
-| Shares in a stable, as a fund of its horses | Yes, once counsel confirms a structure that keeps the stable a racing business rather than an investment company. Licence limits counted through the stable, and no fee charged twice |
+| Shares in a stable, as a fund of its horses | Built, by invitation only: licence limits and statements count through the stable, and no fee is charged twice. Offer it more widely once counsel confirms a structure that keeps the stable a racing business rather than an investment company |
 | Members above a state's licensing line | Built: a licence helper, and a higher limit for members whose licences SodaPop has checked |
 
 ### Why build a market, and what makes it fair
@@ -578,10 +578,11 @@ purses against costs), is what members should judge it on, and SodaPop already k
 
 **Fees, once.** Members of a horse already pay the stable's fees on that horse: a monthly management fee, a share of
 purses or a share of the gain on a sale (section 4). A stable fund that owns part of the same horses must not pay
-them twice. The rule to build: the stable's fee on the fund is shown as a yearly percentage and in dollars before
-anyone buys, and the stable charges no horse-level fee on the fund's own part of each horse, or credits it against
-the fund's fee. The horse's bills (the trainer's day rate, the vet, the farrier) are costs, not fees, and are shared
-as they are now.
+them twice. As built, the stable's fee on the fund is a yearly percentage of the money members paid in, charged
+monthly, and shown in percent and in dollars before anyone buys. Every management fee a horse pays the stable after
+the fund's shares are issued, monthly or as a share of a purse, goes into the fund's account rather than to the
+stable's principals, so the fund's members do not pay a horse's fee on top of the fund's. The horse's bills (the
+trainer's day rate, the vet, the farrier) are costs, not fees, and are shared as they are now.
 
 **Votes.** A fund's members leave the running of its horses to the stable; that is what its fee pays for. So the
 stable's part of a horse still does not vote on the next race, and its view is the trainer's pick. The owners who
@@ -617,14 +618,23 @@ business or an investment fund:
   under one of the three structures manages horses, not securities. Question 18.
 - **Licence limits count through the stable.** Owning 25% of a stable that holds 40% of a horse is owning 10% of the
   horse, Florida's line; 12.5% of that stable reaches the 5% line of Kentucky and HISA (section 5). The limit check
-  must add what a member owns through a stable to what they own directly. To build before any stable sells its own
-  shares.
+  adds what a member owns through a stable to what they own directly, both when they reserve shares in the horse and
+  when they reserve shares in the stable. Built.
 
-**What to build, once counsel picks a structure.** A stable listing: shares in the stable's racing business, with its
-horses and its part of each, its record across all of them, and its fee in percent and dollars. Limits and statements
-that count through the stable, so a member's statement shows their part of each horse's bills and purses. The fee
-rule above, applied when purses are paid out. The stable's principals declared as insiders of the stable and of each
-of its horses. It builds on the books for several horses below.
+**What is built.** A stable can sell shares in itself. Its listing shows its horses and its part of each, its record
+across all of them, and its fee in percent and dollars. SodaPop reviews each listing as it does a horse's, records the
+legal route and can set the most one member may hold. Limits count through the stable, and each member's statement shows
+their part of the stable's account and of each horse's bills and purses since the shares were issued. The stable's
+part of each horse's payouts comes into the stable's account, its part of each call for more money goes out of it,
+and the fee rule above applies. The stable's members do not vote on a horse's races.
+
+Until counsel answers questions 15 and 18, it runs as a private fund would. A stable's shares are offered only by
+invitation, never on the public list or the stable's public page. SodaPop's staff record the route counsel chose
+when they approve each one, and the review form warns that an investment company cannot use Regulation A or
+Crowdfunding. The sample stable's shares are approved under Regulation D Rule 506(b), for accredited members only.
+The structure counsel picks decides what to build next: owning horses outright needs the books for several horses
+below; majority ownership or Rule 3a-1 needs a check that the stable holds enough of each horse. Either way, a
+stable's principals should be declared as insiders of the stable and of each of its horses.
 
 **One offering of several horses** remains a good product for first-time owners: one LLC owns a string of three to
 six horses outright and members buy shares in the string. One poor horse matters less, and roughly nine horses in ten
@@ -657,9 +667,9 @@ of a horse needs; that is question 12 for counsel.
    systems.
 7. Apply to Stripe for approval, and ask about the stablecoin payouts preview.
 8. Agree with counsel when the stable may approve a transfer, for horses that will not trade, then build transfers.
-9. Before any stable sells its own shares: counsel's choice of structure and its view on the Advisers Act (questions
-   15 and 18). Then build stable shares: the listing, limits and statements that count through the stable, and the
-   fee rule.
+9. Before any stable sells its own shares to real members: counsel's choice of structure and its view on the
+   Advisers Act (questions 15 and 18). Stable shares are built and stay by invitation only until then; build what
+   the chosen structure needs (above) before offering them more widely.
 10. A sign-in for programs, so members can read their own holdings and statements through the data API and the MCP
     server.
 11. Check the live site's key exchange, and add Cloudflare in front if needed.

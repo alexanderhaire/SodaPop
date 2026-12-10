@@ -2,10 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
+  formatFraction,
   SUBSCRIPTION_STATUSES,
   type KycStatus,
   type PortfolioDto,
   type PortfolioHoldingDto,
+  type PortfolioStableShareDto,
   type SubscriptionDto,
 } from "@sodapop/shared";
 import { HorseArt, HorseCard, OfferingStatusBadge, StableLine } from "../components/horse.tsx";
@@ -13,6 +15,8 @@ import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
 import { blankToNull } from "../components/member/forms.ts";
 import { AccreditationBadge, KycBadge, kycMeaning } from "../components/member/status.tsx";
 import { ReceiptLine } from "../components/Receipt.tsx";
+import { SilksIcon } from "../components/Silks.tsx";
+import { StableFundStatusBadge } from "../components/stableShares.tsx";
 import {
   Badge,
   Button,
@@ -132,6 +136,150 @@ function HoldingCard({ holding }: { holding: PortfolioHoldingDto }) {
         </div>
       </div>
     </article>
+  );
+}
+
+// --- shares in stables ------------------------------------------------------------------
+
+type StableReservation = PortfolioStableShareDto["reservations"][number];
+
+function StableShareCard({
+  share,
+  onCancel,
+}: {
+  share: PortfolioStableShareDto;
+  onCancel: (reservation: StableReservation) => void;
+}) {
+  const { stable } = share;
+  const running = share.status === "active";
+  const waiting = share.reservations.filter((reservation) => reservation.status === "reserved");
+  const paid = share.reservations.filter((reservation) => reservation.status === "funded");
+  const invitedOnly = share.status === "live" && share.reservations.length === 0;
+  return (
+    <article className="sheet p-5" aria-labelledby={`stable-share-${share.fundId}`}>
+      <div className="flex flex-wrap items-start gap-4">
+        <SilksIcon silks={stable.silks} className="h-16 w-auto shrink-0" title={`The silks of ${stable.name}`} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0">
+              <h3 id={`stable-share-${share.fundId}`} className="text-2xl leading-tight font-semibold">
+                <Link to={`/stables/${stable.slug}/shares`} className="decoration-cherry underline-offset-4 hover:underline">
+                  {stable.name}
+                </Link>
+              </h3>
+              <p className="mt-1 text-ink-soft">
+                {running
+                  ? `${plural(share.unitsHeld, "share")} · ${formatFraction(share.unitsHeld / share.unitsTotal)} of the stable`
+                  : invitedOnly
+                    ? "The stable invited you to buy shares in it"
+                    : `Shares at ${usd(share.unitPriceCents)} each`}
+              </p>
+            </div>
+            <StableFundStatusBadge status={share.status} />
+          </div>
+
+          {!running && (waiting.length > 0 || paid.length > 0) && (
+            <div className="mt-4 space-y-3 border-t border-dashed border-rule pt-4">
+              {[...paid, ...waiting].map((reservation) => (
+                <div key={reservation.id} className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <ReceiptLine
+                      label={plural(reservation.units, "share")}
+                      detail={
+                        reservation.status === "funded"
+                          ? "Paid for. The shares are issued when the offering closes."
+                          : `Reserved ${formatDate(reservation.createdAt)}. Waiting for your payment.`
+                      }
+                      amountCents={reservation.totalCents}
+                    />
+                  </div>
+                  {reservation.status === "reserved" ? (
+                    <Button variant="danger" size="sm" onClick={() => onCancel(reservation)}>
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Badge tone="turf">Paid</Badge>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {invitedOnly && (
+            <p className="mt-3 text-sm leading-relaxed text-ink-soft">
+              These shares are offered by invitation and are not on the public list. This is where to find them again.
+            </p>
+          )}
+
+          <div className="mt-5 flex flex-wrap gap-3">
+            {running && (
+              <LinkButton to={`/portfolio/stables/${share.fundId}`} size="sm">
+                See my statement
+              </LinkButton>
+            )}
+            <LinkButton to={`/stables/${stable.slug}/shares`} variant={running ? "secondary" : "primary"} size="sm">
+              {invitedOnly ? "See the offering" : "The stable's terms"}
+            </LinkButton>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function CancelStableReservationDialog({
+  reservation,
+  stableName,
+  onClose,
+}: {
+  reservation: StableReservation | null;
+  stableName: string;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const cancel = useSave((input: { id: string; reason: string | null }) =>
+    api.post(`/stable-reservations/${input.id}/cancel`, { reason: input.reason }),
+  );
+  const close = () => {
+    onClose();
+    setReason("");
+    cancel.reset();
+  };
+  return (
+    <Dialog open={reservation !== null} onClose={close} title="Cancel this reservation?">
+      {reservation && (
+        <>
+          <p className="leading-relaxed">
+            Your {plural(reservation.units, "share")} in <strong>{stableName}</strong> (
+            <span className="figure">{usd2(reservation.totalCents)}</span>) will go back on offer. You have not been charged, so
+            there is nothing to refund.
+          </p>
+          <TextAreaField
+            className="mt-5"
+            label="Why are you cancelling?"
+            optional
+            rows={3}
+            maxLength={300}
+            value={reason}
+            onChange={setReason}
+            hint="Kept with the record of this reservation."
+          />
+          <ErrorNotice error={cancel.error} className="mt-4" />
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
+            <Button variant="secondary" onClick={close}>
+              Keep my reservation
+            </Button>
+            <Button
+              variant="danger"
+              busy={cancel.isPending}
+              onClick={() => cancel.mutate({ id: reservation.id, reason: blankToNull(reason) }, { onSuccess: close })}
+            >
+              Cancel reservation
+            </Button>
+          </div>
+        </>
+      )}
+    </Dialog>
   );
 }
 
@@ -360,6 +508,7 @@ export function Portfolio() {
   const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: () => api.get<PortfolioDto>("/portfolio") });
   const [cancelling, setCancelling] = useState<SubscriptionDto | null>(null);
   const [cancelled, setCancelled] = useState<SubscriptionDto | null>(null);
+  const [cancellingStable, setCancellingStable] = useState<{ reservation: StableReservation; stableName: string } | null>(null);
 
   if (portfolio.isPending) return <PageLoading />;
   if (!portfolio.data) {
@@ -376,7 +525,8 @@ export function Portfolio() {
   const waiting = reservations.filter((reservation) => reservation.status === "reserved");
   const past = reservations.filter((reservation) => reservation.status === "cancelled" || reservation.status === "refunded");
   const inAccounts = holdings.reduce((sum, holding) => sum + holding.shareOfBalanceCents, 0);
-  const empty = holdings.length === 0 && waiting.length === 0 && invitations.length === 0;
+  const stableShares = portfolio.data.stableShares ?? [];
+  const empty = holdings.length === 0 && waiting.length === 0 && invitations.length === 0 && stableShares.length === 0;
   const firstName = user?.fullName.split(" ")[0];
 
   return (
@@ -480,6 +630,24 @@ export function Portfolio() {
                 )}
               </section>
 
+              {stableShares.length > 0 && (
+                <section aria-labelledby="stables">
+                  <SectionTitle id="stables" title="Shares in stables">
+                    A share of a stable is a share of its part of each of its horses and of its account. These are offered by
+                    invitation only.
+                  </SectionTitle>
+                  <div className="space-y-5">
+                    {stableShares.map((share) => (
+                      <StableShareCard
+                        key={share.fundId}
+                        share={share}
+                        onCancel={(reservation) => setCancellingStable({ reservation, stableName: share.stable.name })}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {past.length > 0 && (
                 <section aria-labelledby="past">
                   <SectionTitle id="past" title="Past reservations" />
@@ -502,6 +670,11 @@ export function Portfolio() {
         </>
       )}
 
+      <CancelStableReservationDialog
+        reservation={cancellingStable?.reservation ?? null}
+        stableName={cancellingStable?.stableName ?? ""}
+        onClose={() => setCancellingStable(null)}
+      />
       <CancelDialog
         reservation={cancelling}
         onClose={() => setCancelling(null)}

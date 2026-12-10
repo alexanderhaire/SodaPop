@@ -34,10 +34,10 @@ and their shared password while sample data is showing.
 
 | Account | What it is for |
 | --- | --- |
-| `member@sodapop.test` | A member who owns shares in three horses |
-| `stable@sodapop.test` | Owner of Cherry Fizz Racing, with horses at every stage |
-| `barn@sodapop.test` | Owner of Root Beer Stables, with an offering open |
-| `admin@sodapop.test` | SodaPop staff: reviews listings, verifies stables and members |
+| `member@sodapop.test` | A member who owns shares in three horses and in Cherry Fizz Racing itself |
+| `stable@sodapop.test` | Owner of Cherry Fizz Racing, with horses at every stage and shares in the stable sold to three members |
+| `barn@sodapop.test` | Owner of Root Beer Stables, with an offering open and an offer of the stable's own shares waiting for review |
+| `admin@sodapop.test` | SodaPop staff: reviews listings and stables' offers of their own shares, verifies stables and members |
 
 To start again from nothing, stop the server and delete the `data/` folder.
 To start without samples, put `SEED_DEMO=false` in a `.env` file
@@ -246,19 +246,22 @@ the launch checklist. In short, before a member pays for a share:
 
 ## What has and has not been tested
 
-Tested on 9 December 2026, in the sandbox this version was built in:
+Tested on 9 and 10 December 2026, in the sandbox this version was built in:
 
-- The full test suite (218 tests) against the in-memory database. The 82 API
-  tests written before the licence helper also passed against Postgres 16; the
-  tests added since (licences, the news board, race votes and the fixes from the
-  code review) have run only on the in-memory database so far.
+- The full test suite (234 tests) against the in-memory database, on
+  10 December. The 82 API tests written before the licence helper also passed
+  against Postgres 16; the tests added since (licences, the news board, race
+  votes, the fixes from the code review and shares in a stable) have run only
+  on the in-memory database so far. The same goes for the database migration
+  that adds shares in a stable: it has not yet run on Postgres.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
-- The Docker image: it builds, serves the web app and the API, signs an
-  administrator in, keeps its data across restarts, runs against Postgres,
-  takes over a volume owned by root, fails with a clear message when it cannot
-  write to its volume, and shuts down cleanly. The password reset and sample
-  data commands were run inside it.
+- The Docker image, on 9 December, before shares in a stable were added: it
+  builds, serves the web app and the API, signs an administrator in, keeps its
+  data across restarts, runs against Postgres, takes over a volume owned by
+  root, fails with a clear message when it cannot write to its volume, and
+  shuts down cleanly. The password reset and sample data commands were run
+  inside it.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
@@ -284,19 +287,35 @@ Tested on 9 December 2026, in the sandbox this version was built in:
     then shows on its page without their name; a stable posting training news,
     which went straight to the top of the board, and finding that a note for
     owners can only go to owners; the board filtered by kind and by horse; and
-    the stable's owner list marking the owner who trains the horse.
+    the stable's owner list marking the owner who trains the horse;
   - owners' race votes: a visitor reading the races, the turnout and an
     earlier result; a member prompted to vote, voting and changing the vote;
     the stable seeing the turnout but no count, calling a vote off with a
     reason, being stopped by a claiming race without its price and a vote
     closing after the first race, and opening a new vote; and the call-off and
-    the new vote reaching the horse's page and the news board.
+    the new vote reaching the horse's page and the news board;
+  - shares in a stable, on 10 December: a visitor without the invitation link
+    finding nothing, and the stable's public page saying nothing of the offer;
+    a member opening the offer through its link, held to a horse's limit by
+    what they would own of it through the stable, reserving, cancelling with a
+    reason and reserving again; another member at a horse's limit told how
+    much of it they already own through the stable; staff approving an offer
+    under Regulation D Rule 506(b); a new stable writing its terms, sending
+    them for review, taking a payment and closing the offering, after which
+    the owner list showed the stable's owner and the member in the right
+    shares; a stable refunding a reservation and finding it could not close
+    until enough shares were paid for; and a stable running the fund's account:
+    an entry posted and reversed, a month's fee charged, a payout declared and
+    marked paid, and a call for more money with one member's part paid and
+    another's waived, all of which then showed on the member's statement.
 
   No page scrolled sideways at 390 pixels wide or showed a script error, and
   the public pages, the invitation pages, the licence page, the news board,
-  the stable office's news, owners and race votes tabs and the review desk's
-  licences tab passed an automated accessibility check (axe, WCAG A and AA
-  rules).
+  the stable office's news, owners and race votes tabs, the review desk's
+  licences tab, and every page for shares in a stable (the offer, with its
+  reserve box open, the member's portfolio and statement, each tab of the
+  stable office's page and the review desk's queue) passed an automated
+  accessibility check (axe, WCAG A and AA rules).
 
 Not tested:
 

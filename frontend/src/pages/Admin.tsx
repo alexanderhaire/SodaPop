@@ -7,16 +7,18 @@ import { AuditPanel } from "../components/member/AdminAudit.tsx";
 import { LicencesPanel } from "../components/member/AdminLicences.tsx";
 import { MembersPanel } from "../components/member/AdminMembers.tsx";
 import { ReviewQueue, type Decided } from "../components/member/AdminReview.tsx";
+import { StableSharesQueue, type StableShareDecided } from "../components/member/AdminStableShares.tsx";
 import { StablesPanel } from "../components/member/AdminStables.tsx";
 import { ErrorNotice, PageLoading, Stat, Tabs } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { count, plural } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 
-type Tab = "review" | "stables" | "members" | "licences" | "audit";
+type Tab = "review" | "stable-shares" | "stables" | "members" | "licences" | "audit";
 
 const TAB_NAMES: Record<Tab, string> = {
   review: "Listings to review",
+  "stable-shares": "Shares in stables to review",
   stables: "Stables",
   members: "Members",
   licences: "Owner's licences",
@@ -34,6 +36,7 @@ export function Admin() {
   const overview = useQuery({ queryKey: ["admin", "overview"], queryFn: () => api.get<AdminOverviewDto>("/admin/overview") });
   /** The last decision made on this visit, shown where the listing used to be. */
   const [decided, setDecided] = useState<Decided | null>(null);
+  const [decidedFund, setDecidedFund] = useState<StableShareDecided | null>(null);
 
   if (overview.isPending) return <PageLoading />;
   if (!overview.data) {
@@ -45,11 +48,13 @@ export function Admin() {
   }
 
   const { reviewQueue, stables, users, counts } = overview.data;
+  const fundQueue = overview.data.stableFundsToReview ?? [];
   const stablesToCheck = stables.filter((stable) => stable.verificationStatus !== "verified").length;
   const checksToDo = users.filter((user) => user.kycStatus !== "verified").length;
 
   const openTab = (next: Tab) => {
     if (next !== "review") setDecided(null);
+    if (next !== "stable-shares") setDecidedFund(null);
     setParams(next === "review" ? {} : { tab: next });
   };
 
@@ -62,9 +67,15 @@ export function Admin() {
       <div className="sheet mb-10 grid grid-cols-2 gap-x-8 gap-y-6 p-5 sm:p-6 md:grid-cols-3 lg:grid-cols-5">
         <Stat
           label="Waiting for review"
-          value={count(reviewQueue.length)}
-          tone={reviewQueue.length > 0 ? "cherry" : undefined}
-          hint={reviewQueue.length > 0 ? "A stable is waiting on you" : "Nothing in the queue"}
+          value={count(reviewQueue.length + fundQueue.length)}
+          tone={reviewQueue.length + fundQueue.length > 0 ? "cherry" : undefined}
+          hint={
+            reviewQueue.length + fundQueue.length === 0
+              ? "Nothing in the queue"
+              : fundQueue.length > 0
+                ? `Including ${plural(fundQueue.length, "offering")} of shares in a stable`
+                : "A stable is waiting on you"
+          }
         />
         <Stat label="Open for reservations" value={count(counts.liveOfferings)} hint="Listings members can reserve" />
         <Stat label="Racing for owners" value={count(counts.activeOfferings)} hint="Closed, with owners and books" />
@@ -86,6 +97,7 @@ export function Admin() {
         onChange={openTab}
         tabs={[
           { value: "review", label: "To review", count: reviewQueue.length },
+          { value: "stable-shares", label: "Stable shares", count: fundQueue.length },
           { value: "stables", label: TAB_NAMES.stables, count: stablesToCheck },
           { value: "members", label: TAB_NAMES.members, count: checksToDo },
           { value: "licences", label: "Licences", count: counts.licencesToCheck },
@@ -103,6 +115,7 @@ export function Admin() {
             onOpenStables={() => openTab("stables")}
           />
         )}
+        {tab === "stable-shares" && <StableSharesQueue queue={fundQueue} decided={decidedFund} onDecided={setDecidedFund} />}
         {tab === "stables" && <StablesPanel stables={stables} />}
         {tab === "members" && <MembersPanel users={users} total={counts.users} />}
         {tab === "licences" && <LicencesPanel />}

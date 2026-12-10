@@ -19,10 +19,16 @@ import { StablePage } from "./pages/StablePage.tsx";
 const Account = lazy(() => import("./pages/Account.tsx").then((module) => ({ default: module.Account })));
 const Portfolio = lazy(() => import("./pages/Portfolio.tsx").then((module) => ({ default: module.Portfolio })));
 const Statement = lazy(() => import("./pages/Statement.tsx").then((module) => ({ default: module.Statement })));
+const StableStatement = lazy(() => import("./pages/StableStatement.tsx").then((module) => ({ default: module.StableStatement })));
+// Reached only through a stable's invitation link, so it is loaded when first opened.
+const StableShares = lazy(() => import("./pages/StableShares.tsx").then((module) => ({ default: module.StableShares })));
 const Admin = lazy(() => import("./pages/Admin.tsx").then((module) => ({ default: module.Admin })));
 const Office = lazy(() => import("./pages/office/Office.tsx").then((module) => ({ default: module.Office })));
 const ListingEditor = lazy(() => import("./pages/office/ListingEditor.tsx").then((module) => ({ default: module.ListingEditor })));
 const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((module) => ({ default: module.ManageHorse })));
+const ManageStableShares = lazy(() =>
+  import("./pages/office/ManageStableShares.tsx").then((module) => ({ default: module.ManageStableShares })),
+);
 
 /** Lets signed-in people through and sends everyone else to sign in, then back again. */
 function RequireUser({ admin }: { admin?: boolean }) {
@@ -50,6 +56,14 @@ export function App() {
         <Route path="horses/:slug" element={<Horse />} />
         <Route path="news" element={<News />} />
         <Route path="stables/:slug" element={<StablePage />} />
+        <Route
+          path="stables/:slug/shares"
+          element={
+            <Suspense fallback={<PageLoading />}>
+              <StableShares />
+            </Suspense>
+          }
+        />
         <Route path="economics" element={<Economics />} />
         <Route path="owners" element={<Owners />} />
         <Route path="risks" element={<Risks />} />
@@ -61,10 +75,12 @@ export function App() {
           <Route path="account" element={<Account />} />
           <Route path="portfolio" element={<Portfolio />} />
           <Route path="portfolio/:offeringId" element={<Statement />} />
+          <Route path="portfolio/stables/:fundId" element={<StableStatement />} />
           <Route path="office" element={<Office />} />
           <Route path="office/list" element={<ListingEditor />} />
           <Route path="office/listings/:id/edit" element={<ListingEditor />} />
           <Route path="office/horses/:id" element={<ManageHorse />} />
+          <Route path="office/stables/:stableId/shares" element={<ManageStableShares />} />
         </Route>
         <Route element={<RequireUser admin />}>
           <Route path="admin" element={<Admin />} />

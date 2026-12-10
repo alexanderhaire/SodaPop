@@ -135,6 +135,9 @@ function StableCard({ stable, onEdit }: { stable: StableDto; onEdit: () => void 
           <Button variant="secondary" size="sm" onClick={onEdit}>
             <Pencil className="size-4" aria-hidden /> Edit
           </Button>
+          <LinkButton to={`/office/stables/${stable.id}/shares`} variant="secondary" size="sm">
+            Shares in the stable
+          </LinkButton>
           <LinkButton to={`/stables/${stable.slug}`} variant="ghost" size="sm">
             Public page <ExternalLink className="size-4" aria-hidden />
           </LinkButton>
