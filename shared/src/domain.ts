@@ -45,6 +45,9 @@ export const RACE_CLASSES = {
 } as const;
 export type RaceClass = keyof typeof RACE_CLASSES;
 
+/** Races in which the horse runs for a price: anyone with a licence may claim it for that sum. */
+export const CLAIMING_RACE_CLASSES = ["maiden_claiming", "claiming", "allowance_optional_claiming"] as const satisfies readonly RaceClass[];
+
 export const SURFACES = {
   dirt: "Dirt",
   turf: "Turf",

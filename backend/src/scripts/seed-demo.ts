@@ -13,6 +13,7 @@ import { createDb } from "../db/index.ts";
 import { migrate } from "../db/migrate.ts";
 import { setCalendarTimeZone } from "../lib/dates.ts";
 import { DEMO_ACCOUNTS, seedDemo } from "../seed/demo.ts";
+import { seedDemoMarket } from "../seed/demoMarket.ts";
 
 loadDotEnv();
 const config = loadConfig();
@@ -23,6 +24,7 @@ try {
   const ctx = { db, config };
   await ensureAdmin(ctx);
   const seeded = await seedDemo(ctx);
+  await seedDemoMarket(ctx);
   if (seeded) {
     console.log("Sample data loaded. Sign in with any of:");
     for (const [role, email] of Object.entries(DEMO_ACCOUNTS)) console.log(`  ${role.padEnd(13)} ${email}`);

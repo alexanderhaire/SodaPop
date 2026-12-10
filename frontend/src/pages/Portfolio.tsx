@@ -11,6 +11,7 @@ import {
   type SubscriptionDto,
 } from "@sodapop/shared";
 import { HorseArt, HorseCard, OfferingStatusBadge, StableLine } from "../components/horse.tsx";
+import { orderLine, orderProgress } from "../components/market.tsx";
 import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
 import { blankToNull } from "../components/member/forms.ts";
 import { AccreditationBadge, KycBadge, kycMeaning } from "../components/member/status.tsx";
@@ -108,6 +109,20 @@ function HoldingCard({ holding }: { holding: PortfolioHoldingDto }) {
                 label="Your part of the horse's account"
                 detail="Held to pay its bills. It is paid out only when the stable declares a payout."
                 value={usd2(holding.shareOfBalanceCents)}
+              />
+            )}
+            {offering.status === "active" && holding.bookValuePerShareCents !== null && (
+              <ReceiptLine
+                label="Book value of your shares"
+                detail={`${usd2(holding.bookValuePerShareCents)} a share: the horse at its last price tag plus the account, an estimate and not a price`}
+                value={usd2(holding.bookValuePerShareCents * holding.units)}
+              />
+            )}
+            {offering.status === "active" && holding.lastTradePriceCents !== null && (
+              <ReceiptLine
+                label="At the last practice trade"
+                detail={`${usd2(holding.lastTradePriceCents)} a share, between sample accounts`}
+                value={usd2(holding.lastTradePriceCents * holding.units)}
               />
             )}
           </div>
@@ -420,7 +435,7 @@ function CancelDialog({
 
 function PastReservations({ reservations }: { reservations: SubscriptionDto[] }) {
   return (
-    <TableScroll>
+    <TableScroll label="Past reservations">
       <table className="w-full min-w-[520px] border-collapse">
         <thead>
           <tr>
@@ -455,6 +470,40 @@ function PastReservations({ reservations }: { reservations: SubscriptionDto[] })
 }
 
 // --- the member's standing ---------------------------------------------------------------------
+
+function WaitingOrders({ orders }: { orders: PortfolioDto["orders"] }) {
+  const cancel = useSave((orderId: string) => api.post(`/orders/${orderId}/cancel`, {}));
+  return (
+    <>
+      <ErrorNotice error={cancel.error} className="mb-3" />
+      <ul className="divide-y divide-rule-soft border-y border-rule-soft">
+        {orders.map((order) => (
+          <li key={order.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+            <div className="min-w-0">
+              <p className="font-semibold">
+                <Link to={`/horses/${order.horseSlug}#market`} className="hover:underline">
+                  {order.horseName}
+                </Link>
+              </p>
+              <p className="text-sm text-ink-soft">
+                {orderLine(order)} · {orderProgress(order)}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              busy={cancel.isPending && cancel.variables === order.id}
+              onClick={() => cancel.mutate(order.id)}
+              aria-label={`Cancel: ${orderLine(order)}, ${order.horseName}`}
+            >
+              Cancel
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 function Standing({ waitingToPay }: { waitingToPay: boolean }) {
   const { user, platform } = useSession();
@@ -520,6 +569,9 @@ export function Portfolio() {
   }
 
   const { holdings, reservations, totals } = portfolio.data;
+  const orders = portfolio.data.orders ?? [];
+  const valued = holdings.filter((holding) => holding.bookValuePerShareCents !== null);
+  const bookValue = valued.reduce((sum, holding) => sum + (holding.bookValuePerShareCents ?? 0) * holding.units, 0);
   // Listings by invitation the member was let into and has not reserved in. They are on no other page.
   const invitations = portfolio.data.invitations ?? [];
   const waiting = reservations.filter((reservation) => reservation.status === "reserved");
@@ -578,6 +630,9 @@ export function Portfolio() {
                 <Stat label="Capital calls due" value={usd2(0)} hint="Nothing is owed" />
               )}
               <Stat label="Your part of the accounts" value={usd2(inAccounts)} hint="Held by the horses to pay their bills" />
+              {valued.length > 0 && (
+                <Stat label="Book value of your shares" value={usd2(bookValue)} hint="Horses racing now, an estimate from their books" />
+              )}
             </div>
           )}
 
@@ -629,6 +684,16 @@ export function Portfolio() {
                   </div>
                 )}
               </section>
+
+              {orders.length > 0 && (
+                <section aria-labelledby="orders">
+                  <SectionTitle id="orders" title="Practice orders waiting">
+                    They wait in each horse&rsquo;s book until another member matches them or you cancel them. Sample accounts only: no
+                    money changes hands.
+                  </SectionTitle>
+                  <WaitingOrders orders={orders} />
+                </section>
+              )}
 
               {stableShares.length > 0 && (
                 <section aria-labelledby="stables">

@@ -281,7 +281,7 @@ export function Economics() {
           </div>
 
           <div className="sheet p-5 sm:p-6">
-            <TableScroll>
+            <TableScroll label="Where the purse goes">
               <table className="w-full border-collapse">
                 <caption className="pb-3 text-left font-display text-lg font-semibold">
                   A {usd0(purse)} purse, {field} starters

@@ -208,6 +208,7 @@ export function toRaceDto(row: Row, includeDeductions: boolean): RaceDto {
     surface: row.surface ?? null,
     distance: row.distance ?? null,
     purseCents: Number(row.purse_cents),
+    claimingPriceCents: row.claiming_price_cents === null || row.claiming_price_cents === undefined ? null : Number(row.claiming_price_cents),
     fieldSize: row.field_size,
     finishPosition: row.finish_position ?? null,
     deadHeatCount: row.dead_heat_count,

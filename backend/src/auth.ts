@@ -48,6 +48,13 @@ declare module "express-serve-static-core" {
 
 const USER_COLUMNS = `id, email, full_name, role, country, region, phone, kyc_status, accreditation_status, created_at`;
 
+/** The columns toAuthUser reads, from a table joined under another name. */
+export function userColumnsOf(alias: string): string {
+  return USER_COLUMNS.split(", ")
+    .map((column) => `${alias}.${column}`)
+    .join(", ");
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function toAuthUser(row: Record<string, any>): AuthUser {
   return {
@@ -68,7 +75,7 @@ export function toUserDto(user: AuthUser): UserDto {
   return { ...user };
 }
 
-function readCookie(header: string | undefined, name: string): string | null {
+export function readCookie(header: string | undefined, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
     const separator = part.indexOf("=");
@@ -116,9 +123,7 @@ export function loadUser(ctx: AppContext) {
     if (token) {
       const row = await one(
         ctx.db,
-        `SELECT ${USER_COLUMNS.split(", ")
-          .map((column) => `u.${column}`)
-          .join(", ")}
+        `SELECT ${userColumnsOf("u")}
            FROM sessions s JOIN users u ON u.id = s.user_id
           WHERE s.token_hash = $1 AND s.expires_at > now()`,
         [hashToken(token)],

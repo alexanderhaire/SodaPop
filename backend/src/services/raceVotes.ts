@@ -43,6 +43,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from "../lib/err
 import { newId } from "../lib/security.ts";
 import { insertNews } from "./board.ts";
 import { lockManagedOffering, requireStatus } from "./common.ts";
+import { reopenSoon } from "./market.ts";
 
 /** How many votes the horse's page shows, newest first. */
 const VOTES_SHOWN = 5;
@@ -340,7 +341,7 @@ export async function stopRaceVote(
   clock?: Date,
 ): Promise<{ outcome: "called_off" | "declined" }> {
   const now = clock ?? new Date();
-  return ctx.db.tx(async (tx) => {
+  const stopped = await ctx.db.tx(async (tx) => {
     const found = await one(tx, `SELECT offering_id FROM race_votes WHERE id = $1`, [voteId]);
     if (!found) throw notFound("That vote");
     const offering = await lockManagedOffering(tx, user, found.offering_id);
@@ -391,8 +392,11 @@ export async function stopRaceVote(
       at: clock ?? null,
     });
     await audit(tx, { actorUserId: user.id, action: "race_vote.decline", entity: "race_vote", entityId: voteId, detail: { offeringId: offering.id } });
-    return { outcome: "declined" as const };
+    return { outcome: "declined" as const, offeringId: offering.id };
   });
+  // Insiders could not trade while the race was pending; now it is not.
+  if (stopped.outcome === "declined") await reopenSoon(ctx, stopped.offeringId);
+  return { outcome: stopped.outcome };
 }
 
 // --- reading ---------------------------------------------------------------------------

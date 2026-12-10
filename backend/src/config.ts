@@ -43,6 +43,18 @@ export interface Config {
   /** Load sample horses and accounts into an empty database at startup. */
   seedDemo: boolean;
   demoPassword: string | null;
+  /**
+   * Let members practise trading shares with each other (PRACTICE_MARKET). It
+   * only ever runs on a site holding sample data: a real market in shares
+   * needs a registered trading system. On by default; "off" hides it.
+   */
+  practiceMarket: boolean;
+  /**
+   * The site's public address (PUBLIC_URL), such as https://sodapop.example.
+   * Programs signing in through OAuth are told it. When unset, it is read
+   * from each request.
+   */
+  publicUrl: string | null;
 }
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -105,6 +117,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     timeZone: source.TIME_ZONE?.trim() || DEFAULT_TIME_ZONE,
     seedDemo: flag(source.SEED_DEMO, env === "development"),
     demoPassword: source.DEMO_PASSWORD || null,
+    practiceMarket: flag(source.PRACTICE_MARKET, true),
+    publicUrl: source.PUBLIC_URL?.trim().replace(/\/+$/, "") || null,
   };
 
   if (config.env === "production" && !config.databaseUrl) {
@@ -118,6 +132,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   }
   if (config.adminEmail && !config.adminPassword) {
     throw new Error("ADMIN_EMAIL is set but ADMIN_PASSWORD is not");
+  }
+  if (config.publicUrl && !/^https?:\/\/[^/?#]+$/.test(config.publicUrl)) {
+    throw new Error(`PUBLIC_URL must be the site's address with no path, such as https://sodapop.example; got ${config.publicUrl}`);
   }
   if (config.adminPassword && config.adminPassword.length < 12) {
     throw new Error("ADMIN_PASSWORD must be at least 12 characters");

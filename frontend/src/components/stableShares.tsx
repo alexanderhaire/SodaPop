@@ -152,7 +152,7 @@ export function StableHorsesTable({
     return <p className="leading-relaxed text-ink-soft">The stable has no horse racing or on sale on SodaPop right now.</p>;
   }
   return (
-    <TableScroll>
+    <TableScroll label="The stable's horses">
       <table className="w-full min-w-[540px] border-collapse">
         <thead>
           <tr>
@@ -261,7 +261,7 @@ export function StableAccountTable({
     return { entry, after };
   });
   return (
-    <TableScroll>
+    <TableScroll label="The stable's account">
       <table className="w-full min-w-[620px] border-collapse">
         <thead>
           <tr>

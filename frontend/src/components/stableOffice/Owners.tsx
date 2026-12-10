@@ -50,7 +50,7 @@ export function StableOwners({ office }: FundSectionProps) {
         ))}
       </StackedList>
       <WideOnly>
-        <TableScroll>
+        <TableScroll label="Owners">
           <table className="w-full min-w-[640px] border-collapse">
             <thead>
               <tr>

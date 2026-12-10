@@ -2,7 +2,9 @@
  * What SodaPop publishes about horses, for programs and assistants: the same
  * horses, under the same rules, as the public pages. Used by the data API
  * (/data/v1) and the MCP server (/mcp). Listings by invitation, listings not
- * yet approved, books, and anything about members never come through here.
+ * yet approved, and anything about members never come through here. A horse's
+ * books and the value of its shares do only where its shares trade, as they
+ * do on its page: a buyer sees what a seller sees.
  */
 
 import {
@@ -16,6 +18,7 @@ import {
 import type { AppContext } from "./context.ts";
 import { HttpError } from "./lib/errors.ts";
 import { buildOfferingDetail, listPublicOfferings, requireVisibleOffering } from "./offerings/read.ts";
+import { practiceMarketOn } from "./services/market.ts";
 
 export type Which = "open" | "all";
 
@@ -30,7 +33,7 @@ export async function publicHorse(ctx: AppContext, slug: string): Promise<Offeri
   try {
     const row = await requireVisibleOffering(ctx.db, { slug: slug.trim().toLowerCase() }, null);
     if (row.audience !== "public") return null;
-    return await buildOfferingDetail(ctx.db, row, null);
+    return await buildOfferingDetail(ctx.db, row, null, { invited: false, practiceMarket: await practiceMarketOn(ctx.db, ctx.config) });
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
     throw error;

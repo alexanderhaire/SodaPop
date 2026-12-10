@@ -735,9 +735,33 @@ export function Dialog({
 
 // --- tables ----------------------------------------------------------------------------
 
-/** Wraps a table so wide ledgers scroll sideways on a phone instead of breaking the page. */
-export function TableScroll({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx("-mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0", className)}>{children}</div>;
+/**
+ * Wraps a table so wide ledgers scroll sideways on a phone instead of breaking the page.
+ * While the table does scroll, the wrapper takes keyboard focus, so the arrow keys can scroll it,
+ * and carries `label` as its name. When everything fits, it is no stop for the Tab key.
+ */
+export function TableScroll({ children, className, label }: { children: ReactNode; className?: string; label: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const measure = () => setScrolls(box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    for (const child of box.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className={cx("-mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0", className)}
+      {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": label } : {})}
+    >
+      {children}
+    </div>
+  );
 }
 
 export const TH = "border-b border-ink/70 px-3 py-2 text-left text-xs font-semibold tracking-wide text-ink-faint uppercase first:pl-0 last:pr-0";

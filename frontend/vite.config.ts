@@ -18,6 +18,10 @@ export default defineConfig({
     proxy: {
       "/api": toApi,
       "/uploads": toApi,
+      // For AI assistants: the MCP servers and OAuth. The approval page, /oauth/consent, stays with the web app.
+      "/mcp": toApi,
+      "/.well-known": toApi,
+      "^/oauth/(authorize|token|register|revoke)": toApi,
     },
   },
   build: {

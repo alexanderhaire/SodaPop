@@ -86,7 +86,7 @@ export function OwnerSplitTable({
 }) {
   const amounts = splitByShares(owners, totalCents);
   return (
-    <TableScroll>
+    <TableScroll label="How it divides among owners">
       <table className="w-full min-w-[320px] border-collapse">
         <thead>
           <tr>
@@ -153,7 +153,7 @@ export function StableLines({
         })}
       </StackedList>
       <WideOnly>
-        <TableScroll>
+        <TableScroll label="Each owner's part">
           <table className="w-full min-w-[600px] border-collapse">
             <thead>
               <tr>

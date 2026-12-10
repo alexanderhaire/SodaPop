@@ -312,7 +312,7 @@ function ReservationRows({ offering, subscriptions, ...handlers }: { offering: O
         })}
       </StackedList>
       <WideOnly from="lg">
-        <TableScroll>
+        <TableScroll label="Reservations">
           <table className="w-full min-w-[760px] border-collapse">
             <thead>
               <tr>

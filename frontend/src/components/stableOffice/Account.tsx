@@ -253,7 +253,7 @@ function FeeMonths({ office, onCharge }: { office: FundSectionProps["office"]; o
         Charge each month once; nothing is taken until you do.{" "}
         {due.length > 0 ? `${plural(due.length, "month")} not charged yet.` : "Every month so far has been charged."}
       </p>
-      <TableScroll className="mt-4">
+      <TableScroll label="The stable's fee, month by month" className="mt-4">
         <table className="w-full min-w-[420px] border-collapse">
           <thead>
             <tr>

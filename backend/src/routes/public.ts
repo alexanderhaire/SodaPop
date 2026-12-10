@@ -7,6 +7,7 @@ import { buildOfferingDetail, listPublicOfferings, listStableOfferings, resolveO
 import { buildStableFundDto, resolveStableFund } from "../offerings/stableShareRead.ts";
 import { boardQueryFrom } from "../services/boardQuery.ts";
 import { listBoard } from "../services/board.ts";
+import { practiceMarketOn } from "../services/market.ts";
 import { findStableBySlug } from "../services/listings.ts";
 import { settleDueRaceVotes } from "../services/raceVotes.ts";
 
@@ -27,7 +28,7 @@ export function publicRoutes(ctx: AppContext): Router {
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
     await settleDueRaceVotes(ctx);
-    res.json(await buildOfferingDetail(ctx.db, access.row, req.user, access));
+    res.json(await buildOfferingDetail(ctx.db, access.row, req.user, { ...access, practiceMarket: await practiceMarketOn(ctx.db, ctx.config) }));
   });
 
   // The board: news from every horse on the public list, newest first.

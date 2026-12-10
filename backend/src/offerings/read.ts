@@ -33,13 +33,15 @@ import {
 } from "@sodapop/shared";
 import type { AuthUser } from "../auth.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
-import { iso } from "../lib/dates.ts";
+import { iso, today } from "../lib/dates.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
 import { isInsiderRole, loadInsiders } from "../services/board.ts";
 import { licensedOwners, memberLimit } from "../services/licences.ts";
+import { listMyOrders, marketAvailability } from "../services/market.ts";
 import { loadRaceVotes } from "../services/raceVotes.ts";
 import { throughStableFor } from "../services/stableShares.ts";
+import { bookValuePerShare, loadValueHistory } from "../services/value.ts";
 import { loadPortfolioStableShares } from "./stableShareRead.ts";
 import {
   toCapitalCallDto,
@@ -301,7 +303,7 @@ export async function buildOfferingDetail(
   db: Queryable,
   row: Row,
   user: AuthUser | null | undefined,
-  access: { invited: boolean } = { invited: false },
+  access: { invited: boolean; practiceMarket?: boolean } = { invited: false },
 ): Promise<OfferingDetailDto> {
   const manages = canManage(row, user);
   const [stake, limit, through] = await Promise.all([
@@ -312,8 +314,10 @@ export async function buildOfferingDetail(
   // The stable and paying owners see what is kept to owners.
   const seesOwnersOnly = manages || stake.unitsOwned > 0;
   const visibility = seesOwnersOnly ? "" : "AND visibility = 'public'";
+  // Where a horse's shares trade, a buyer sees what a seller sees: its books are open to everyone who can see it.
+  const seesBooks = seesOwnersOnly || (access.practiceMarket === true && marketAvailability(row, true, today()).on);
 
-  const [documents, updates, races, books, insiders, raceVotes] = await Promise.all([
+  const [documents, updates, races, books, value, insiders, raceVotes] = await Promise.all([
     db.query(`SELECT * FROM offering_documents WHERE offering_id = $1 ${visibility} ORDER BY created_at, id`, [row.id]),
     db.query(
       `SELECT u.*, CASE WHEN u.author_user_id = $2 THEN $3 ELSE 'SodaPop' END AS author_name
@@ -322,8 +326,9 @@ export async function buildOfferingDetail(
         ORDER BY u.created_at DESC, u.id`,
       [row.id, row.stable.owner_user_id, row.stable.name],
     ),
-    loadRaces(db, row.id, seesOwnersOnly),
-    seesOwnersOnly && row.closed_at ? loadBooks(db, row.id, iso(row.closed_at)) : Promise.resolve(null),
+    loadRaces(db, row.id, seesBooks),
+    seesBooks && row.closed_at ? loadBooks(db, row.id, iso(row.closed_at)) : Promise.resolve(null),
+    seesBooks && row.closed_at ? loadValueHistory(db, row) : Promise.resolve(null),
     loadInsiders(db, {
       id: row.id,
       status: row.status,
@@ -374,6 +379,7 @@ export async function buildOfferingDetail(
     windUp: row.wind_up ? { ...row.wind_up, note: seesOwnersOnly ? row.wind_up.note : null } : null,
     review: manages ? { notes: row.review_notes ?? null, reviewedAt: iso(row.reviewed_at) } : null,
     books,
+    value,
     viewer,
   };
 }
@@ -564,9 +570,27 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
   const distributionsBy = byOffering(distributions);
   const balanceBy = byOffering(balances);
 
+  // While a horse races: what a share is worth on the books, and the last practice trade.
+  const racing = offeringRows.filter((row) => row.status === "active");
+  const [bookValues, lastTrades, orders] = await Promise.all([
+    Promise.all(racing.map(async (row) => [row.id as string, await bookValuePerShare(db, row)] as const)),
+    racing.length === 0
+      ? Promise.resolve([] as Row[])
+      : db.query(
+          `SELECT DISTINCT ON (offering_id) offering_id, price_cents
+             FROM market_trades WHERE offering_id = ANY($1)
+            ORDER BY offering_id, traded_at DESC, seq DESC`,
+          [racing.map((row) => row.id)],
+        ),
+    listMyOrders(db, user.id, "open"),
+  ]);
+  const bookValueBy = new Map(bookValues);
+  const lastTradeBy = byOffering(lastTrades);
+
   const holdings: PortfolioHoldingDto[] = offeringRows.map((row) => {
     const units: number = unitsBy.get(row.id)?.units ?? 0;
     const balance = Number(balanceBy.get(row.id)?.cents ?? 0);
+    const lastTrade = lastTradeBy.get(row.id);
     return {
       offering: toSummaryDto(row),
       units,
@@ -577,6 +601,8 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
       distributionsPendingCents: Number(distributionsBy.get(row.id)?.pending_cents ?? 0),
       callsDueCents: Number(callsBy.get(row.id)?.due_cents ?? 0),
       shareOfBalanceCents: Math.floor((balance * units) / row.units_total),
+      bookValuePerShareCents: bookValueBy.get(row.id) ?? null,
+      lastTradePriceCents: lastTrade ? Number(lastTrade.price_cents) : null,
     };
   });
 
@@ -586,6 +612,7 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
     reservations: reservationRows.map((row) => toSubscriptionDto(row, false)),
     invitations: invitationRows.map(toSummaryDto),
     stableShares,
+    orders,
     totals: {
       paidInCents: total((h) => h.paidInCents),
       contributedCents: total((h) => h.contributedCents),

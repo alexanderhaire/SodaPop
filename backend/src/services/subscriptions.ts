@@ -24,7 +24,7 @@ import { memberLimit } from "./licences.ts";
 import { checkHorseLimitThroughStable } from "./stableShares.ts";
 
 /** Who may buy is decided by how the offering is being made under securities law. */
-function assertEligible(offering: Row, member: { accreditationStatus: string }): void {
+export function assertEligible(offering: Row, member: { accreditationStatus: string }): void {
   if (offering.investor_eligibility !== "accredited_only") return;
   // Rule 506(c) needs verification, not just a tick-box.
   if (offering.securities_path === "reg_d_506c" && member.accreditationStatus !== "verified") {

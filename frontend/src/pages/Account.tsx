@@ -16,6 +16,7 @@ import {
 import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
 import { check, MARK_PROBLEMS, useFormErrors } from "../components/member/forms.ts";
 import { PasswordField } from "../components/member/PasswordField.tsx";
+import { Programs } from "../components/member/Programs.tsx";
 import { countryOptions, placeLine, usStateOptions } from "../components/member/places.ts";
 import { AccreditationBadge, KycBadge, kycMeaning } from "../components/member/status.tsx";
 import { StatusList } from "../components/member/StatusList.tsx";
@@ -463,6 +464,9 @@ function Summary({ user, managesStable }: { user: UserDto; managesStable: boolea
         <a href="#password" className={jump}>
           Password
         </a>
+        <a href="#programs" className={jump}>
+          Assistants and programs
+        </a>
       </nav>
 
       <div className="mt-3 space-y-1 border-t border-dashed border-rule pt-3 text-sm">
@@ -514,7 +518,7 @@ export function Account() {
   return (
     <Page>
       <PageHeader eyebrow="Members" title="Your account">
-        <p>Your details, where your checks with SodaPop stand, and your password.</p>
+        <p>Your details, where your checks with SodaPop stand, your password, and the assistants you let act for you.</p>
       </PageHeader>
       <div className="grid items-start gap-x-10 gap-y-8 lg:grid-cols-[18.5rem_minmax(0,1fr)]">
         <Summary user={user} managesStable={managesStable} />
@@ -523,6 +527,9 @@ export function Account() {
           <IdentityCheck user={user} demoMode={platform.demoMode} />
           <AccreditedStatus user={user} />
           <PasswordForm email={user.email} />
+          <Card id="programs" title="Assistants and programs">
+            <Programs practiceMarket={platform.practiceMarket} />
+          </Card>
         </div>
       </div>
     </Page>

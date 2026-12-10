@@ -9,6 +9,7 @@ import {
   LEDGER_CATEGORIES,
   LEDGER_CATEGORY_KEYS,
   LEDGER_GROUP_LABELS,
+  isClaimingRace,
   ordinal,
   RACE_CLASSES,
   raceResultInputSchema,
@@ -137,6 +138,7 @@ function RecordResult({ offering, onClose, onDone }: { offering: OfferingDetailD
   const [tied, setTied] = useState(false);
   const [tiedCount, setTiedCount] = useState<number | null>(2);
   const [jockeyName, setJockeyName] = useState("");
+  const [claimingPriceCents, setClaimingPriceCents] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
   const [mode, setMode] = useState<Mode>("terms");
   const [grossCents, setGrossCents] = useState<number | null>(null);
@@ -235,6 +237,7 @@ function RecordResult({ offering, onClose, onDone }: { offering: OfferingDetailD
       finishPosition,
       deadHeatCount: heat,
       jockeyName,
+      claimingPriceCents: isClaimingRace(raceClass) ? claimingPriceCents : null,
       notes,
       ...(mode === "statement"
         ? {
@@ -303,6 +306,16 @@ function RecordResult({ offering, onClose, onDone }: { offering: OfferingDetailD
         <NumberField label="Starters" value={fieldSize} onChange={edit(setFieldSize, "fieldSize", "finishPosition", "deadHeatCount")} error={shown.fieldSize} suffix="horses" hint="How many horses ran." />
         <SelectField label="Finished" value={finish} onChange={edit(setFinish, "finishPosition", "deadHeatCount")} options={finishOptions} error={shown.finishPosition} />
         <TextField label="Jockey" optional value={jockeyName} onChange={edit(setJockeyName, "jockeyName")} maxLength={80} error={shown.jockeyName} list={`${listId}-jockeys`} />
+        {isClaimingRace(raceClass) && (
+          <MoneyField
+            label="Claiming price"
+            optional
+            value={claimingPriceCents}
+            onChange={edit(setClaimingPriceCents, "claimingPriceCents")}
+            error={shown.claimingPriceCents}
+            hint="The price the horse ran for, if it was entered to be claimed. Its value on the books follows the last such price."
+          />
+        )}
         {finishPosition !== null && (
           <div className="sm:col-span-2">
             <Checkbox checked={tied} onChange={edit(setTied, "deadHeatCount")}>

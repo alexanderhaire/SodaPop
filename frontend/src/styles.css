@@ -26,6 +26,11 @@
   --color-gold: #a87412;
   --color-gold-soft: #f4e4b8;
 
+  /* Chart series: the value on the books and the practice trades, checked
+     together for colour blindness and contrast on the card colour. */
+  --color-chart-value: #17754e;
+  --color-chart-trade: #b7810f;
+
   --shadow-sheet: 0 1px 0 rgb(29 27 24 / 0.04), 0 12px 28px -18px rgb(29 27 24 / 0.35);
 }
 

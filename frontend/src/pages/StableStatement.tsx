@@ -105,7 +105,7 @@ function HorseParts({ statement }: { statement: StableShareStatementDto }) {
     return <p className="text-ink-soft">The stable holds no horse that is racing or on sale on SodaPop right now.</p>;
   }
   return (
-    <TableScroll>
+    <TableScroll label="The stable's horses">
       <table className="w-full min-w-[720px] border-collapse">
         <thead>
           <tr>

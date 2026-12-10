@@ -35,5 +35,7 @@ export async function getPlatformInfo(ctx: AppContext): Promise<PlatformInfoDto>
     servicingFeeMonthlyCents: ctx.config.servicingFeeMonthlyCents,
     requireKycToFund: ctx.config.requireKycToFund,
     timeZone: ctx.config.timeZone,
+    // Never on real data: see services/market.ts.
+    practiceMarket: demoMode && ctx.config.practiceMarket,
   };
 }

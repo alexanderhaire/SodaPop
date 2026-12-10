@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import type { OfferingSummaryDto } from "@sodapop/shared";
 import { HorseCard } from "../components/horse.tsx";
 import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
@@ -7,12 +8,15 @@ import { Button, EmptyState, ErrorNotice, LinkButton, Segmented } from "../compo
 import { api } from "../lib/api.ts";
 
 type Filter = "all" | "live" | "active" | "wound_up";
+const FILTERS: readonly Filter[] = ["all", "live", "active", "wound_up"];
 
 const ORDER: Record<string, number> = { live: 0, active: 1, wound_up: 2 };
 
 export function Horses() {
   useTitle("Horses");
-  const [filter, setFilter] = useState<Filter>("all");
+  // A link can open the list on one filter: /horses?show=active.
+  const asked = useSearchParams()[0].get("show");
+  const [filter, setFilter] = useState<Filter>(FILTERS.includes(asked as Filter) ? (asked as Filter) : "all");
   const offerings = useQuery({ queryKey: ["offerings"], queryFn: () => api.get<OfferingSummaryDto[]>("/offerings") });
   const all = [...(offerings.data ?? [])].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9));
   const countOf = (status: Filter) => (status === "all" ? all.length : all.filter((offering) => offering.status === status).length);

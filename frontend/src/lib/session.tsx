@@ -13,6 +13,7 @@ const FALLBACK_PLATFORM: PlatformInfoDto = {
   servicingFeeMonthlyCents: 0,
   requireKycToFund: true,
   timeZone: DEFAULT_TIME_ZONE,
+  practiceMarket: false,
 };
 
 /** Who is signed in. `ready` is false until the first answer arrives. */

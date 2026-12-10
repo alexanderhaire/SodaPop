@@ -13,6 +13,7 @@ import { calendarDate } from "../lib/dates.ts";
 import { conflict } from "../lib/errors.ts";
 import { toEngineTerms } from "../offerings/mappers.ts";
 import { balanceOf, lockManagedOffering, postEntry, requireStatus } from "./common.ts";
+import { cancelOpenOrders } from "./market.ts";
 
 export interface CloseOptions {
   /**
@@ -149,6 +150,7 @@ export async function windUp(ctx: AppContext, user: AuthUser, offeringId: string
       throw conflict("Some distribution payments are still marked unpaid. Pay owners before winding up.");
     }
 
+    await cancelOpenOrders(tx, offeringId, "The partnership was wound up, so this horse's shares no longer trade.");
     await tx.query(`UPDATE offerings SET status = 'wound_up', wound_up_at = now(), wind_up = $2, updated_at = now() WHERE id = $1`, [
       offeringId,
       JSON.stringify(input),

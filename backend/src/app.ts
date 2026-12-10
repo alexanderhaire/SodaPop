@@ -13,11 +13,15 @@ import { authRoutes, loadUser } from "./auth.ts";
 import type { AppContext } from "./context.ts";
 import { dataApiRoutes } from "./dataApi.ts";
 import { mcpRoutes } from "./mcp.ts";
+import { memberMcpRoutes } from "./memberMcp.ts";
+import { oauthRoutes } from "./oauth.ts";
 import { HttpError } from "./lib/errors.ts";
 import { previewFor, withPreview } from "./preview.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { marketRoutes } from "./routes/market.ts";
 import { manageRoutes } from "./routes/manage.ts";
 import { memberRoutes } from "./routes/member.ts";
+import { programRoutes } from "./routes/programs.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { uploadRoutes } from "./routes/uploads.ts";
 import { setCalendarTimeZone } from "./lib/dates.ts";
@@ -132,15 +136,21 @@ export function createApp(ctx: AppContext): Express {
   api.use(memberRoutes(ctx));
   api.use(manageRoutes(ctx));
   api.use(adminRoutes(ctx));
+  api.use(marketRoutes(ctx));
+  api.use(programRoutes(ctx));
   api.use(uploads.api);
   api.use((_req, _res, next) => next(new HttpError(404, "not_found", "There is nothing at this address.")));
   app.use("/api", api);
 
   app.use("/uploads", loadUser(ctx), uploads.files);
 
-  // --- for programs and AI assistants (read-only, public listings only) ----------
+  // --- for programs and AI assistants ----------------------------------------------
+  // Read-only, public listings only, no sign-in:
   app.use("/data/v1", dataApiRoutes(ctx));
+  // Acting for one member, signed in with a key or through OAuth (before /mcp, which it sits under):
+  app.use("/mcp/member", memberMcpRoutes(ctx));
   app.use("/mcp", mcpRoutes(ctx));
+  app.use(oauthRoutes(ctx));
 
   // --- web app -------------------------------------------------------------------
   const indexHtml = path.join(config.frontendDist, "index.html");

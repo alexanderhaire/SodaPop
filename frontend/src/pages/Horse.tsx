@@ -30,7 +30,9 @@ import { HorseArt, OfferingStatusBadge, StableLine } from "../components/horse.t
 import { engineTerms, monthlySpend } from "../lib/offering.ts";
 import { Page, useTitle } from "../components/Layout.tsx";
 import { NextRace, VotePrompt } from "../components/raceVotes.tsx";
+import { MarketBoard, TradePanel, useMarket } from "../components/market.tsx";
 import { defaultUnits, ReservePanel } from "../components/ReservePanel.tsx";
+import { ValueChart } from "../components/valueChart.tsx";
 import {
   Badge,
   cx,
@@ -46,6 +48,7 @@ import {
   Stat,
 } from "../components/ui.tsx";
 import { api, ApiError } from "../lib/api.ts";
+import { useSession } from "../lib/session.tsx";
 import {
   count,
   describeHorse,
@@ -62,9 +65,22 @@ import {
 } from "../lib/format.ts";
 import { NotFound } from "./NotFound.tsx";
 
-function Section({ id, title, intro, children }: { id: string; title: string; intro?: ReactNode; children: ReactNode }) {
+function Section({
+  id,
+  title,
+  intro,
+  first,
+  children,
+}: {
+  id: string;
+  title: string;
+  intro?: ReactNode;
+  /** The first section in the column has no rule above it. */
+  first?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <section id={id} className="scroll-mt-28 border-t border-rule pt-10">
+    <section id={id} className={cx("scroll-mt-28 pt-10", !first && "border-t border-rule")}>
       <h2 className="text-3xl leading-tight font-semibold">{title}</h2>
       {intro && <div className="mt-3 max-w-2xl text-lg leading-relaxed text-ink-soft">{intro}</div>}
       <div className="mt-7">{children}</div>
@@ -358,7 +374,7 @@ function Deal({ offering }: { offering: OfferingDetailDto }) {
   );
 }
 
-function Books({ offering }: { offering: OfferingDetailDto }) {
+function Books({ offering, shared }: { offering: OfferingDetailDto; shared: boolean }) {
   const { books, closingStatement, terms, viewer } = offering;
   if (!books) return null;
   // A month with no upkeep bills is no measure: fall back to the listing's estimate, as the office does.
@@ -369,7 +385,11 @@ function Books({ offering }: { offering: OfferingDetailDto }) {
     <Section
       id="books"
       title="The books"
-      intro="The horse's operating account, kept since the day the offering closed. Only its owners and the managing stable can see this part of the page."
+      intro={
+        shared
+          ? "The horse's operating account, kept since the day the offering closed. While its shares trade, anyone who could buy them sees the same books as its owners."
+          : "The horse's operating account, kept since the day the offering closed. Only its owners and the managing stable can see this part of the page."
+      }
     >
       <div className="grid gap-x-8 gap-y-6 sm:grid-cols-3">
         <Stat label="In the account" value={usd2(books.balanceCents)} tone={books.balanceCents < 0 ? "cherry" : "turf"} />
@@ -398,11 +418,11 @@ function Books({ offering }: { offering: OfferingDetailDto }) {
             <Link to={`/office/horses/${offering.id}`} className="text-sm font-semibold text-turf hover:underline">
               Open the full ledger in the office
             </Link>
-          ) : (
+          ) : viewer.unitsOwned > 0 ? (
             <Link to={`/portfolio/${offering.id}`} className="text-sm font-semibold text-turf hover:underline">
               See my full statement ({count(books.entries.length)} entries)
             </Link>
-          )}
+          ) : null}
         </div>
         <LedgerTable entries={latest} balanceCents={books.balanceCents} />
       </div>
@@ -410,7 +430,7 @@ function Books({ offering }: { offering: OfferingDetailDto }) {
   );
 }
 
-function ClosedPanel({ offering }: { offering: OfferingDetailDto }) {
+function ClosedPanel({ offering, offReason }: { offering: OfferingDetailDto; offReason: string | null }) {
   const { viewer, progress } = offering;
   return (
     <aside className="sheet overflow-hidden shadow-sheet">
@@ -451,8 +471,31 @@ function ClosedPanel({ offering }: { offering: OfferingDetailDto }) {
             </LinkButton>
           </>
         )}
+        {offReason && offering.status === "active" && <p className="mt-4 text-xs leading-relaxed text-ink-faint">{offReason}</p>}
       </div>
     </aside>
+  );
+}
+
+/** Where the chart will be, while the offering is still open. */
+function ValueComing({ offering, practice }: { offering: OfferingDetailDto; practice: boolean }) {
+  return (
+    <section id="value" className="scroll-mt-28 pt-10">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-lg border border-dashed border-rule px-5 py-5">
+        <div className="max-w-xl">
+          <p className="font-semibold">The chart of what a share is worth starts the day this offering closes</p>
+          <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+            {practice
+              ? "From then on it follows the value on the books, day by day, with the price of each practice trade."
+              : "From then on, owners see what a share is worth on the books, day by day."}{" "}
+            Until then, a share costs {usd(offering.unitPriceCents)}.
+          </p>
+        </div>
+        <LinkButton to="/horses?show=active" variant="secondary" size="sm">
+          See horses already racing
+        </LinkButton>
+      </div>
+    </section>
   );
 }
 
@@ -479,6 +522,8 @@ export function Horse() {
   });
   const offering = query.data;
   useTitle(offering?.horse.name);
+  const { platform } = useSession();
+  const market = useMarket(slug, invite, offering?.status === "active");
 
   const [units, setUnits] = useState(1);
   const ownedUnits = offering?.viewer.unitsOwned ?? 0;
@@ -506,7 +551,12 @@ export function Horse() {
   const shareUnits = live ? units : ownedUnits > 0 ? ownedUnits : undefined;
   const benchmark = BENCHMARKS.find((entry) => entry.key === "average_earnings");
   const hasVotes = offering.raceVotes.length > 0;
+  // The practice market, when this horse's shares trade on it.
+  const trading = offering.status === "active" && market.data && market.data.state !== "off" ? market.data : null;
+  const valueComing = live && !byInvitation;
   const nav = [
+    ...(offering.value ? [{ id: "value", label: "Value" }] : []),
+    ...(trading ? [{ id: "market", label: "Trading" }] : []),
     ...NAV.flatMap((item) => (item.id === "record" && hasVotes ? [item, { id: "next-race", label: "Next race" }] : [item])),
     ...(offering.books ? [{ id: "books", label: "The books" }] : []),
   ];
@@ -610,7 +660,34 @@ export function Horse() {
 
       <div className="mt-2 grid items-start gap-x-12 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="order-2 min-w-0 space-y-12 lg:order-1">
-          <section id="horse" className="scroll-mt-28 pt-10">
+          {offering.value ? (
+            <Section
+              id="value"
+              title="Value of a share"
+              first
+              intro={
+                trading
+                  ? `What one share of ${horse.name} is worth on the books, day by day since the offering closed, beside what members paid each other for one.`
+                  : `What one share of ${horse.name} is worth on the books, day by day since the offering closed. Only its owners and the managing stable can see this.`
+              }
+            >
+              <ValueChart value={offering.value} trades={trading?.days ?? []} horseName={horse.name} />
+            </Section>
+          ) : valueComing ? (
+            <ValueComing offering={offering} practice={platform.practiceMarket} />
+          ) : null}
+
+          {trading && (
+            <Section
+              id="market"
+              title="Trading"
+              intro={`Members buy and sell shares of ${horse.name} from each other here, at prices they set. It is a practice market on sample data: the accounts are samples and no money changes hands.`}
+            >
+              <MarketBoard offering={offering} market={trading} />
+            </Section>
+          )}
+
+          <section id="horse" className={cx("scroll-mt-28 pt-10", (offering.value || valueComing) && "border-t border-rule")}>
             <h2 className="text-3xl leading-tight font-semibold">About {horse.name}</h2>
             <p className="prose-plain mt-4 max-w-2xl text-lg">{horse.story}</p>
             <p className="mt-4 text-sm text-ink-faint">
@@ -837,11 +914,26 @@ export function Horse() {
             </p>
           </Section>
 
-          {offering.books && <Books offering={offering} />}
+          {offering.books && <Books offering={offering} shared={Boolean(trading)} />}
         </div>
 
         <div className={cx("order-1 mt-10 lg:sticky lg:top-32 lg:order-2")}>
-          {live ? <ReservePanel offering={offering} units={units} onUnits={setUnits} /> : <ClosedPanel offering={offering} />}
+          {live ? (
+            <ReservePanel offering={offering} units={units} onUnits={setUnits} />
+          ) : trading ? (
+            <>
+              <TradePanel key={offering.id} offering={offering} market={trading} />
+              {offering.viewer.canManage && (
+                <p className="mt-4 text-sm">
+                  <Link to={`/office/horses/${offering.id}`} className="font-semibold text-turf hover:underline">
+                    Open the stable office
+                  </Link>
+                </p>
+              )}
+            </>
+          ) : (
+            <ClosedPanel offering={offering} offReason={market.data?.offReason ?? null} />
+          )}
         </div>
       </div>
 

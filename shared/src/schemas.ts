@@ -7,6 +7,7 @@ import {
   ACCREDITATION_STATUSES,
   AUDIENCES,
   BREEDS,
+  CLAIMING_RACE_CLASSES,
   canBeOwnersOnly,
   DOCUMENT_KINDS,
   HORSE_SEXES,
@@ -466,6 +467,10 @@ export const raceResultInputSchema = z
     finishPosition: z.number().int().min(1).max(30).nullable(),
     deadHeatCount: z.number().int().min(1).max(6).default(1),
     jockeyName: optionalText(80),
+    /** In a claiming race, the price the horse ran for. The value on the books counts the horse at it. */
+    claimingPriceCents: positiveCents()
+      .nullish()
+      .transform((value) => value ?? null),
     /** Gross purse actually credited. Omit to use the schedule estimate. */
     grossPurseCents: cents().nullish(),
     /** Deductions as they appear on the bookkeeper statement. Omit to use the offering's terms. */
@@ -475,6 +480,9 @@ export const raceResultInputSchema = z
   .superRefine((race, ctx) => {
     if (race.finishPosition !== null && race.finishPosition > race.fieldSize) {
       ctx.addIssue({ code: "custom", path: ["finishPosition"], message: "Finish cannot be worse than the field size" });
+    }
+    if (race.claimingPriceCents !== null && !(CLAIMING_RACE_CLASSES as readonly string[]).includes(race.raceClass)) {
+      ctx.addIssue({ code: "custom", path: ["claimingPriceCents"], message: "Only a claiming race has a claiming price" });
     }
   });
 export type RaceResultInput = z.infer<typeof raceResultInputSchema>;
@@ -750,3 +758,58 @@ export const stablePayoutInputSchema = z.object({
   memo: requiredText(3, 300, "A note for owners"),
 });
 export type StablePayoutInput = z.infer<typeof stablePayoutInputSchema>;
+
+// --- the practice market ------------------------------------------------------------
+
+/** The most a share may be offered or bid at: $1,000,000. */
+export const MAX_SHARE_PRICE_CENTS = 100_000_000;
+
+export const orderInputSchema = z
+  .object({
+    side: z.enum(["buy", "sell"]),
+    units: z
+      .number({ error: "Enter how many shares" })
+      .int("Shares are whole numbers")
+      .min(1, "At least one share")
+      .max(1_000_000, "More shares than any horse has"),
+    limitPriceCents: positiveCents(MAX_SHARE_PRICE_CENTS),
+    /** A buyer says whether they work with the horse, as at a reservation. Null means they do not. */
+    insiderRole: z.enum(keysOf(INSIDER_ROLES)).nullable().optional(),
+  })
+  .superRefine((order, ctx) => {
+    if (order.side === "buy" && order.insiderRole === undefined) {
+      ctx.addIssue({ code: "custom", path: ["insiderRole"], message: "Say whether you work with this horse" });
+    }
+  });
+export type OrderInput = z.infer<typeof orderInputSchema>;
+
+/** A stable pausing trading because news is coming; the note is public. */
+export const marketPauseInputSchema = z.object({
+  note: requiredText(10, 500, "What is coming"),
+});
+export type MarketPauseInput = z.infer<typeof marketPauseInputSchema>;
+
+// --- programs acting for a member ---------------------------------------------------
+
+/**
+ * What a program signed in as a member may do. Every key and every connected
+ * app can read; trading is the member's choice for each one.
+ */
+export const API_KEY_SCOPES = {
+  read: "See your shares and your orders",
+  trade: "Place and cancel practice orders for you",
+} as const;
+export type ApiKeyScope = keyof typeof API_KEY_SCOPES;
+
+export const apiKeyInputSchema = z.object({
+  name: requiredText(2, 60, "A name for the key"),
+  /** Let the key place and cancel orders, as well as read. */
+  trade: z.boolean({ error: "Say whether the key may trade" }),
+});
+export type ApiKeyInput = z.infer<typeof apiKeyInputSchema>;
+
+/** A member's answer to a program asking for access through OAuth. */
+export const oauthApprovalSchema = z.object({
+  trade: z.boolean({ error: "Say whether the program may trade" }),
+});
+export type OAuthApproval = z.infer<typeof oauthApprovalSchema>;

@@ -28,6 +28,9 @@ import type { ClosingStatement, DealStructure } from "./offering.ts";
 import type { RacingAssumptions } from "./projection.ts";
 import type { PurseSchedule } from "./purse.ts";
 import type { RaceVoteDecision, RaceVoteStatus } from "./raceVotes.ts";
+import type { MarketBuyers, OrderSide, OrderSource, OrderStatus, PauseKind } from "./market.ts";
+import type { PriceTag, ValuePoint } from "./value.ts";
+import type { ApiKeyScope } from "./schemas.ts";
 import type { RaceTerms } from "./settlement.ts";
 import type { Silks } from "./silks.ts";
 import type { StableAccountCategory, StableFundClosing, StableFundStatus } from "./stableShares.ts";
@@ -72,6 +75,8 @@ export interface PlatformInfoDto {
   servicingFeeMonthlyCents: number;
   /** Whether a member's identity must be verified before the stable may record their payment. */
   requireKycToFund: boolean;
+  /** True while members can practise buying and selling shares with each other: only on a site holding sample data. */
+  practiceMarket: boolean;
   /** The time zone SodaPop's calendar days are in, such as America/New_York. */
   timeZone: string;
 }
@@ -259,6 +264,8 @@ export interface RaceDto {
   surface: Surface | null;
   distance: string | null;
   purseCents: number;
+  /** In a claiming race, the price the horse ran for. */
+  claimingPriceCents: number | null;
   fieldSize: number;
   finishPosition: number | null;
   deadHeatCount: number;
@@ -353,8 +360,13 @@ export interface OfferingDetailDto extends OfferingSummaryDto {
   /** The note is the stable's word to the owners: null for everyone else. */
   windUp: { reason: WindUpReason; note: string | null; effectiveOn: string } | null;
   review: { notes: string | null; reviewedAt: string | null } | null;
-  /** Books of the horse's operating account. Null unless the viewer owns shares or manages the offering. */
+  /**
+   * Books of the horse's operating account. Null unless the viewer owns shares or manages the offering,
+   * or the horse's shares trade, when everyone who can buy them sees what the sellers see.
+   */
   books: OfferingBooksDto | null;
+  /** What a share is worth on the books, from the closing on. Shown wherever the books are. */
+  value: ValueHistoryDto | null;
   viewer: ViewerDto;
 }
 
@@ -489,6 +501,10 @@ export interface PortfolioHoldingDto {
   callsDueCents: number;
   /** This holding's pro-rata share of the operating balance. */
   shareOfBalanceCents: number;
+  /** What a share is worth on the books today, while the horse races (shared/src/value.ts). */
+  bookValuePerShareCents: number | null;
+  /** The last practice trade's price, where the practice market runs. */
+  lastTradePriceCents: number | null;
 }
 
 export interface PortfolioDto {
@@ -501,6 +517,8 @@ export interface PortfolioDto {
   invitations: OfferingSummaryDto[];
   /** Shares in stables the member holds or has reserved. */
   stableShares: PortfolioStableShareDto[];
+  /** The member's practice orders still waiting, in every horse. */
+  orders: MarketOrderDto[];
   totals: {
     paidInCents: number;
     contributedCents: number;
@@ -790,4 +808,188 @@ export interface StableFundReviewItemDto {
   terms: StableFundTermsDto;
   horses: StableFundHorseDto[];
   submittedAt: string | null;
+}
+
+// --- the value of a share ------------------------------------------------------
+
+export interface ValueEventDto {
+  date: string;
+  kind: "race" | "payout" | "call" | "sale" | "left";
+  /** In plain words, for the chart, the table under it and assistants: "2nd of 9 at Oaklawn Park". */
+  text: string;
+  /** What it did to each share on the books, signed: a race's net purse, a payout, a call, a sale. */
+  perShareCents: number | null;
+}
+
+export interface ValueHistoryDto {
+  /** The value holds from each point's date until the next point. */
+  points: ValuePoint[];
+  /** What the horse itself was counted at, and why. */
+  priceTags: PriceTag[];
+  /** The last day covered: today, or the day the books closed. */
+  through: string;
+  events: ValueEventDto[];
+  unitsTotal: number;
+  /** What a share cost in the offering. */
+  offeringPriceCents: number;
+}
+
+// --- the practice market ----------------------------------------------------------
+
+/** Who traded, by insider group. Members are never named. */
+export type InsiderKind = InsiderHoldingDto["kind"];
+
+export interface MarketPauseDto {
+  kind: PauseKind;
+  since: string;
+  /** Why, in the words of whoever paused it, or the race for a race-day pause. */
+  note: string;
+  /** For a stable's or SodaPop's pause: its id, to lift it. */
+  id: string | null;
+}
+
+export interface MarketLevelDto {
+  priceCents: number;
+  units: number;
+  orders: number;
+}
+
+export interface MarketTradeDto {
+  id: string;
+  tradedAt: string;
+  priceCents: number;
+  units: number;
+  buyerInsider: InsiderKind | null;
+  sellerInsider: InsiderKind | null;
+  /** Made at the one price that reopened a paused market. */
+  auction: boolean;
+}
+
+/** One calendar day's trades, for the chart. */
+export interface MarketDayDto {
+  date: string;
+  lastPriceCents: number;
+  lowPriceCents: number;
+  highPriceCents: number;
+  units: number;
+  trades: number;
+}
+
+export interface MarketOrderDto {
+  id: string;
+  offeringId: string;
+  horseName: string;
+  horseSlug: string;
+  side: OrderSide;
+  limitPriceCents: number;
+  units: number;
+  unitsFilled: number;
+  /** What the shares traded so far went for, on average; null until some have. */
+  averagePriceCents: number | null;
+  status: OrderStatus;
+  source: OrderSource;
+  createdAt: string;
+  closedAt: string | null;
+  cancelReason: string | null;
+}
+
+export interface MarketViewerDto {
+  signedIn: boolean;
+  unitsOwned: number;
+  /** Shares already offered in the viewer's open sell orders. */
+  unitsOffered: number;
+  /** Shares still wanted in the viewer's open buy orders. */
+  unitsBid: number;
+  /** The most more the viewer may buy under the per-member limit; null when there is none. */
+  roomToBuy: number | null;
+  /** Why the viewer cannot buy or sell now, if they cannot. */
+  buyBlocked: string | null;
+  sellBlocked: string | null;
+  insider: InsiderKind | null;
+  /** Waiting orders first, then the latest finished ones. */
+  orders: MarketOrderDto[];
+}
+
+export interface MarketDto {
+  /** Always true for now: sample accounts, no money, and no real shares. */
+  practice: true;
+  /** "off": the horse's shares do not trade here; "paused": orders wait for the auction that reopens it. */
+  state: "off" | "open" | "paused";
+  /** Why the shares do not trade here, when they do not. */
+  offReason: string | null;
+  pause: MarketPauseDto | null;
+  /** Who may buy now, under the route the shares were sold by. */
+  buyers: MarketBuyers | null;
+  rule: string | null;
+  /** Best first, up to ten prices a side. */
+  bids: MarketLevelDto[];
+  asks: MarketLevelDto[];
+  /** Newest first, up to two hundred. */
+  trades: MarketTradeDto[];
+  /** Every day with a trade, oldest first. */
+  days: MarketDayDto[];
+  bookValuePerShareCents: number | null;
+  /** While a race the owners chose is pending, people who work with the horse cannot trade. */
+  insiderWindowClosed: { raceDate: string; track: string } | null;
+  viewer: MarketViewerDto;
+}
+
+// --- programs acting for a member ---------------------------------------------------
+
+/** A key a member made for a program, such as Claude Code. The key itself is shown once, when made. */
+export interface ApiKeyDto {
+  id: string;
+  name: string;
+  /** The key's first characters, so the member can tell keys apart. */
+  prefix: string;
+  scopes: ApiKeyScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface NewApiKeyDto {
+  key: ApiKeyDto;
+  /** The whole key. SodaPop keeps only a hash of it, so this is the only time it can be seen. */
+  secret: string;
+}
+
+/** A program the member let in through OAuth, such as Claude on the web or on a phone. */
+export interface ConnectedAppDto {
+  id: string;
+  /** The name the program gave itself. Programs name themselves, so this is not proof of who made it. */
+  name: string;
+  /** Where the program sends people back to after they approve it, such as claude.ai. */
+  sites: string[];
+  scopes: ApiKeyScope[];
+  connectedAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface ProgramAccessDto {
+  /** The address an assistant connects to, to act for a member. */
+  memberMcpUrl: string;
+  /** The address of the public MCP server, which needs no sign-in and reads only the public list. */
+  publicMcpUrl: string;
+  keys: ApiKeyDto[];
+  apps: ConnectedAppDto[];
+}
+
+/** A program asking a member for access, as the approval page shows it. */
+export interface OAuthRequestDto {
+  id: string;
+  program: {
+    name: string | null;
+    /** Its own web address, if it gave one. */
+    website: string | null;
+  };
+  /** Where the member is sent after answering: the host, or the app's own scheme. */
+  returnsTo: string;
+  /** What it asked for. Reading is always included; trading only if it asked. */
+  scopes: ApiKeyScope[];
+  expiresAt: string;
+}
+
+/** Where to send the member's browser after they answer a program. */
+export interface OAuthAnswerDto {
+  redirectTo: string;
 }

@@ -10,6 +10,8 @@ export * from "./presets.ts";
 export * from "./licensing.ts";
 export * from "./raceVotes.ts";
 export * from "./stableShares.ts";
+export * from "./value.ts";
+export * from "./market.ts";
 export * from "./silks.ts";
 export * from "./domain.ts";
 export * from "./schemas.ts";

@@ -1,16 +1,19 @@
 /**
- * A read-only MCP server, so a member or the member's AI assistant can ask
- * SodaPop about horses directly. It serves exactly what the public pages
+ * The public MCP server, so anyone's AI assistant can ask SodaPop about
+ * horses directly, with no sign-in. It serves exactly what the public pages
  * serve: approved listings on the public list. Listings by invitation,
- * listings still in review, members' books and anyone's personal details
- * are never reachable here. Nothing in it buys, sells or moves money.
+ * listings still in review, members' books and anyone's personal details are
+ * never reachable here, and nothing in it buys, sells or moves money.
+ *
+ * Acting for one member, signed in, is the member server's job (memberMcp.ts);
+ * it offers these same tools, through registerHorseTools, as that member sees them.
  *
  * Transport: MCP Streamable HTTP in stateless mode, at POST /mcp.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import express, { type Request, type Router } from "express";
+import express, { type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
@@ -32,10 +35,11 @@ import {
 } from "@sodapop/shared";
 import type { AppContext } from "./context.ts";
 import { HttpError } from "./lib/errors.ts";
+import { siteOrigin } from "./lib/origin.ts";
 import { publicHorse, publicHorses, racePayout, yearOfRacing } from "./publicData.ts";
 import { listBoard, type BoardKind } from "./services/board.ts";
 
-const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 const INSTRUCTIONS = [
   "SodaPop lists shares in racehorses, sold by the stables that race them, with every purse and every bill on the record.",
@@ -44,7 +48,7 @@ const INSTRUCTIONS = [
   "Money figures are US dollars. Estimates of a year's racing are illustrations from the stable's own assumptions, not promises.",
 ].join(" ");
 
-function dollars(cents: number): string {
+export function dollars(cents: number): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
   const whole = Math.trunc(abs / 100).toLocaleString("en-US");
@@ -125,6 +129,7 @@ function detail(origin: string, offering: OfferingDetailDto) {
       expectedResult: dollars(year.expectedNetCents),
       expectedResultPerShare: perShare(year.expectedNetCents),
     },
+    valueOfAShare: valueOfAShare(offering),
     races: offering.races.map((race) => ({
       date: race.raceDate,
       track: race.track,
@@ -166,6 +171,26 @@ function detail(origin: string, offering: OfferingDetailDto) {
   };
 }
 
+/**
+ * The estimated value of a share on the horse's books, where SodaPop shows it:
+ * to owners, and to everyone while the horse's shares trade.
+ */
+function valueOfAShare(offering: OfferingDetailDto) {
+  const value = offering.value;
+  const last = value?.points.at(-1);
+  if (!value || !last) return null;
+  const first = value.points[0]!;
+  return {
+    estimate: dollars(last.perShareCents),
+    asOf: value.through,
+    aShareCost: dollars(value.offeringPriceCents),
+    whenTheOfferingClosed: dollars(first.perShareCents),
+    horseCountedAt: dollars(last.horseCents),
+    horsesAccount: dollars(last.cashCents),
+    note: "An estimate from the books: the horse at its last price tag (the offering's valuation, or the claiming price of a claiming race it ran in) plus its account, divided by the shares. It is not a price anyone has paid or will pay.",
+  };
+}
+
 function newsItem(origin: string, item: BoardItemDto) {
   return {
     id: item.id,
@@ -203,11 +228,11 @@ function nextRaceInWords(offering: OfferingDetailDto): string | null {
 }
 
 /** One answer for every tool: readable text for the model, the same facts as structured data. */
-function answer(data: Record<string, unknown>, text: string) {
+export function answer(data: Record<string, unknown>, text: string) {
   return { content: [{ type: "text" as const, text }], structuredContent: data };
 }
 
-function refusal(message: string) {
+export function refusal(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
@@ -215,6 +240,18 @@ const NOT_FOUND = "There is no horse with that name on SodaPop's public list. Us
 
 export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
   const server = new McpServer({ name: "sodapop", title: "SodaPop", version: "2.0.0" }, { instructions: INSTRUCTIONS });
+  registerHorseTools(server, ctx, origin, { horse: (slug) => publicHorse(ctx, slug), notFound: NOT_FOUND });
+  return server;
+}
+
+/** Where get_horse and race_day_payout find a horse: the public list, or what one member may see. */
+export interface HorseSource {
+  horse(slug: string): Promise<OfferingDetailDto | null>;
+  notFound: string;
+}
+
+/** The four tools both servers offer: the public list, one horse, the news and a race-day payout. */
+export function registerHorseTools(server: McpServer, ctx: AppContext, origin: string, source: HorseSource): void {
 
   server.registerTool(
     "list_horses",
@@ -250,8 +287,8 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
       annotations: READ_ONLY,
     },
     async ({ slug }) => {
-      const offering = await publicHorse(ctx, slug);
-      if (!offering) return refusal(NOT_FOUND);
+      const offering = await source.horse(slug);
+      if (!offering) return refusal(source.notFound);
       const data = detail(origin, offering);
       const year = yearOfRacing(offering);
       const insiders = data.insiders.length
@@ -264,6 +301,9 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
         `Record: ${data.record.starts} starts, ${data.record.wins} wins, ${data.record.seconds} seconds, ${data.record.thirds} thirds, ${data.record.earnings} earned.`,
         `Deal: ${data.pricePerShare} a share; ${data.sharesInHorse} shares in the whole horse, valued at ${data.deal.valueOfWholeHorse}; bills ${data.deal.billsPaid}.`,
         `A year of racing (an illustration, not a promise): ${data.aYearOfRacing.starts} starts, ${data.aYearOfRacing.expectedPurseMoneyAfterRaceDayCosts} expected purse money after race-day costs, against ${data.aYearOfRacing.costOfKeepingTheHorse} to keep the horse: ${yearInWords(year.expectedNetCents, offering.terms.unitsTotal)}.`,
+        data.valueOfAShare
+          ? `Estimated value of a share on the books, ${data.valueOfAShare.asOf}: ${data.valueOfAShare.estimate} (a share cost ${data.valueOfAShare.aShareCost}). An estimate, not a price anyone has paid.`
+          : null,
         insiders,
         nextRaceInWords(offering),
         `Full details: ${data.page}`,
@@ -321,8 +361,8 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
       annotations: READ_ONLY,
     },
     async ({ slug, purse, finish, fieldSize }) => {
-      const offering = await publicHorse(ctx, slug);
-      if (!offering) return refusal(NOT_FOUND);
+      const offering = await source.horse(slug);
+      if (!offering) return refusal(source.notFound);
       const field = fieldSize ?? offering.racingAssumptions.fieldSize;
       if (finish > field) return refusal(`A horse cannot finish ${ordinal(finish)} in a field of ${field}.`);
       const result = racePayout(offering, { purseCents: Math.round(purse * 100), finishPosition: finish, fieldSize: field });
@@ -348,13 +388,6 @@ export function buildMcpServer(ctx: AppContext, origin: string): McpServer {
       return answer(data, text);
     },
   );
-
-  return server;
-}
-
-/** The address people reach the site at, for links in answers. */
-function originOf(req: Request): string {
-  return `${req.protocol}://${req.get("host")}`;
 }
 
 export function mcpRoutes(ctx: AppContext): Router {
@@ -373,7 +406,7 @@ export function mcpRoutes(ctx: AppContext): Router {
 
   router.post("/", async (req, res, next) => {
     try {
-      const server = buildMcpServer(ctx, originOf(req));
+      const server = buildMcpServer(ctx, siteOrigin(ctx, req));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => {
         void transport.close();

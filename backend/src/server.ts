@@ -11,8 +11,11 @@ import { loadConfig, loadDotEnv } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { createDb } from "./db/index.ts";
 import { migrate } from "./db/migrate.ts";
+import { reopenDueMarkets } from "./services/market.ts";
+import { pruneProgramAccess } from "./services/programs.ts";
 import { closeDueRaceVotes } from "./services/raceVotes.ts";
 import { seedDemo } from "./seed/demo.ts";
+import { seedDemoMarket } from "./seed/demoMarket.ts";
 
 loadDotEnv();
 const config = loadConfig();
@@ -55,9 +58,16 @@ const server = app.listen(config.port, config.host, () => {
   );
 });
 
-// Expired sessions are useless; clear them out now and a few times a day.
-const sweep = () =>
-  db.query("DELETE FROM sessions WHERE expires_at < now()").catch((error) => console.error("[sessions] sweep failed", error));
+// Sample trades for the practice market, once, on a site showing sample data.
+// After listening, so a large first run never holds up the health check.
+void seedDemoMarket(ctx).catch((error) => console.error("[seed] sample trades failed", error));
+
+// Expired sessions are useless; clear them out now and a few times a day, with
+// programs' spent codes, expired tokens and registrations nobody approved.
+const sweep = async () => {
+  await db.query("DELETE FROM sessions WHERE expires_at < now()").catch((error) => console.error("[sessions] sweep failed", error));
+  await pruneProgramAccess(db).catch((error) => console.error("[programs] sweep failed", error));
+};
 void sweep();
 setInterval(sweep, 6 * 60 * 60 * 1000).unref();
 
@@ -73,6 +83,8 @@ const countVotes = async () => {
   try {
     const closed = await closeDueRaceVotes(db);
     if (closed > 0) console.log(`[votes] counted ${closed} race vote${closed === 1 ? "" : "s"}`);
+    // A practice market paused for a race or news reopens, at one price, once the pause is over.
+    await reopenDueMarkets(ctx);
   } catch (error) {
     console.error("[votes] counting failed", error);
   } finally {

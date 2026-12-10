@@ -26,6 +26,8 @@ const Admin = lazy(() => import("./pages/Admin.tsx").then((module) => ({ default
 const Office = lazy(() => import("./pages/office/Office.tsx").then((module) => ({ default: module.Office })));
 const ListingEditor = lazy(() => import("./pages/office/ListingEditor.tsx").then((module) => ({ default: module.ListingEditor })));
 const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((module) => ({ default: module.ManageHorse })));
+// Reached only when a program such as Claude asks a member for access.
+const OAuthConsent = lazy(() => import("./pages/OAuthConsent.tsx").then((module) => ({ default: module.OAuthConsent })));
 const ManageStableShares = lazy(() =>
   import("./pages/office/ManageStableShares.tsx").then((module) => ({ default: module.ManageStableShares })),
 );
@@ -81,6 +83,7 @@ export function App() {
           <Route path="office/listings/:id/edit" element={<ListingEditor />} />
           <Route path="office/horses/:id" element={<ManageHorse />} />
           <Route path="office/stables/:stableId/shares" element={<ManageStableShares />} />
+          <Route path="oauth/consent" element={<OAuthConsent />} />
         </Route>
         <Route element={<RequireUser admin />}>
           <Route path="admin" element={<Admin />} />

@@ -245,7 +245,7 @@ export function OwnerLines<Line extends OwnerLine>({
         })}
       </StackedList>
       <WideOnly>
-        <TableScroll>
+        <TableScroll label="Each owner's part">
           <table className="w-full min-w-[600px] border-collapse">
             <thead>
               <tr>
@@ -480,7 +480,7 @@ export function OwnerSplit({
 }) {
   const amounts = totalCents === null ? null : ownerSplit(holders, totalCents);
   return (
-    <TableScroll>
+    <TableScroll label="How it divides among owners">
       <table className="w-full min-w-[320px] border-collapse">
         <thead>
           <tr>

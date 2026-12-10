@@ -32,6 +32,7 @@ import { uniqueSlug } from "../lib/slug.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { insertNews } from "./board.ts";
 import { lockManagedOffering, requireStatus, withEngineErrors } from "./common.ts";
+import { endNewsPause, reopenSoon } from "./market.ts";
 
 const MAX_STABLES_PER_USER = 5;
 
@@ -456,7 +457,7 @@ export async function postUpdate(
   offeringId: string,
   input: UpdateInput,
 ): Promise<{ id: string }> {
-  return ctx.db.tx(async (tx) => {
+  const posted = await ctx.db.tx(async (tx) => {
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["live", "active", "wound_up"], "Updates can be posted once the listing is live.");
     const id = newId();
@@ -476,8 +477,13 @@ export async function postUpdate(
       entityId: offeringId,
       detail: { kind: input.kind, visibility: input.visibility },
     });
+    // The stable paused trading because news was coming: the news is out, so trading can resume.
+    if (input.visibility === "public") await endNewsPause(tx, offeringId);
     return { id };
   });
+  // News can also be the word on race day that ends a race-day pause.
+  if (input.visibility === "public") await reopenSoon(ctx, offeringId);
+  return posted;
 }
 
 /** Rows for a stable's public page. */

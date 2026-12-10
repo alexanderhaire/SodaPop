@@ -37,6 +37,7 @@ import {
   withEngineErrors,
 } from "./common.ts";
 import { stablePayoutsReceived, stablePaysHorseCall } from "./stableAccount.ts";
+import { reopenSoon } from "./market.ts";
 
 const BOOKS_CLOSED = "The books open when the offering closes and shut when the co-ownership is wound up.";
 
@@ -184,7 +185,7 @@ export async function recordRace(
   offeringId: string,
   input: RaceResultInput,
 ): Promise<{ id: string; settlement: RaceSettlement }> {
-  return ctx.db.tx(async (tx) => {
+  const recorded = await ctx.db.tx(async (tx) => {
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["active"], "Race results are recorded once the offering has closed.");
     assertBookDate(offering, input.raceDate, "The race date");
@@ -202,8 +203,9 @@ export async function recordRace(
     await tx.query(
       `INSERT INTO races
          (id, offering_id, race_date, track, race_name, race_class, surface, distance, purse_cents, field_size,
-          finish_position, dead_heat_count, jockey_name, gross_purse_cents, deductions_cents, settlement, notes, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+          finish_position, dead_heat_count, jockey_name, gross_purse_cents, deductions_cents, settlement, notes, created_by,
+          claiming_price_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
       [
         raceId,
         offeringId,
@@ -223,6 +225,7 @@ export async function recordRace(
         JSON.stringify(settlement),
         input.notes,
         user.id,
+        input.claimingPriceCents,
       ],
     );
 
@@ -272,6 +275,9 @@ export async function recordRace(
     });
     return { id: raceId, settlement };
   });
+  // The result is posted: a market paused for the race can reopen.
+  await reopenSoon(ctx, offeringId);
+  return recorded;
 }
 
 export async function voidRace(ctx: AppContext, user: AuthUser, raceId: string): Promise<void> {

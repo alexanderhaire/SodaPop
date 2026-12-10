@@ -5,6 +5,8 @@ import * as m0003 from "./migrations/0003_licences.ts";
 import * as m0004 from "./migrations/0004_board.ts";
 import * as m0005 from "./migrations/0005_race_votes.ts";
 import * as m0006 from "./migrations/0006_stable_shares.ts";
+import * as m0007 from "./migrations/0007_market.ts";
+import * as m0008 from "./migrations/0008_program_access.ts";
 
 interface Migration {
   version: number;
@@ -12,7 +14,7 @@ interface Migration {
   sql: string;
 }
 
-const MIGRATIONS: Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006];
+const MIGRATIONS: Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0008];
 
 /** Apply any migrations the database has not seen yet. Safe to run on every start. */
 export async function migrate(db: Db): Promise<number[]> {

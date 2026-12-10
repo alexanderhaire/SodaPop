@@ -30,7 +30,7 @@ export function RaceTable({ races, action }: { races: RaceDto[]; action?: (race:
   const columns = 6 + (action ? 1 : 0);
 
   return (
-    <TableScroll>
+    <TableScroll label="Races">
       <table className="w-full min-w-[640px] border-collapse">
         <thead>
           <tr>
@@ -129,7 +129,7 @@ export function LedgerTable({
   });
 
   return (
-    <TableScroll>
+    <TableScroll label="The horse's account">
       <table className="w-full min-w-[620px] border-collapse">
         <thead>
           <tr>

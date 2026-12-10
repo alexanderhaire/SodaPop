@@ -239,6 +239,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     distance: "6 furlongs",
     deadHeatCount: 1,
     jockeyName: null,
+    claimingPriceCents: null,
     notes: null,
     ...input,
   });

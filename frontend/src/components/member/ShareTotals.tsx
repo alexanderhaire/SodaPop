@@ -23,7 +23,7 @@ export function ShareTotals({ lines, shareLabel }: { lines: StatementLineDto[]; 
   if (groups.length === 0) return <p className="text-ink-soft">Nothing has been posted yet.</p>;
 
   return (
-    <TableScroll>
+    <TableScroll label="Totals by kind, with your share">
       {/* No minimum width: the two figures stay on screen on a phone and the category wraps instead. */}
       <table className="w-full max-w-2xl border-collapse text-sm">
         <thead>

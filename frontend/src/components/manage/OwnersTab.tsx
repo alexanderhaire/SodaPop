@@ -129,7 +129,7 @@ export function OwnersTab({ data }: TabProps) {
         </li>
       </StackedList>
       <WideOnly>
-        <TableScroll>
+        <TableScroll label="Owners">
           <table className="w-full min-w-[620px] border-collapse">
             <thead>
               <tr>
