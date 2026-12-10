@@ -14,7 +14,11 @@ import {
   raceResultInputSchema,
   raceVoteInputSchema,
   raceVoteStopSchema,
+  stableAccountEntryInputSchema,
+  stableFeeInputSchema,
+  stableFundInputSchema,
   stableInputSchema,
+  stablePayoutInputSchema,
   updateInputSchema,
   windUpInputSchema,
 } from "@sodapop/shared";
@@ -22,6 +26,7 @@ import { requireUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { parse } from "../lib/errors.ts";
 import { buildManageOffering, listManagedOfferings } from "../offerings/read.ts";
+import { buildManageStableShares } from "../offerings/stableShareRead.ts";
 import {
   addLedgerEntry,
   cancelCapitalCall,
@@ -50,6 +55,25 @@ import {
   updateStable,
   withdrawListing,
 } from "../services/listings.ts";
+import {
+  addStableEntry,
+  cancelStableCall,
+  cancelStablePayout,
+  chargeStableFee,
+  closeStableFund,
+  createStableCall,
+  createStableFund,
+  declareStablePayout,
+  markStablePayoutPaid,
+  markStableReservationFunded,
+  refundStableReservation,
+  resetStableInvite,
+  reverseStableEntry,
+  settleStableCallLine,
+  submitStableFund,
+  updateStableFund,
+  withdrawStableFund,
+} from "../services/stableShares.ts";
 import { markFunded, refundSubscription } from "../services/subscriptions.ts";
 import { uuidParam } from "./params.ts";
 
@@ -274,6 +298,113 @@ export function manageRoutes(ctx: AppContext): Router {
   router.post("/manage/offerings/:id/wind-up", async (req, res) => {
     const user = requireUser(req);
     await windUp(ctx, user, uuidParam(req, "id"), parse(windUpInputSchema, req.body));
+    res.json(ok);
+  });
+
+  // --- shares in the stable itself --------------------------------------------------
+
+  router.get("/manage/stables/:id/shares", async (req, res) => {
+    res.json(await buildManageStableShares(ctx.db, uuidParam(req, "id"), requireUser(req)));
+  });
+
+  router.post("/manage/stables/:id/shares", async (req, res) => {
+    const user = requireUser(req);
+    res.status(201).json(await createStableFund(ctx, user, uuidParam(req, "id"), parse(stableFundInputSchema, req.body)));
+  });
+
+  router.put("/manage/stable-shares/:id", async (req, res) => {
+    const user = requireUser(req);
+    await updateStableFund(ctx, user, uuidParam(req, "id"), parse(stableFundInputSchema, req.body));
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-shares/:id/submit", async (req, res) => {
+    await submitStableFund(ctx, requireUser(req), uuidParam(req, "id"));
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-shares/:id/withdraw", async (req, res) => {
+    const user = requireUser(req);
+    const { reason } = parse(cancelReasonSchema, req.body ?? {});
+    await withdrawStableFund(ctx, user, uuidParam(req, "id"), reason);
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-shares/:id/invite-link", async (req, res) => {
+    res.json(await resetStableInvite(ctx, requireUser(req), uuidParam(req, "id")));
+  });
+
+  router.post("/manage/stable-reservations/:id/fund", async (req, res) => {
+    const user = requireUser(req);
+    await markStableReservationFunded(ctx, user, uuidParam(req, "id"), parse(paymentReferenceSchema, req.body));
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-reservations/:id/refund", async (req, res) => {
+    const user = requireUser(req);
+    const { reason } = parse(cancelReasonSchema, req.body ?? {});
+    await refundStableReservation(ctx, user, uuidParam(req, "id"), reason);
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-shares/:id/close", async (req, res) => {
+    res.json(await closeStableFund(ctx, requireUser(req), uuidParam(req, "id")));
+  });
+
+  router.post("/manage/stable-shares/:id/entries", async (req, res) => {
+    const user = requireUser(req);
+    res.status(201).json(await addStableEntry(ctx, user, uuidParam(req, "id"), parse(stableAccountEntryInputSchema, req.body)));
+  });
+
+  router.post("/manage/stable-entries/:id/reverse", async (req, res) => {
+    await reverseStableEntry(ctx, requireUser(req), uuidParam(req, "id"));
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-shares/:id/fees", async (req, res) => {
+    const user = requireUser(req);
+    const { month } = parse(stableFeeInputSchema, req.body);
+    res.status(201).json(await chargeStableFee(ctx, user, uuidParam(req, "id"), month));
+  });
+
+  router.post("/manage/stable-shares/:id/payouts", async (req, res) => {
+    const user = requireUser(req);
+    res.status(201).json(await declareStablePayout(ctx, user, uuidParam(req, "id"), parse(stablePayoutInputSchema, req.body)));
+  });
+
+  router.post("/manage/stable-payouts/:id/pay", async (req, res) => {
+    const user = requireUser(req);
+    const { lineId, ...payment } = parse(distributionPaymentSchema, req.body);
+    await markStablePayoutPaid(ctx, user, uuidParam(req, "id"), lineId, payment);
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-payouts/:id/cancel", async (req, res) => {
+    await cancelStablePayout(ctx, requireUser(req), uuidParam(req, "id"));
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-shares/:id/calls", async (req, res) => {
+    const user = requireUser(req);
+    res.status(201).json(await createStableCall(ctx, user, uuidParam(req, "id"), parse(capitalCallInputSchema, req.body)));
+  });
+
+  router.post("/manage/stable-calls/:id/lines/:lineId", async (req, res) => {
+    const user = requireUser(req);
+    const input = parse(callLineActionSchema, req.body);
+    await settleStableCallLine(
+      ctx,
+      user,
+      uuidParam(req, "id"),
+      uuidParam(req, "lineId"),
+      input.action,
+      input.action === "paid" ? { paymentMethod: input.paymentMethod, paymentReference: input.paymentReference } : null,
+    );
+    res.json(ok);
+  });
+
+  router.post("/manage/stable-calls/:id/cancel", async (req, res) => {
+    await cancelStableCall(ctx, requireUser(req), uuidParam(req, "id"));
     res.json(ok);
   });
 

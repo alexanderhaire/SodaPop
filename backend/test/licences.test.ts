@@ -204,10 +204,11 @@ describe("a higher limit for licensed owners", () => {
   });
 
   it("stops counting a licence once it expires", async () => {
-    await test.ctx.db.query(
-      `UPDATE owner_licences SET expires_on = CURRENT_DATE - 1 WHERE authority = 'us-ky' AND user_id = $1`,
-      [owner.id],
-    );
+    // Yesterday on SodaPop's calendar, which is not always yesterday in UTC.
+    await test.ctx.db.query(`UPDATE owner_licences SET expires_on = $2 WHERE authority = 'us-ky' AND user_id = $1`, [
+      owner.id,
+      later(-1),
+    ]);
     const view = await owner.agent.get(`/api/offerings/${kentucky.slug}`).expect(200);
     expect(view.body.viewer).toMatchObject({ maxUnits: 20, hasLicences: false });
     const mine = await owner.agent.get("/api/licences").expect(200);

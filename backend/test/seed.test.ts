@@ -5,7 +5,17 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import type { OfferingDetailDto, OfferingSummaryDto, PortfolioDto, StatementDto } from "@sodapop/shared";
+import {
+  dollars,
+  type ManageStableSharesDto,
+  type OfferingDetailDto,
+  type OfferingSummaryDto,
+  type PortfolioDto,
+  type StableDto,
+  type StableFundDto,
+  type StableShareStatementDto,
+  type StatementDto,
+} from "@sodapop/shared";
 import { DEMO_ACCOUNTS, seedDemo } from "../src/seed/demo.ts";
 import { ADMIN, createTestApp, signIn, type TestApp } from "./helpers.ts";
 
@@ -149,6 +159,62 @@ describe("sample data", () => {
     expect(creamSoda.shareOfBalanceCents).toBe(0);
     expect(creamSoda.distributionsPaidCents).toBeGreaterThan(0);
     expect(creamSoda.distributionsPaidCents).toBeLessThan(creamSoda.paidInCents);
+  });
+
+  it("has three members owning part of Cherry Fizz's horses through the stable", async () => {
+    // Only the stable's owners, the stable and SodaPop see its shares once they are issued.
+    await request(test.app).get("/api/stables/cherry-fizz-racing/shares").expect(404);
+    const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
+    const fund: StableFundDto = (await member.get("/api/stables/cherry-fizz-racing/shares").expect(200)).body;
+    expect(fund).toMatchObject({ status: "active", members: 3, unitsFunded: 105, securitiesPath: "reg_d_506b" });
+    expect(fund.closing).toMatchObject({
+      unitsSold: 105,
+      unitsKeptByPrincipals: 895,
+      paidInCents: dollars(12_600),
+      feeMonthlyCents: dollars(21),
+    });
+    // Soda Pop sold 275 of his 1,000 shares, so the stable kept 725. Thunder Bolt is still on sale.
+    expect(fund.horses.map((horse) => [horse.name, horse.stableUnits, horse.stableUnitsSettled])).toEqual([
+      ["Soda Pop", 725, true],
+      ["Thunder Bolt", 80, false],
+    ]);
+    expect(fund.viewer).toMatchObject({ unitsHeld: 30, canReserve: false });
+
+    // The stable's account adds up. Soda Pop's management fees and the stable's part of his
+    // payout came in through it, and the stable passed some of that on to its owners.
+    const statement: StableShareStatementDto = (await member.get(`/api/portfolio/stables/${fund.id}/statement`).expect(200)).body;
+    expect(statement.entries.reduce((sum, entry) => sum + entry.amountCents, 0)).toBe(statement.balanceCents);
+    const byCategory = (category: string) => statement.entries.filter((entry) => entry.category === category);
+    expect(byCategory("horse_payout").map((entry) => entry.amountCents)).toEqual([dollars(4_350)]);
+    expect(byCategory("horse_fee").length).toBeGreaterThan(0);
+    for (const entry of byCategory("horse_fee")) expect(entry.amountCents).toBeGreaterThan(0);
+    expect(byCategory("stable_fee")).toHaveLength(4);
+    expect(statement.payouts.map((payout) => [payout.amountCents, payout.status])).toEqual([[dollars(30), "paid"]]);
+    expect(statement.horses.find((horse) => horse.name === "Soda Pop")!.shares).toBeCloseTo(21.75);
+
+    const portfolio: PortfolioDto = (await member.get("/api/portfolio").expect(200)).body;
+    expect(portfolio.stableShares.map((holding) => [holding.stable.name, holding.unitsHeld])).toEqual([["Cherry Fizz Racing", 30]]);
+
+    // Thunder Bolt's limit counts what he owns of her through the stable: 30 of 1,000 shares of 80.
+    const thunderBolt: OfferingDetailDto = (await member.get("/api/offerings/thunder-bolt").expect(200)).body;
+    expect(thunderBolt.viewer.throughStable).toMatchObject({ stableName: "Cherry Fizz Racing", stableUnits: 30, room: 1 });
+    expect(thunderBolt.viewer.throughStable!.shares).toBeCloseTo(2.4);
+    // Owners of the stable have no vote on Soda Pop's races: the stable's part votes for nobody.
+    const sodaPop: OfferingDetailDto = (await member.get("/api/offerings/soda-pop").expect(200)).body;
+    expect(sodaPop.raceVotes.find((vote) => vote.status === "open")).toMatchObject({ sharesEligible: 275 });
+
+    // The stable has this month's fee still to charge. Another stable's offering waits for SodaPop.
+    const stable = await signIn(test.app, DEMO_ACCOUNTS.stable, DEMO_PASSWORD);
+    const cherryFizz = ((await stable.get("/api/my/stables").expect(200)).body as StableDto[]).find(
+      (candidate) => candidate.slug === "cherry-fizz-racing",
+    )!;
+    const office: ManageStableSharesDto = (await stable.get(`/api/manage/stables/${cherryFizz.id}/shares`).expect(200)).body;
+    expect(office.current!.balanceCents).toBe(statement.balanceCents);
+    expect(office.current!.owners.map((owner) => owner.units)).toEqual([895, 40, 35, 30]);
+    expect(office.current!.feeMonths.filter((month) => !month.charged)).toHaveLength(1);
+    const admin = await signIn(test.app, ADMIN.email, ADMIN.password);
+    const overview = await admin.get("/api/admin/overview").expect(200);
+    expect(overview.body.stableFundsToReview.map((item: { stable: StableDto }) => item.stable.name)).toEqual(["Root Beer Stables"]);
   });
 
   it("lets the sample stable into its office and nobody else's", async () => {

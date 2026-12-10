@@ -36,6 +36,7 @@ import {
   requireStatus,
   withEngineErrors,
 } from "./common.ts";
+import { stablePayoutsReceived, stablePaysHorseCall } from "./stableAccount.ts";
 
 const BOOKS_CLOSED = "The books open when the offering closes and shut when the co-ownership is wound up.";
 
@@ -421,10 +422,12 @@ export async function markDistributionPaid(
       `UPDATE distribution_lines
           SET status = 'paid', paid_at = now(), payment_reference = $3
         WHERE distribution_id = $1 AND status = 'pending' AND ($2::uuid IS NULL OR id = $2::uuid)
-        RETURNING id`,
+        RETURNING id, user_id, amount_cents`,
       [distributionId, lineId, paymentNote(input)],
     );
     if (updated.length === 0) throw conflict("That payment has already been recorded.");
+    // The stable's own part goes into its account when it has owners of its own.
+    await stablePayoutsReceived(tx, offering, distribution, updated as { id: string; user_id: string; amount_cents: number }[], user.id);
     await finishDistributionIfPaid(tx, distributionId);
     await audit(tx, {
       actorUserId: user.id,
@@ -559,6 +562,8 @@ export async function settleCallLine(
 
     if (action === "paid") {
       if (!input) throw badRequest("Say how the payment was received.");
+      // The stable's own part comes out of its account when it has owners of its own.
+      await stablePaysHorseCall(tx, offering, call, line, user.id);
       await tx.query(
         `UPDATE capital_call_lines SET status = 'paid', paid_at = now(), payment_reference = $2 WHERE id = $1`,
         [lineId, paymentNote(input)],

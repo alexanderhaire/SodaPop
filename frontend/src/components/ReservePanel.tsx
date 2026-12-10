@@ -9,6 +9,7 @@ import { Minus, Plus } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import {
   describeLicences,
+  formatShareCount,
   INSIDER_ROLES,
   licencesNeededFor,
   RISK_ACKNOWLEDGEMENTS,
@@ -26,12 +27,30 @@ import { ProgressBar } from "./horse.tsx";
 import { ReceiptLine, ReceiptTotal } from "./Receipt.tsx";
 import { Button, buttonClass, Checkbox, cx, Dialog, ErrorNotice, LinkButton, Notice } from "./ui.tsx";
 
-/** The most shares this viewer could still reserve, counting any licences SodaPop has checked for them. */
+/**
+ * The most shares this viewer could still reserve, counting any licences
+ * SodaPop has checked for them and what they own of the horse through shares
+ * in its stable.
+ */
 export function maxReservable(offering: OfferingDetailDto): number {
-  const mine = offering.viewer.unitsOwned + offering.viewer.unitsReserved;
-  const cap = offering.viewer.maxUnits;
-  const room = cap === null ? Infinity : Math.max(cap - mine, 0);
+  const { viewer } = offering;
+  const mine = viewer.unitsOwned + viewer.unitsReserved;
+  const cap = viewer.maxUnits;
+  let room = cap === null ? Infinity : Math.max(cap - mine, 0);
+  if (viewer.throughStable?.room != null) room = Math.min(room, viewer.throughStable.room);
   return Math.max(Math.min(offering.progress.unitsAvailable, room), 0);
+}
+
+/** "Through your 30 shares in Cherry Fizz Racing you own the same as 2.4 of this horse's shares." */
+function throughStableNote(offering: OfferingDetailDto): string | null {
+  const through = offering.viewer.throughStable;
+  if (!through) return null;
+  const settled = offering.status !== "live";
+  return (
+    `Through your ${plural(through.stableUnits, "share")} in ${through.stableName} you own ` +
+    `${settled ? "the same as" : "up to the same as"} ${formatShareCount(through.shares)} of this horse's shares` +
+    (offering.viewer.maxUnits !== null ? ", and they count toward its limit." : ".")
+  );
 }
 
 /**
@@ -272,14 +291,17 @@ export function ReservePanel({
   } else if (progress.unitsAvailable <= 0) {
     blocked = { title: "Every share is reserved", body: "Shares can come free if a reservation is cancelled before it is paid." };
   } else if (max <= 0) {
+    const through = throughStableNote(offering);
     blocked = {
       title: "You have reached the limit",
-      body: viewer.hasLicences
-        ? `This offering is limited to ${plural(viewer.maxUnits ?? 0, "share")} for a licensed owner.`
-        : `This offering is limited to ${plural(terms.maxUnitsPerMember ?? 0, "share")} for each member.` +
-          (toHoldMore
-            ? ` Owners with ${describeLicences(toHoldMore)}, checked by SodaPop, can hold up to ${count(terms.licensedMaxUnitsPerMember ?? 0)}.`
-            : ""),
+      body:
+        (viewer.hasLicences
+          ? `This offering is limited to ${plural(viewer.maxUnits ?? 0, "share")} for a licensed owner.`
+          : `This offering is limited to ${plural(terms.maxUnitsPerMember ?? 0, "share")} for each member.`) +
+        (through ? ` ${through}` : "") +
+        (!viewer.hasLicences && toHoldMore
+          ? ` Owners with ${describeLicences(toHoldMore)}, checked by SodaPop, can hold up to ${count(terms.licensedMaxUnitsPerMember ?? 0)}.`
+          : ""),
       link: toHoldMore ? { to: licencePage, label: "How to get licensed" } : undefined,
     };
   } else if (user && compliance.investorEligibility === "accredited_only") {
@@ -350,6 +372,14 @@ export function ReservePanel({
             <div className="mt-2">
               <Quantity value={chosen} max={max} onChange={onUnits} />
             </div>
+            {viewer.throughStable && (
+              <p className="mt-2 text-xs leading-relaxed text-ink-faint">
+                {throughStableNote(offering)}{" "}
+                <Link to={`/stables/${viewer.throughStable.stableSlug}/shares`} className="font-semibold text-turf underline">
+                  Your shares in the stable
+                </Link>
+              </p>
+            )}
             {toHoldMore && (
               <p className="mt-2 text-xs leading-relaxed text-ink-faint">
                 Owners with {describeLicences(toHoldMore)}, checked by SodaPop, can hold up to{" "}

@@ -27,6 +27,12 @@ import { MAX_CENTS } from "./money.ts";
 import { OFFERING_LIMITS } from "./offering.ts";
 import { claimRule, RACE_VOTE_LIMITS } from "./raceVotes.ts";
 import { purseTakeBps } from "./settlement.ts";
+import {
+  isFeeMonth,
+  MANUAL_STABLE_ACCOUNT_CATEGORIES,
+  STABLE_SHARE_ACKNOWLEDGEMENT_KEYS,
+  STABLE_SHARE_LIMITS,
+} from "./stableShares.ts";
 import { SILK_BODY_PATTERNS, SILK_CAP_PATTERNS, SILK_SLEEVE_PATTERNS } from "./silks.ts";
 
 const keysOf = <T extends Record<string, unknown>>(record: T) =>
@@ -654,3 +660,93 @@ export const stableVerificationSchema = z
     }
   });
 export type StableVerificationInput = z.infer<typeof stableVerificationSchema>;
+
+// --- shares in a stable ---------------------------------------------------------
+
+const wholeShares = (what: string) => z.number({ error: what }).int("Use a whole number").min(0, "Cannot be negative");
+
+export const stableFundInputSchema = z
+  .object({
+    unitsTotal: wholeShares("Enter the number of shares")
+      .min(STABLE_SHARE_LIMITS.minUnits, `Make at least ${STABLE_SHARE_LIMITS.minUnits} shares`)
+      .max(STABLE_SHARE_LIMITS.maxUnits, "That is too many shares"),
+    unitsRetained: wholeShares("Enter how many shares the stable keeps"),
+    unitPriceCents: positiveCents(),
+    feeBps: bps(STABLE_SHARE_LIMITS.maxFeeBps),
+    priceBasis: requiredText(20, 2_000, "How you set the price"),
+    useOfMoney: requiredText(20, 2_000, "What the money is for"),
+    minUnitsToClose: wholeShares("Enter the fewest shares that must sell"),
+    maxUnitsPerMember: z.number({ error: "Enter a number" }).int("Use a whole number").min(1, "Allow at least one share").nullable(),
+    closesOn: isoDate.nullable(),
+    riskNotes: optionalText(4_000),
+  })
+  .superRefine((input, ctx) => {
+    if (input.unitsRetained >= input.unitsTotal) {
+      ctx.addIssue({ code: "custom", path: ["unitsRetained"], message: "Keep fewer shares than there are in total" });
+      return;
+    }
+    const offered = input.unitsTotal - input.unitsRetained;
+    if (input.minUnitsToClose > offered) {
+      ctx.addIssue({ code: "custom", path: ["minUnitsToClose"], message: `Cannot be more than the ${offered} shares offered` });
+    }
+    if (input.maxUnitsPerMember !== null && input.maxUnitsPerMember > offered) {
+      ctx.addIssue({ code: "custom", path: ["maxUnitsPerMember"], message: `Cannot be more than the ${offered} shares offered` });
+    }
+    if (offered * input.unitPriceCents > MAX_CENTS) {
+      ctx.addIssue({ code: "custom", path: ["unitPriceCents"], message: "The amount raised would be too large" });
+    }
+  });
+export type StableFundInput = z.infer<typeof stableFundInputSchema>;
+
+export const stableFundReviewSchema = z
+  .object({
+    decision: z.enum(["approve", "request_changes"]),
+    notes: optionalText(4_000),
+    securitiesPath: z.enum(keysOf(SECURITIES_PATHS)).optional(),
+    investorEligibility: z.enum(keysOf(INVESTOR_ELIGIBILITY)).optional(),
+    /** Left out, the stable's own limit stands. */
+    maxUnitsPerMember: z.number().int("Use a whole number").min(1, "Allow at least one share").nullable().optional(),
+  })
+  .superRefine((review, ctx) => {
+    if (review.decision === "approve" && (!review.securitiesPath || review.securitiesPath === "undetermined")) {
+      ctx.addIssue({ code: "custom", path: ["securitiesPath"], message: "Choose how these shares are being offered before approving" });
+    }
+    if (review.decision === "request_changes" && !review.notes) {
+      ctx.addIssue({ code: "custom", path: ["notes"], message: "Tell the stable what needs to change" });
+    }
+  });
+export type StableFundReviewInput = z.infer<typeof stableFundReviewSchema>;
+
+export const stableShareReservationSchema = z.object({
+  units: z
+    .number({ error: "Enter the number of shares" })
+    .int("Use a whole number")
+    .min(1, "Reserve at least one share")
+    .max(STABLE_SHARE_LIMITS.maxUnits, "That is more shares than there are"),
+  acknowledgements: z
+    .array(z.string())
+    .refine((accepted) => STABLE_SHARE_ACKNOWLEDGEMENT_KEYS.every((key) => accepted.includes(key)), {
+      message: "Please confirm each statement before reserving",
+    }),
+});
+export type StableShareReservationInput = z.infer<typeof stableShareReservationSchema>;
+
+export const stableAccountEntryInputSchema = z.object({
+  entryDate: isoDate,
+  category: z.enum(MANUAL_STABLE_ACCOUNT_CATEGORIES),
+  amountCents: positiveCents(),
+  memo: requiredText(3, 300, "A description"),
+});
+export type StableAccountEntryInput = z.infer<typeof stableAccountEntryInputSchema>;
+
+export const stableFeeInputSchema = z.object({
+  month: z.string({ error: "Pick a month" }).refine(isFeeMonth, "Pick a month"),
+});
+export type StableFeeInput = z.infer<typeof stableFeeInputSchema>;
+
+export const stablePayoutInputSchema = z.object({
+  declaredOn: isoDate,
+  totalCents: positiveCents(),
+  memo: requiredText(3, 300, "A note for owners"),
+});
+export type StablePayoutInput = z.infer<typeof stablePayoutInputSchema>;

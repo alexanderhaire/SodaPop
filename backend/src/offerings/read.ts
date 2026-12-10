@@ -9,6 +9,8 @@
  */
 
 import {
+  horseRoomUnderLimit,
+  horseSharesThroughStable,
   ledgerCategoryInfo,
   needsRacingLicence,
   presetForJurisdiction,
@@ -37,6 +39,8 @@ import { sameSecret } from "../lib/security.ts";
 import { isInsiderRole, loadInsiders } from "../services/board.ts";
 import { licensedOwners, memberLimit } from "../services/licences.ts";
 import { loadRaceVotes } from "../services/raceVotes.ts";
+import { throughStableFor } from "../services/stableShares.ts";
+import { loadPortfolioStableShares } from "./stableShareRead.ts";
 import {
   toCapitalCallDto,
   toCapitalCallLineDto,
@@ -300,9 +304,10 @@ export async function buildOfferingDetail(
   access: { invited: boolean } = { invited: false },
 ): Promise<OfferingDetailDto> {
   const manages = canManage(row, user);
-  const [stake, limit] = await Promise.all([
+  const [stake, limit, through] = await Promise.all([
     viewerStake(db, row.id, user),
     memberLimit(db, row, row.horse.breed, user?.id ?? null),
+    user ? throughStableFor(db, row, user.id) : Promise.resolve(null),
   ]);
   // The stable and paying owners see what is kept to owners.
   const seesOwnersOnly = manages || stake.unitsOwned > 0;
@@ -338,6 +343,18 @@ export async function buildOfferingDetail(
     unitsReserved: stake.unitsReserved,
     maxUnits: limit.maxUnits,
     hasLicences: limit.hasLicences,
+    throughStable: through
+      ? {
+          stableName: row.stable.name,
+          stableSlug: row.stable.slug,
+          stableUnits: through.memberStableUnits,
+          shares: horseSharesThroughStable(through.memberStableUnits, through.fundUnitsTotal, through.stableUnitsInHorse),
+          room:
+            limit.maxUnits === null
+              ? null
+              : horseRoomUnderLimit({ ...through, directUnits: stake.unitsOwned + stake.unitsReserved, cap: limit.maxUnits }),
+        }
+      : null,
   };
 
   return {
@@ -489,7 +506,7 @@ export async function buildManageOffering(db: Queryable, offeringId: string, use
 // --- member views -------------------------------------------------------------------
 
 export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<PortfolioDto> {
-  const [offeringRows, holdingRows, paidIn, calls, distributions, balances, reservationRows, invitationRows] = await Promise.all([
+  const [offeringRows, holdingRows, paidIn, calls, distributions, balances, reservationRows, invitationRows, stableShares] = await Promise.all([
     db.query(
       `${OFFERING_SELECT}
         WHERE o.id IN (SELECT offering_id FROM holdings WHERE user_id = $1 AND units > 0)
@@ -537,6 +554,7 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
         ${SUMMARY_ORDER}`,
       [user.id],
     ),
+    loadPortfolioStableShares(db, user.id),
   ]);
 
   const byOffering = <T extends Row>(rows: T[]) => new Map(rows.map((row) => [row.offering_id as string, row]));
@@ -567,6 +585,7 @@ export async function buildPortfolio(db: Queryable, user: AuthUser): Promise<Por
     holdings,
     reservations: reservationRows.map((row) => toSubscriptionDto(row, false)),
     invitations: invitationRows.map(toSummaryDto),
+    stableShares,
     totals: {
       paidInCents: total((h) => h.paidInCents),
       contributedCents: total((h) => h.contributedCents),

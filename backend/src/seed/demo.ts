@@ -15,6 +15,7 @@ import {
   raceTermsFromPreset,
   dollars,
   RISK_ACKNOWLEDGEMENT_KEYS,
+  STABLE_SHARE_ACKNOWLEDGEMENT_KEYS,
   type CostTierId,
   type InsiderRole,
   type LedgerCategory,
@@ -28,6 +29,7 @@ import type { AppContext } from "../context.ts";
 import { one } from "../db/index.ts";
 import { newId } from "../lib/security.ts";
 import { resolveOffering } from "../offerings/read.ts";
+import { resolveStableFund } from "../offerings/stableShareRead.ts";
 import { setState, getState } from "../platform.ts";
 import { setStableVerification } from "../services/admin.ts";
 import { addLedgerEntry, declareDistribution, markDistributionPaid, recordRace } from "../services/books.ts";
@@ -35,6 +37,19 @@ import { closeOffering, windUp } from "../services/closing.ts";
 import { addDocument, createListing, createStable, postUpdate, submitListing } from "../services/listings.ts";
 import { castRaceBallot, closeDueRaceVotes, openRaceVote } from "../services/raceVotes.ts";
 import { reviewOffering } from "../services/review.ts";
+import {
+  addStableEntry,
+  chargeStableFee,
+  closeStableFund,
+  createStableFund,
+  declareStablePayout,
+  feeMonthsFor,
+  markStablePayoutPaid,
+  markStableReservationFunded,
+  reserveStableShares,
+  reviewStableFund,
+  submitStableFund,
+} from "../services/stableShares.ts";
 import { markFunded, reserveUnits } from "../services/subscriptions.ts";
 import { DEMO_ACCOUNTS, DEV_DEMO_PASSWORD } from "./accounts.ts";
 
@@ -52,6 +67,7 @@ function daysFromNow(days: number): string {
 }
 
 const acknowledgements = [...RISK_ACKNOWLEDGEMENT_KEYS];
+const stableAcknowledgements = [...STABLE_SHARE_ACKNOWLEDGEMENT_KEYS];
 
 interface ListingSpec {
   stableId: string;
@@ -108,7 +124,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   const luis = await person(DEMO_ACCOUNTS.secondStable, "Luis Ortega", { region: "NY" });
   const sam = await person(DEMO_ACCOUNTS.member, "Sam Rivera", { region: "OH", accreditationStatus: "self_certified" });
   const ana = await person("ana@sodapop.test", "Ana Kowalczyk", { region: "IL", accreditationStatus: "verified" });
-  const marcus = await person("marcus@sodapop.test", "Marcus Bell", { region: "TN" });
+  const marcus = await person("marcus@sodapop.test", "Marcus Bell", { region: "TN", accreditationStatus: "self_certified" });
   const priya = await person("priya@sodapop.test", "Priya Nair", { region: "NJ" });
   await person("jo@sodapop.test", "Jo Lindqvist", { region: "MN", kycStatus: "not_started" });
   // Soda Pop's trainer, who owns a few shares in him and said so when he reserved.
@@ -348,6 +364,58 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
       { category: "professional_fees", day: 15, amount: 100, memo: "Bookkeeping", payee: "Stride Accounting (sample)" },
     ]);
   }
+  // --- Cherry Fizz sells shares in itself ------------------------------------------
+  // A fund of its horses: a share of the stable is a share of its part of each
+  // one. Sold by invitation, under Regulation D, to accredited members Dana
+  // already knew from Soda Pop. It closed a month after Soda Pop did, so from
+  // then on his management fees and the stable's part of his payouts go
+  // through the stable's own account.
+  const cherryFizzShares = await createStableFund(ctx, dana, cherryFizz.id, {
+    unitsTotal: 1_000,
+    unitsRetained: 600,
+    unitPriceCents: dollars(120),
+    feeBps: 200,
+    priceBasis:
+      "The stable's 725 shares of Soda Pop at his $40,000 valuation ($29,000), Thunder Bolt at her $30,000 purchase price, and $61,000 of the stable's own cash, horse van and tack: $120,000 in all, or $120 a share.",
+    useOfMoney:
+      "The stable's part of Thunder Bolt's bills as she comes to the races, and claiming one or two more horses this year. The money stays in the stable's account, which owners can read on SodaPop.",
+    minUnitsToClose: 100,
+    maxUnitsPerMember: 40,
+    closesOn: null,
+    riskNotes:
+      "The stable has two horses racing or in training. If one is injured or claimed, a large part of what a share is worth goes with it. The stable can buy and sell horses without asking its owners.",
+  });
+  await submitStableFund(ctx, dana, cherryFizzShares.id);
+  await reviewStableFund(ctx, admin, cherryFizzShares.id, {
+    decision: "approve",
+    notes: "Private offering to accredited members the stable already knows. Counsel's structure: the stable manages and is the largest owner of each horse.",
+    securitiesPath: "reg_d_506b",
+  });
+  const fundInvite = await one(db, "SELECT invite_code FROM stable_funds WHERE id = $1", [cherryFizzShares.id]);
+  for (const [member, units] of [
+    [ana, 40],
+    [marcus, 35],
+    [sam, 30],
+  ] as const) {
+    await resolveStableFund(db, cherryFizz.slug, member, fundInvite!.invite_code);
+    const reservation = await reserveStableShares(ctx, member, cherryFizzShares.id, { units, acknowledgements: stableAcknowledgements });
+    await markStableReservationFunded(ctx, dana, reservation.id, { paymentMethod: "ach", paymentReference: "Sample payment" });
+  }
+  await closeStableFund(ctx, dana, cherryFizzShares.id, { asOf: new Date(`${dateAt(4, 1)}T14:00:00Z`) });
+  await db.query(
+    `UPDATE stable_funds SET created_at = $2, submitted_at = $2, reviewed_at = $3, went_live_at = $3, closes_on = $4 WHERE id = $1`,
+    [cherryFizzShares.id, new Date(`${dateAt(5, 6)}T15:00:00Z`), new Date(`${dateAt(5, 9)}T15:00:00Z`), dateAt(4, 1)],
+  );
+  await db.query(`UPDATE stable_fund_invites SET accepted_at = $2 WHERE fund_id = $1`, [
+    cherryFizzShares.id,
+    new Date(`${dateAt(5, 10)}T15:00:00Z`),
+  ]);
+  await db.query(`UPDATE stable_fund_reservations SET created_at = $2, funded_at = $3 WHERE fund_id = $1`, [
+    cherryFizzShares.id,
+    new Date(`${dateAt(5, 12)}T15:00:00Z`),
+    new Date(`${dateAt(5, 20)}T15:00:00Z`),
+  ]);
+
   await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(5, 25), track: "Ellis Park", raceClass: "allowance_optional_claiming", purseCents: dollars(52_000), fieldSize: 9, finishPosition: 3, jockeyName: "C. Marlow (sample)" }));
   await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(4, 22), track: "Ellis Park", raceClass: "allowance", purseCents: dollars(55_000), fieldSize: 8, finishPosition: 6, jockeyName: "C. Marlow (sample)", notes: "Broke slowly and was wide throughout." }));
   await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(3, 19), track: "Churchill Downs", raceClass: "allowance_optional_claiming", purseCents: dollars(48_000), fieldSize: 8, finishPosition: 1, jockeyName: "C. Marlow (sample)", notes: "Sat second, took over at the eighth pole, won by a length and a quarter." }));
@@ -359,6 +427,24 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     kind: "earnings",
   });
   await markDistributionPaid(ctx, dana, sodaPopDistribution.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
+
+  // The stable's own account: its fee each month, its own costs, and part of
+  // Soda Pop's payout passed on to everyone who owns the stable.
+  await addStableEntry(ctx, dana, cherryFizzShares.id, {
+    entryDate: dateAt(3, 28),
+    category: "stable_cost",
+    amountCents: dollars(450),
+    memo: "Accounts for the stable's owners, first quarter (Stride Accounting, sample)",
+  });
+  const stablePayout = await declareStablePayout(ctx, dana, cherryFizzShares.id, {
+    declaredOn: dateAt(2, 12),
+    totalCents: dollars(1_000),
+    memo: "Part of the stable's share of Soda Pop's payout after his Churchill Downs win",
+  });
+  await markStablePayoutPaid(ctx, dana, stablePayout.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
+  const feeMonths = await feeMonthsFor(db, (await one(db, "SELECT * FROM stable_funds WHERE id = $1", [cherryFizzShares.id]))!);
+  // Every month's fee is on the books except this month's, which is not over yet.
+  for (const { month } of feeMonths.slice(0, -1)) await chargeStableFee(ctx, dana, cherryFizzShares.id, month);
 
   await update(dana, sodaPop.id, dateAt(5, 2), "general", "Welcome to the Soda Pop partnership", "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.");
   await update(dana, sodaPop.id, dateAt(5, 26), "race_result", "Third at Ellis Park", "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.");
@@ -844,6 +930,23 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await openInvitation(ana, birchBeer.id);
   await buy(ana, luis, birchBeer.id, 10);
   await openInvitation(sam, birchBeer.id);
+
+  // --- Root Beer Stables asks to sell shares in itself ------------------------------
+  // Waiting for SodaPop to review it and choose how the shares may be offered.
+  const rootBeerShares = await createStableFund(ctx, luis, rootBeer.id, {
+    unitsTotal: 1_000,
+    unitsRetained: 600,
+    unitPriceCents: dollars(90),
+    feeBps: 150,
+    priceBasis:
+      "The stable's 400 shares of Iron Comet at his $85,000 valuation ($34,000), its 40 shares of Birch Beer at his $25,000 claiming price ($10,000), and $46,000 of cash kept for claiming: $90,000 in all, or $90 a share.",
+    useOfMoney: "Claiming two New York-breds at Aqueduct this winter, and the stable's part of their bills for their first year.",
+    minUnitsToClose: 150,
+    maxUnitsPerMember: 30,
+    closesOn: daysFromNow(60),
+    riskNotes: "New York day rates are among the highest in the country, so the stable's part of its horses' bills is large for the size of its string.",
+  });
+  await submitStableFund(ctx, luis, rootBeerShares.id);
 
   // --- owner's licences ---------------------------------------------------------------
   // Ana's New York owner's licence and HISA registration are checked, so she may hold

@@ -21,6 +21,7 @@ import { hasInvitation } from "../offerings/read.ts";
 import { declareInsider } from "./board.ts";
 import { isManager, lockOffering } from "./common.ts";
 import { memberLimit } from "./licences.ts";
+import { checkHorseLimitThroughStable } from "./stableShares.ts";
 
 /** Who may buy is decided by how the offering is being made under securities law. */
 function assertEligible(offering: Row, member: { accreditationStatus: string }): void {
@@ -88,6 +89,8 @@ export async function reserveUnits(
           : `This offering is limited to ${limit}. You can reserve up to ${room} more.${licensedNote}`,
       );
     }
+    // What the member owns of this horse through shares in its stable counts toward the same limit.
+    if (cap !== null) await checkHorseLimitThroughStable(tx, offering, user.id, mine, input.units, cap);
 
     const id = newId();
     const unitPriceCents = Number(offering.unit_price_cents);

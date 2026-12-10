@@ -4,6 +4,7 @@ import { notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { INVITE_CODE_PATTERN } from "../lib/security.ts";
 import { buildOfferingDetail, listPublicOfferings, listStableOfferings, resolveOffering } from "../offerings/read.ts";
+import { buildStableFundDto, resolveStableFund } from "../offerings/stableShareRead.ts";
 import { boardQueryFrom } from "../services/boardQuery.ts";
 import { listBoard } from "../services/board.ts";
 import { findStableBySlug } from "../services/listings.ts";
@@ -46,6 +47,15 @@ export function publicRoutes(ctx: AppContext): Router {
       stable: toStableDto(stable),
       offerings: await listStableOfferings(ctx.db, stable.id, !ownsIt),
     });
+  });
+
+  // Shares in a stable are offered only by invitation: /stables/<slug>/shares?invite=<code>.
+  router.get("/stables/:slug/shares", async (req, res) => {
+    const slug = String(req.params.slug);
+    if (!SLUG.test(slug)) throw notFound("That stable");
+    const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
+    const fund = await resolveStableFund(ctx.db, slug, req.user, invite);
+    res.json(await buildStableFundDto(ctx.db, fund, req.user));
   });
 
   return router;

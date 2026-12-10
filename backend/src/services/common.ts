@@ -12,6 +12,7 @@ import type { AuthUser } from "../auth.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
+import { mirrorHorseFee } from "./stableAccount.ts";
 
 export async function lockOffering(tx: Queryable, offeringId: string): Promise<Row> {
   const row = await one(
@@ -86,6 +87,18 @@ export async function postEntry(tx: Queryable, entry: NewLedgerEntry): Promise<s
       entry.createdBy,
     ],
   );
+  // The stable's management fee goes to the stable; if it has owners of its own, into its account.
+  if (entry.category === "management_fee") {
+    await mirrorHorseFee(tx, {
+      id,
+      offeringId: entry.offeringId,
+      entryDate: entry.entryDate,
+      amountCents: entry.amountCents,
+      memo: entry.memo,
+      reversesEntryId: entry.reversesEntryId ?? null,
+      createdBy: entry.createdBy,
+    });
+  }
   return id;
 }
 

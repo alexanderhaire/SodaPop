@@ -4,12 +4,14 @@ import {
   licenceProgressSchema,
   licenceSubmissionSchema,
   raceBallotInputSchema,
+  stableShareReservationSchema,
   subscriptionInputSchema,
 } from "@sodapop/shared";
 import { requireUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { parse } from "../lib/errors.ts";
 import { buildPortfolio, buildStatement } from "../offerings/read.ts";
+import { buildStableShareStatement } from "../offerings/stableShareRead.ts";
 import {
   authorityParam,
   listMyLicences,
@@ -18,6 +20,7 @@ import {
   submitLicence,
 } from "../services/licences.ts";
 import { castRaceBallot } from "../services/raceVotes.ts";
+import { cancelStableReservation, reserveStableShares } from "../services/stableShares.ts";
 import { cancelReservation, reserveUnits } from "../services/subscriptions.ts";
 import { uuidParam } from "./params.ts";
 
@@ -44,6 +47,25 @@ export function memberRoutes(ctx: AppContext): Router {
     const user = requireUser(req);
     await castRaceBallot(ctx, user, uuidParam(req, "id"), parse(raceBallotInputSchema, req.body));
     res.json({ ok: true });
+  });
+
+  // Shares in a stable, for invited members.
+  router.post("/stable-shares/:id/reservations", async (req, res) => {
+    const user = requireUser(req);
+    const input = parse(stableShareReservationSchema, req.body);
+    res.status(201).json(await reserveStableShares(ctx, user, uuidParam(req, "id"), input));
+  });
+
+  // Members cancel their own unpaid reservations; the stable can cancel any on its offering.
+  router.post("/stable-reservations/:id/cancel", async (req, res) => {
+    const user = requireUser(req);
+    const { reason } = parse(cancelReasonSchema, req.body ?? {});
+    await cancelStableReservation(ctx, user, uuidParam(req, "id"), reason);
+    res.json({ ok: true });
+  });
+
+  router.get("/portfolio/stables/:fundId/statement", async (req, res) => {
+    res.json(await buildStableShareStatement(ctx.db, uuidParam(req, "fundId"), requireUser(req)));
   });
 
   router.get("/portfolio", async (req, res) => {

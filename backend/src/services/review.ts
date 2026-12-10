@@ -12,6 +12,7 @@ import { conflict } from "../lib/errors.ts";
 import { newInviteCode } from "../lib/security.ts";
 import { toEngineTerms } from "../offerings/mappers.ts";
 import { lockOffering, requireStatus, withEngineErrors } from "./common.ts";
+import { checkNewHorseAgainstStableOwners } from "./stableShares.ts";
 
 export async function reviewOffering(
   ctx: AppContext,
@@ -58,6 +59,8 @@ export async function reviewOffering(
       );
     }
     const inviteCode: string | null = audience === "invited" ? (offering.invite_code ?? newInviteCode()) : (offering.invite_code ?? null);
+    // Owners of the stable own part of the horse through it; that must fit the horse's limit too.
+    await checkNewHorseAgainstStableOwners(tx, offering);
 
     await tx.query(
       `UPDATE offerings

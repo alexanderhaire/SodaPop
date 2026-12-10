@@ -30,6 +30,7 @@ import type { PurseSchedule } from "./purse.ts";
 import type { RaceVoteDecision, RaceVoteStatus } from "./raceVotes.ts";
 import type { RaceTerms } from "./settlement.ts";
 import type { Silks } from "./silks.ts";
+import type { StableAccountCategory, StableFundClosing, StableFundStatus } from "./stableShares.ts";
 
 export interface ApiErrorBody {
   error: {
@@ -282,6 +283,19 @@ export interface ViewerDto {
   maxUnits: number | null;
   /** SodaPop has checked every licence this horse needs for this viewer, and none has expired. */
   hasLicences: boolean;
+  /** What the viewer owns of this horse through shares in its stable. Null when they own none. */
+  throughStable: ViewerThroughStableDto | null;
+}
+
+export interface ViewerThroughStableDto {
+  stableName: string;
+  stableSlug: string;
+  /** Shares of the stable the viewer holds or has reserved. */
+  stableUnits: number;
+  /** The same as this many of the horse's shares; while the horse's shares are on sale, the most it could come to. */
+  shares: number;
+  /** How many more shares of the horse the viewer may reserve in their own name, under its limit. Null: the horse has no limit. */
+  room: number | null;
 }
 
 /**
@@ -485,6 +499,8 @@ export interface PortfolioDto {
    * while they are still open. They appear nowhere else on the site.
    */
   invitations: OfferingSummaryDto[];
+  /** Shares in stables the member holds or has reserved. */
+  stableShares: PortfolioStableShareDto[];
   totals: {
     paidInCents: number;
     contributedCents: number;
@@ -516,6 +532,8 @@ export interface StatementDto {
 
 export interface AdminOverviewDto {
   reviewQueue: OfferingSummaryDto[];
+  /** Stables' offerings of shares in themselves, waiting for review. */
+  stableFundsToReview: StableFundReviewItemDto[];
   stables: (StableDto & { ownerName: string; ownerEmail: string; listings: number })[];
   users: UserDto[];
   counts: {
@@ -558,4 +576,218 @@ export interface OwnerLicenceDto {
 export interface LicenceReviewDto extends OwnerLicenceDto {
   id: string;
   member: { id: string; fullName: string; email: string };
+}
+
+// --- shares in a stable -----------------------------------------------------------
+
+export interface StableFundTermsDto {
+  unitsTotal: number;
+  unitsRetained: number;
+  unitsOffered: number;
+  unitPriceCents: number;
+  feeBps: number;
+  priceBasis: string;
+  useOfMoney: string;
+  minUnitsToClose: number;
+  maxUnitsPerMember: number | null;
+  closesOn: string | null;
+  riskNotes: string | null;
+  raiseIfSoldCents: number;
+  feeYearlyIfSoldCents: number;
+  feeMonthlyIfSoldCents: number;
+}
+
+/** One horse the stable keeps part of, as a share in the stable sees it. */
+export interface StableFundHorseDto {
+  offeringId: string;
+  slug: string;
+  name: string;
+  /** The listing's status: live (shares still on sale) or active (racing). */
+  offeringStatus: OfferingStatus;
+  horseStatus: HorseStatus;
+  unitsTotal: number;
+  /** The stable's shares in the horse. While the horse's shares are on sale, the most it could end up with. */
+  stableUnits: number;
+  stableUnitsSettled: boolean;
+  record: HorseRecordDto & { pursesCents: number; billsCents: number };
+}
+
+/** The stable's record across every horse it has run through SodaPop, wound up ones included. */
+export interface StableRecordDto {
+  horses: number;
+  starts: number;
+  wins: number;
+  seconds: number;
+  thirds: number;
+  pursesCents: number;
+  billsCents: number;
+}
+
+export interface StableFundViewerDto {
+  canManage: boolean;
+  /** Signed in, invited, the offering is open and the viewer is not the stable. */
+  canReserve: boolean;
+  unitsHeld: number;
+  unitsReserved: number;
+  /** How many more shares the viewer could reserve, and what limits it. Null when nothing does. */
+  room: { units: number; reason: string } | null;
+}
+
+export interface StableFundDto {
+  id: string;
+  status: StableFundStatus;
+  stable: StableDto;
+  terms: StableFundTermsDto;
+  horses: StableFundHorseDto[];
+  record: StableRecordDto;
+  /** Members' shares reserved or paid for. */
+  unitsTaken: number;
+  unitsFunded: number;
+  members: number;
+  wentLiveAt: string | null;
+  closedAt: string | null;
+  closing: StableFundClosing | null;
+  securitiesPath: SecuritiesPath;
+  investorEligibility: InvestorEligibility;
+  viewer: StableFundViewerDto;
+}
+
+export interface StableAccountEntryDto {
+  id: string;
+  entryDate: string;
+  category: StableAccountCategory;
+  amountCents: number;
+  memo: string;
+  horseName: string | null;
+  horseSlug: string | null;
+  reversesEntryId: string | null;
+  reversed: boolean;
+  /** The stable may reverse this entry by hand. */
+  reversible: boolean;
+  createdAt: string;
+}
+
+export interface StablePaymentLineDto {
+  id: string;
+  name: string;
+  isPrincipal: boolean;
+  units: number;
+  amountCents: number;
+  status: string;
+  paidAt: string | null;
+}
+
+export interface StablePayoutDto {
+  id: string;
+  declaredOn: string;
+  totalCents: number;
+  memo: string;
+  status: "declared" | "paid" | "cancelled";
+  lines: StablePaymentLineDto[];
+}
+
+export interface StableCallDto {
+  id: string;
+  calledOn: string;
+  dueOn: string;
+  totalCents: number;
+  purpose: string;
+  status: "open" | "settled" | "cancelled";
+  lines: StablePaymentLineDto[];
+}
+
+export interface StableOwnerDto {
+  userId: string;
+  name: string;
+  email: string;
+  units: number;
+  isPrincipal: boolean;
+  since: string;
+}
+
+export interface StableReservationDto {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  units: number;
+  totalCents: number;
+  status: "reserved" | "funded" | "cancelled" | "refunded";
+  paymentReference: string | null;
+  cancelledReason: string | null;
+  createdAt: string;
+  fundedAt: string | null;
+}
+
+export interface StableFeeMonthDto {
+  month: string;
+  label: string;
+  amountCents: number;
+  charged: boolean;
+}
+
+/** Everything the stable sees in its office. */
+export interface ManageStableFundDto {
+  fund: StableFundDto;
+  inviteCode: string | null;
+  reviewNotes: string | null;
+  reservations: StableReservationDto[];
+  owners: StableOwnerDto[];
+  balanceCents: number;
+  entries: StableAccountEntryDto[];
+  payouts: StablePayoutDto[];
+  calls: StableCallDto[];
+  feeMonths: StableFeeMonthDto[];
+}
+
+/** The stable's office: its offering of its own shares, and what a share would be a share of today. */
+export interface ManageStableSharesDto {
+  stable: StableDto;
+  /** The offering that is not withdrawn, if the stable has one. */
+  current: ManageStableFundDto | null;
+  horses: StableFundHorseDto[];
+  record: StableRecordDto;
+}
+
+/** A horse as one owner of the stable sees it: their part, through the stable. */
+export interface StatementHorseDto extends StableFundHorseDto {
+  /** The owner's part of the horse, counted in the horse's shares. */
+  shares: number;
+  fraction: number;
+  /** Since the stable's shares were issued: the horse's purses and bills, and the owner's part of each. */
+  pursesSinceCents: number;
+  billsSinceCents: number;
+  myPursesCents: number;
+  myBillsCents: number;
+}
+
+export interface StableShareStatementDto {
+  fund: StableFundDto;
+  units: number;
+  fraction: number;
+  balanceCents: number;
+  /** The owner's part of the balance, rounded to the cent for display. */
+  myBalanceCents: number;
+  entries: StableAccountEntryDto[];
+  horses: StatementHorseDto[];
+  payouts: (StablePaymentLineDto & { payoutId: string; declaredOn: string; memo: string })[];
+  calls: (StablePaymentLineDto & { callId: string; calledOn: string; dueOn: string; purpose: string })[];
+}
+
+export interface PortfolioStableShareDto {
+  fundId: string;
+  stable: Pick<StableDto, "name" | "slug" | "silks">;
+  status: StableFundStatus;
+  unitsHeld: number;
+  unitsTotal: number;
+  unitPriceCents: number;
+  reservations: { id: string; units: number; totalCents: number; status: "reserved" | "funded" | "cancelled"; createdAt: string }[];
+}
+
+export interface StableFundReviewItemDto {
+  id: string;
+  stable: StableDto;
+  terms: StableFundTermsDto;
+  horses: StableFundHorseDto[];
+  submittedAt: string | null;
 }

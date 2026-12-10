@@ -12,11 +12,13 @@ import { isoRequired } from "../lib/dates.ts";
 import { conflict, notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { listReviewQueue } from "../offerings/read.ts";
+import { listStableFundsForReview } from "../offerings/stableShareRead.ts";
 import { countLicencesToCheck } from "./licences.ts";
 
 export async function adminOverview(ctx: AppContext): Promise<AdminOverviewDto> {
-  const [reviewQueue, stables, users, counts, licencesToCheck] = await Promise.all([
+  const [reviewQueue, stableFundsToReview, stables, users, counts, licencesToCheck] = await Promise.all([
     listReviewQueue(ctx.db),
+    listStableFundsForReview(ctx.db),
     ctx.db.query(
       `SELECT s.*, u.full_name AS owner_name, u.email AS owner_email,
               (SELECT COUNT(*) FROM offerings o WHERE o.stable_id = s.id) AS listings
@@ -43,6 +45,7 @@ export async function adminOverview(ctx: AppContext): Promise<AdminOverviewDto> 
   ]);
   return {
     reviewQueue,
+    stableFundsToReview,
     stables: stables.map((row) => ({
       ...toStableDto(row),
       ownerName: row.owner_name,
