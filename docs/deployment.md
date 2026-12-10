@@ -294,11 +294,12 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 and 10 December 2026, in the sandbox this version was built in:
 
-- The full test suite (278 tests) against the in-memory database, on
+- The full test suite (292 tests) against the in-memory database, on
   10 December. The 82 API tests written before the licence helper also passed
   against Postgres 16; the tests added since (licences, the news board, race
   votes, the fixes from the code review, shares in a stable, the value of a
-  share, the practice market and the sign-in for programs) have run only on
+  share, the practice market, the sign-in for programs and the trading
+  screen's market orders, candles and figures) have run only on
   the in-memory database so far. Every database migration up to the one for
   shares in a stable has also run on PostgreSQL 18 on Railway (below). The two
   since, for the practice market and for programs, have run only on the
@@ -320,7 +321,11 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
 - The production build, on 10 December, run as it would be on a host: the
   sign-in's descriptions and registration answered, the member's server
   turned away a request without a key and named the way to sign in, the
-  approval page loaded, and the sample market's 87 trades were loaded.
+  approval page loaded, and the sample market's 87 trades were loaded. Run
+  again the same way after the trading screen was added, on a fresh database:
+  it applied every migration, loaded 182 sample trades, answered the list of
+  markets and the hourly candles, and served the trading screen, which loaded
+  in Chromium with no script errors.
 - The Docker image, on 9 December, before shares in a stable were added: it
   builds, serves the web app and the API, signs an administrator in, keeps its
   data across restarts, runs against Postgres, takes over a volume owned by
@@ -386,6 +391,17 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
     placeholder on a horse whose offering is still open; a member buying two
     shares at the best price on offer, which traded at once; and the market,
     the trade box and the stable's pause control on a desktop and on a phone;
+  - the trading screen, on 10 December: the candle chart with its crosshair,
+    zoom and table view, the depth view and the list of markets, signed out,
+    as a member and as the horse's stable, on a desktop and on a phone; a
+    member buying at market, which traded at once, placing a limit order at
+    the best bid, which waited, and cancelling it, which moved it to the
+    finished orders; selling one share at market while the member's own bid
+    waited lower in the book, which traded with the better bid; and trying to
+    sell twenty, which the order box warned would reach the member's own bid
+    and the server refused, naming the eleven shares that could be sold; a
+    horse whose shares do not trade; and the links from a horse's page and the
+    portfolio;
   - connecting an assistant, on 10 December: the account page's keys and
     connected apps, a key made and shown once with the command for Claude
     Code, and the approval page on a desktop and on a phone.
@@ -397,7 +413,9 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
   reserve box open, the member's portfolio and statement, each tab of the
   stable office's page and the review desk's queue), a racing horse's page
   with its chart, table view and market (signed out, as a member and as its
-  stable, on a desktop and on a phone), the account page's assistants and
+  stable, on a desktop and on a phone), the trading screen (the same, with its
+  depth view, table view, list of markets, both kinds of order, the order
+  box's warnings and the finished orders), the account page's assistants and
   programs, and the approval page passed an automated accessibility check
   (axe, WCAG A and AA rules). A table too wide for the screen can be scrolled
   from the keyboard.
@@ -408,8 +426,8 @@ Not tested:
   data. The demonstration site is the only deployment so far.
 - The stable office, the review desk and the member pages on the deployed
   site. They were clicked through only on a local copy (above).
-- The chart, the practice market and connecting assistants on the deployed
-  site. They have not been deployed yet.
+- The chart, the practice market, the trading screen and connecting
+  assistants on the deployed site. They have not been deployed yet.
 - Claude's own apps and Claude Code connecting to a member's account. The
   sign-in was run with a script that follows the MCP specification, not with
   Claude, which needs a public address to reach. Try both against the

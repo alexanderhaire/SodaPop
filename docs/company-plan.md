@@ -365,7 +365,7 @@ Check them before relying on them.
 | A news board | Built: every stable's news, at the same moment, on the site, through the data API and through the MCP server |
 | An MCP server and data API | Built: read-only for everyone, and an MCP server for each member's own account, which they connect to Claude with a key or an approval |
 | A chart of what a share is worth | Built: the value on the books, day by day, beside the practice market's prices where it runs |
-| A practice market | Built, on sample data only, with the rules planned for the real market so they can be tried. It never runs on real shares |
+| A practice market | Built, on sample data only, with the rules planned for the real market and a trading screen, so both can be tried. It never runs on real shares |
 | AI assistants trading for members | Built for the practice market, only where the member allowed it. With real shares, the venue's rules and counsel decide (question 19) |
 | A trading engine in C++ or Rust | The venue's job, not SodaPop's |
 | Stripe | Yes, with Connect, for the money that moves after an offering closes, once Stripe approves the business. Money for offerings and trades goes through the broker-dealer |
@@ -494,7 +494,10 @@ races nobody re-values the horse (section 8 and question 20).
 **The practice market.** It runs only while the site holds sample data, so the rules in this section can be tried on
 the demonstration site before real money depends on them:
 
-- limit orders, matched by price and then by time, each trade at the price of the order that was waiting;
+- limit orders, matched by price and then by time, each trade at the price of the order that was waiting, and
+  market orders, which trade at once at the best prices on offer but go no more than 5% past the best one, so a thin
+  book cannot fill one at any price;
+- nobody trades with themselves: an order that would reach the member's own order is refused;
 - a buyer passes the checks of a reservation, the per-member limit, licences and shares held through a stable
   included, and who may buy follows the route the shares were sold under: under Regulation A, anyone at once; under
   Regulation Crowdfunding, accredited investors only in the first year; under Regulation D, nobody in the first year;
@@ -504,6 +507,11 @@ the demonstration site before real money depends on them:
 - people who work with the horse cannot trade while it is paused or a chosen race is pending, and their trades are
   shown by group, never by name;
 - each order records whether it came from the website, an AI assistant or a program.
+
+**The trading screen.** Each horse that trades has a screen laid out like an exchange's advanced view: the last price
+and the day's change, candles with the shares traded and the value on the books, the depth of the book, the order book,
+the latest trades, an order box and the member's own orders, refreshed every few seconds. It is what members will
+expect of the real market, built on the practice market so it can be tried first.
 
 **Assistants.** A member connects Claude to their own account, with OAuth for Claude's apps or a key for Claude Code,
 and chooses separately whether it may trade. The server tells the assistant to place only orders the member asked

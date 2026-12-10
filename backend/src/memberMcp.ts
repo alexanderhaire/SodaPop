@@ -85,7 +85,12 @@ function insiderName(kind: InsiderKind): string {
 }
 
 function orderLine(order: MarketOrderDto): string {
-  const limit = order.side === "buy" ? `at up to ${dollars(order.limitPriceCents)}` : `at ${dollars(order.limitPriceCents)} or more`;
+  const limit =
+    order.type === "market"
+      ? `at the best prices on offer (no ${order.side === "buy" ? "more" : "less"} than ${dollars(order.limitPriceCents)})`
+      : order.side === "buy"
+        ? `at up to ${dollars(order.limitPriceCents)}`
+        : `at ${dollars(order.limitPriceCents)} or more`;
   const average = order.averagePriceCents === null ? "" : ` at ${dollars(order.averagePriceCents)} on average`;
   const progress =
     order.status === "filled"
@@ -106,6 +111,7 @@ function orderView(order: MarketOrderDto) {
     horse: order.horseName,
     slug: order.horseSlug,
     side: order.side,
+    type: order.type,
     shares: order.units,
     sharesTraded: order.unitsFilled,
     priceLimit: dollars(order.limitPriceCents),
@@ -425,16 +431,18 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
     {
       title: "Place an order",
       description:
-        "Place a practice order to buy or sell shares in a horse at a price limit. It trades at once with any order it meets, at that order's price, and otherwise waits in the book until it trades or is cancelled. Only place an order the member asked for, after saying its terms back to them.",
+        "Place a practice order to buy or sell shares in a horse. A limit order (the default) names a price limit: it trades at once with any order it meets, at that order's price, and otherwise waits in the book until it trades or is cancelled. A market order takes the best prices on offer at once, going no more than 5% past the best one, and whatever it cannot trade is cancelled. Only place an order the member asked for, after saying its terms back to them.",
       inputSchema: {
         slug: z.string().min(1).max(120).describe("The horse's slug."),
         side: z.enum(["buy", "sell"]),
         shares: z.number().int().min(1).max(1_000_000).describe("How many shares."),
+        order_type: z.enum(["limit", "market"]).optional().describe("limit (the default) or market."),
         limit_price: z
           .number()
           .positive()
           .max(MAX_SHARE_PRICE_CENTS / 100)
-          .describe("US dollars a share, such as 92.50. For a buy, the most to pay; for a sell, the least to accept."),
+          .optional()
+          .describe("Limit orders: US dollars a share, such as 92.50. For a buy, the most to pay; for a sell, the least to accept. Leave out for a market order."),
         works_with_horse: z
           .enum(["no", ...workRoles])
           .optional()
@@ -444,13 +452,20 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
       },
       annotations: PLACES,
     },
-    async ({ slug, side, shares, limit_price, works_with_horse }) =>
+    async ({ slug, side, shares, order_type, limit_price, works_with_horse }) =>
       attempt(async () => {
         const access = await visible(slug);
         if (!access) return refusal(NOT_VISIBLE);
         const name: string = access.row.horse.name;
-        const cents = Math.round(limit_price * 100);
-        if (Math.abs(limit_price * 100 - cents) > 1e-6) return refusal("Prices are in whole cents, such as 92.50.");
+        const type = order_type ?? "limit";
+        let cents: number | undefined;
+        if (type === "limit") {
+          if (limit_price === undefined) return refusal("A limit order needs limit_price: the most to pay a share for a buy, the least to accept for a sell.");
+          cents = Math.round(limit_price * 100);
+          if (Math.abs(limit_price * 100 - cents) > 1e-6) return refusal("Prices are in whole cents, such as 92.50.");
+        } else if (limit_price !== undefined) {
+          return refusal("A market order takes the best prices on offer, so it has no limit_price. Leave it out, or place a limit order.");
+        }
 
         let insiderRole: InsiderRole | null | undefined;
         if (side === "buy") {
@@ -464,7 +479,13 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
             );
           }
         }
-        const input = parse(orderInputSchema, { side, units: shares, limitPriceCents: cents, ...(side === "buy" ? { insiderRole } : {}) });
+        const input = parse(orderInputSchema, {
+          side,
+          type,
+          units: shares,
+          ...(cents === undefined ? {} : { limitPriceCents: cents }),
+          ...(side === "buy" ? { insiderRole } : {}),
+        });
         await settleDueRaceVotes(ctx);
         const { order, unitsTraded } = await placeOrder(ctx, user, access.row.id, input, "mcp");
         const paused = order.status === "open" ? await currentPause(ctx.db, access.row.id) : null;
@@ -472,8 +493,14 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
         const outcome =
           unitsTraded > 0
             ? `${verb} ${plural(unitsTraded, "share")} in ${name}${order.averagePriceCents === null ? "" : ` at ${dollars(order.averagePriceCents)} on average`}.` +
-              (order.status === "open" ? ` The other ${order.units - order.unitsFilled} wait in the book.` : "")
-            : paused
+              (order.status === "open"
+                ? ` The other ${order.units - order.unitsFilled} wait in the book.`
+                : order.status === "cancelled" && order.cancelReason
+                  ? ` ${order.cancelReason}`
+                  : "")
+            : order.status === "cancelled"
+              ? (order.cancelReason ?? "Nothing traded, and the order was cancelled.")
+              : paused
               ? `Trading in ${name} is paused (${paused.note}). The order waits for the auction that reopens it.`
               : `Nothing matched yet. The order waits in the book.`;
         return answer({ order: orderView(order), sharesTradedNow: unitsTraded, practice: PRACTICE }, `${outcome}\n${orderLine(order)}`);

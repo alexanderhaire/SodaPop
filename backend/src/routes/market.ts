@@ -1,11 +1,24 @@
 import { Router } from "express";
-import { marketPauseInputSchema, orderInputSchema } from "@sodapop/shared";
+import { CANDLE_INTERVALS, marketPauseInputSchema, orderInputSchema, type CandleInterval } from "@sodapop/shared";
 import { requireAdmin, requireUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { notFound, parse } from "../lib/errors.ts";
 import { INVITE_CODE_PATTERN } from "../lib/security.ts";
 import { resolveOffering } from "../offerings/read.ts";
-import { buildMarket, cancelOrder, listMyOrders, liftPause, pauseMarket, placeOrder, reopenDueMarkets } from "../services/market.ts";
+import {
+  buildMarket,
+  cancelOrder,
+  listMarkets,
+  listMyOrders,
+  liftPause,
+  marketAvailability,
+  marketCandles,
+  pauseMarket,
+  placeOrder,
+  practiceMarketOn,
+  reopenDueMarkets,
+} from "../services/market.ts";
+import { today } from "../lib/dates.ts";
 import { settleDueRaceVotes } from "../services/raceVotes.ts";
 import { uuidParam } from "./params.ts";
 
@@ -14,6 +27,13 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** The practice market: what anyone can see of it, members' orders, and pauses. */
 export function marketRoutes(ctx: AppContext): Router {
   const router = Router();
+
+  // Every horse whose shares trade here now, with its last price and the last 24 hours.
+  router.get("/markets", async (_req, res) => {
+    await settleDueRaceVotes(ctx);
+    await reopenDueMarkets(ctx);
+    res.json(await listMarkets(ctx));
+  });
 
   // A horse's market, as its page shows it: the book, the trades, and what the viewer can do.
   router.get("/offerings/:slug/market", async (req, res) => {
@@ -25,6 +45,18 @@ export function marketRoutes(ctx: AppContext): Router {
     await settleDueRaceVotes(ctx);
     await reopenDueMarkets(ctx);
     res.json(await buildMarket(ctx, access.row, req.user));
+  });
+
+  // The price chart: the trades in each hour, four hours, day or week. Unknown intervals get days.
+  router.get("/offerings/:slug/market/candles", async (req, res) => {
+    const slug = String(req.params.slug);
+    if (!SLUG.test(slug)) throw notFound("That horse");
+    const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
+    const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
+    const asked = String(req.query.interval ?? "1d");
+    const interval: CandleInterval = Object.hasOwn(CANDLE_INTERVALS, asked) ? (asked as CandleInterval) : "1d";
+    const on = marketAvailability(access.row, await practiceMarketOn(ctx.db, ctx.config), today()).on;
+    res.json({ interval, candles: on ? await marketCandles(ctx.db, access.row.id, interval) : [] });
   });
 
   router.post("/offerings/:id/orders", async (req, res) => {

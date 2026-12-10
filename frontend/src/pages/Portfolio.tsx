@@ -481,7 +481,7 @@ function WaitingOrders({ orders }: { orders: PortfolioDto["orders"] }) {
           <li key={order.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
             <div className="min-w-0">
               <p className="font-semibold">
-                <Link to={`/horses/${order.horseSlug}#market`} className="hover:underline">
+                <Link to={`/horses/${order.horseSlug}/trade`} className="hover:underline">
                   {order.horseName}
                 </Link>
               </p>

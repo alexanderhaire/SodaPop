@@ -1,6 +1,8 @@
 /**
  * The practice market: members buy and sell shares in a racing horse with
- * each other, by limit order, matched by price and then by time.
+ * each other, matched by price and then by time. A limit order waits in the
+ * book for its price; a market order trades at once within a band of the
+ * best price on offer, and what it cannot trade is cancelled.
  *
  * It runs only while the site holds sample data. Shares in a horse are
  * securities, and a real market in them belongs to a registered
@@ -26,18 +28,26 @@
 
 import {
   auctionPrice,
+  formatUsd,
+  MARKET_ORDER_BAND_BPS,
+  marketOrderLimit,
   MAX_OPEN_ORDERS_PER_HORSE,
   resaleRule,
   addCalendarDays,
   startOfDayIn,
+  type CandleInterval,
   type InsiderKind,
+  type MarketCandleDto,
   type MarketDto,
+  type MarketStatsDto,
+  type MarketSummaryDto,
   type MarketDayDto,
   type MarketLevelDto,
   type MarketOrderDto,
   type MarketPauseDto,
   type MarketTradeDto,
   type OrderInput,
+  type OrderSide,
   type OrderSource,
   type PauseKind,
   type ResaleRule,
@@ -48,10 +58,11 @@ import type { AppContext } from "../context.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { calendarDate, calendarTimeZone, iso, isoRequired, today } from "../lib/dates.ts";
-import { conflict, forbidden, notFound } from "../lib/errors.ts";
+import { conflict, forbidden, HttpError, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
 import { getState } from "../platform.ts";
 import { declareInsider } from "./board.ts";
+import { findOfferingRow } from "../offerings/read.ts";
 import { lockOffering } from "./common.ts";
 import { memberLimit } from "./licences.ts";
 import { checkHorseLimitThroughStable } from "./stableShares.ts";
@@ -271,9 +282,11 @@ async function executeTrade(
   sell: Row,
   units: number,
   priceCents: number,
-  auction: boolean,
+  /** The side whose arriving order took a waiting one; null in an auction. */
+  taker: OrderSide | null,
   at: Date,
 ): Promise<Row> {
+  const auction = taker === null;
   const [buyerInsider, sellerInsider] = await Promise.all([insiderKindOf(db, row, buy.user_id), insiderKindOf(db, row, sell.user_id)]);
   const moved = await db.query(
     `UPDATE holdings SET units = units - $3 WHERE offering_id = $1 AND user_id = $2 AND units >= $3 RETURNING units`,
@@ -294,9 +307,9 @@ async function executeTrade(
   await db.query(
     `INSERT INTO market_trades
        (id, offering_id, buy_order_id, sell_order_id, buyer_user_id, seller_user_id, units, price_cents,
-        buyer_insider, seller_insider, auction, traded_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-    [id, row.id, buy.id, sell.id, buy.user_id, sell.user_id, units, priceCents, buyerInsider, sellerInsider, auction, at],
+        buyer_insider, seller_insider, auction, taker_side, traded_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [id, row.id, buy.id, sell.id, buy.user_id, sell.user_id, units, priceCents, buyerInsider, sellerInsider, auction, taker, at],
   );
   await audit(db, {
     actorUserId: null,
@@ -373,7 +386,7 @@ async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleR
         break;
       }
       const units = Math.min(toFill, left(buy), left(sell));
-      await executeTrade(db, row, buy, sell, units, price.priceCents, true, at);
+      await executeTrade(db, row, buy, sell, units, price.priceCents, null, at);
       traded += units;
       toFill -= units;
       if (left(buy) === 0) b += 1;
@@ -398,13 +411,18 @@ async function matchIncoming(db: Queryable, config: Config, row: Row, rule: Resa
       [row.id, order.limit_price_cents],
     );
     if (!counter) break;
+    if (counter.user_id === order.user_id) {
+      // placeOrder refuses an order that would reach the member's own; should one get here, it gives way.
+      await closeOrder(db, order.id, "Cancelled: it would have traded with your own order.");
+      break;
+    }
     const problem = await restingOrderProblem(db, config, row, rule, counter);
     if (problem) {
       await closeOrder(db, counter.id, problem);
       continue;
     }
     const units = Math.min(Number(order.units) - Number(order.units_filled), Number(counter.units) - Number(counter.units_filled));
-    await executeTrade(db, row, buying ? order : counter, buying ? counter : order, units, Number(counter.limit_price_cents), false, at);
+    await executeTrade(db, row, buying ? order : counter, buying ? counter : order, units, Number(counter.limit_price_cents), order.side, at);
     traded += units;
   }
   return traded;
@@ -437,6 +455,10 @@ export async function placeOrder(
     const at = new Date();
     // Orders a pause left crossed trade first, at one price, before this order meets the book.
     if (!pause) await runAuction(tx, ctx.config, row, rule, at);
+    const type = input.type ?? "limit";
+    if (type === "market" && pause) {
+      throw conflict("Trading in this horse is paused, so a market order cannot trade now. A limit order waits, and trades when trading reopens.");
+    }
 
     const insider = await insiderKindOf(tx, row, user.id);
     if (insider) {
@@ -473,22 +495,61 @@ export async function placeOrder(
       }
     }
 
-    const crossesOwn = await one(
-      tx,
-      input.side === "buy"
-        ? `SELECT limit_price_cents FROM market_orders WHERE offering_id = $1 AND user_id = $2 AND status = 'open' AND side = 'sell' AND limit_price_cents <= $3 LIMIT 1`
-        : `SELECT limit_price_cents FROM market_orders WHERE offering_id = $1 AND user_id = $2 AND status = 'open' AND side = 'buy' AND limit_price_cents >= $3 LIMIT 1`,
-      [row.id, user.id, input.limitPriceCents],
-    );
-    if (crossesOwn) {
-      throw conflict(`This order would trade with your own ${input.side === "buy" ? "sell" : "buy"} order. Cancel that one first.`);
+    // A market order takes the best prices on offer, going no further than its band past the best one.
+    let limitPriceCents: number;
+    if (type === "market") {
+      const best = await one(
+        tx,
+        input.side === "buy"
+          ? `SELECT MIN(limit_price_cents) AS price FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'sell'`
+          : `SELECT MAX(limit_price_cents) AS price FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'buy'`,
+        [row.id],
+      );
+      if (best?.price === null || best?.price === undefined) {
+        throw conflict(
+          input.side === "buy"
+            ? "Nobody is selling right now, so a market order has nothing to buy. A limit order waits in the book for a seller."
+            : "Nobody is bidding right now, so a market order has nobody to sell to. A limit order waits in the book for a buyer.",
+        );
+      }
+      limitPriceCents = marketOrderLimit(input.side, Number(best.price));
+    } else {
+      if (input.limitPriceCents === undefined) throw new HttpError(400, "bad_request", "Enter a price.", { limitPriceCents: "Enter a price" });
+      limitPriceCents = input.limitPriceCents;
     }
-    const open = await one(tx, `SELECT COUNT(*) AS n FROM market_orders WHERE offering_id = $1 AND user_id = $2 AND status = 'open'`, [
-      row.id,
-      user.id,
-    ]);
-    if (Number(open?.n ?? 0) >= MAX_OPEN_ORDERS_PER_HORSE) {
-      throw conflict(`You already have ${MAX_OPEN_ORDERS_PER_HORSE} orders waiting in this horse. Cancel one first.`);
+
+    // A member never trades with themselves. Walk the other side in the order matching takes it, as far as this
+    // order reaches, and refuse the order only if it would come to one of the member's own before it is filled.
+    // A limit order that is not filled waits at its price, so it must not reach one of theirs at all.
+    const reachable = await tx.query(
+      input.side === "buy"
+        ? `SELECT user_id, limit_price_cents, units - units_filled AS units_left FROM market_orders
+            WHERE offering_id = $1 AND status = 'open' AND side = 'sell' AND limit_price_cents <= $2 ORDER BY limit_price_cents, seq`
+        : `SELECT user_id, limit_price_cents, units - units_filled AS units_left FROM market_orders
+            WHERE offering_id = $1 AND status = 'open' AND side = 'buy' AND limit_price_cents >= $2 ORDER BY limit_price_cents DESC, seq`,
+      [row.id, limitPriceCents],
+    );
+    let needed = input.units;
+    for (const resting of reachable) {
+      if (needed <= 0) break;
+      if (resting.user_id === user.id) {
+        const before = input.units - needed;
+        throw conflict(
+          `This order would trade with your own ${input.side === "buy" ? "sell" : "buy"} order at ${formatUsd(Number(resting.limit_price_cents), { cents: "always" })}. ` +
+            `Cancel that one first${before > 0 ? `, or trade ${before} ${before === 1 ? "share" : "shares"} or fewer` : ""}.`,
+        );
+      }
+      needed -= Number(resting.units_left);
+    }
+    // A market order never waits, so only limit orders count towards the most a member may have waiting.
+    if (type === "limit") {
+      const open = await one(tx, `SELECT COUNT(*) AS n FROM market_orders WHERE offering_id = $1 AND user_id = $2 AND status = 'open'`, [
+        row.id,
+        user.id,
+      ]);
+      if (Number(open?.n ?? 0) >= MAX_OPEN_ORDERS_PER_HORSE) {
+        throw conflict(`You already have ${MAX_OPEN_ORDERS_PER_HORSE} orders waiting in this horse. Cancel one first.`);
+      }
     }
 
     // A buyer who works with the horse says so, as at a reservation, and is then counted as an insider.
@@ -498,22 +559,38 @@ export async function placeOrder(
 
     const id = newId();
     await tx.query(
-      `INSERT INTO market_orders (id, offering_id, user_id, side, limit_price_cents, units, source, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [id, row.id, user.id, input.side, input.limitPriceCents, input.units, source, at],
+      `INSERT INTO market_orders (id, offering_id, user_id, side, type, limit_price_cents, units, source, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [id, row.id, user.id, input.side, type, limitPriceCents, input.units, source, at],
     );
     await audit(tx, {
       actorUserId: user.id,
       action: "market.order",
       entity: "offering",
       entityId: row.id,
-      detail: { orderId: id, side: input.side, units: input.units, limitPriceCents: input.limitPriceCents, source },
+      detail: { orderId: id, side: input.side, type, units: input.units, limitPriceCents, source },
     });
 
     let unitsTraded = 0;
     if (!pause) {
       const order = await one(tx, `SELECT * FROM market_orders WHERE id = $1`, [id]);
       unitsTraded = await matchIncoming(tx, ctx.config, row, rule, order!, at);
+    }
+    // What a market order could not trade at once is cancelled, never left waiting.
+    if (type === "market" && unitsTraded < input.units) {
+      const band = `within ${MARKET_ORDER_BAND_BPS / 100}% of the best price`;
+      const rest = input.units - unitsTraded;
+      await closeOrder(
+        tx,
+        id,
+        input.side === "buy"
+          ? unitsTraded > 0
+            ? `No seller offered the other ${rest} ${band}, so they were not bought.`
+            : `No seller was left offering shares ${band}, so nothing was bought.`
+          : unitsTraded > 0
+            ? `No buyer bid for the other ${rest} ${band}, so they were not sold.`
+            : `No buyer was left bidding ${band}, so nothing was sold.`,
+      );
     }
     const saved = await one(tx, `${ORDER_SELECT} WHERE mo.id = $1`, [id]);
     return { order: toOrderDto(saved!), unitsTraded };
@@ -644,6 +721,7 @@ function toOrderDto(row: Row): MarketOrderDto {
     horseName: row.horse_name,
     horseSlug: row.horse_slug,
     side: row.side,
+    type: row.type ?? "limit",
     limitPriceCents: Number(row.limit_price_cents),
     units: Number(row.units),
     unitsFilled: Number(row.units_filled),
@@ -668,6 +746,7 @@ function toTradeDto(row: Row): MarketTradeDto {
     buyerInsider: row.buyer_insider ?? null,
     sellerInsider: row.seller_insider ?? null,
     auction: Boolean(row.auction),
+    takerSide: row.taker_side ?? null,
   };
 }
 
@@ -697,10 +776,119 @@ async function levels(db: Queryable, offeringId: string, side: "buy" | "sell"): 
        FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = $2
       GROUP BY limit_price_cents
       ORDER BY limit_price_cents ${side === "buy" ? "DESC" : "ASC"}
-      LIMIT 10`,
+      LIMIT 25`,
     [offeringId, side],
   );
   return rows.map((level) => ({ priceCents: Number(level.limit_price_cents), units: Number(level.units), orders: Number(level.orders) }));
+}
+
+const NO_STATS: MarketStatsDto = {
+  lastPriceCents: null,
+  lastTradedAt: null,
+  priceDayAgoCents: null,
+  high24hCents: null,
+  low24hCents: null,
+  volume24hUnits: 0,
+  volume24hCents: 0,
+  trades24h: 0,
+};
+
+/** The last price, the price 24 hours ago, and the last 24 hours' range and volume. */
+export async function marketStats(db: Queryable, offeringId: string, now: Date = new Date()): Promise<MarketStatsDto> {
+  const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const found = await one(
+    db,
+    `SELECT (SELECT price_cents FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 1) AS last_cents,
+            (SELECT traded_at FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 1) AS last_at,
+            (SELECT price_cents FROM market_trades WHERE offering_id = $1 AND traded_at <= $2 ORDER BY traded_at DESC, seq DESC LIMIT 1) AS day_ago_cents,
+            MAX(price_cents) AS high_cents, MIN(price_cents) AS low_cents,
+            COALESCE(SUM(units), 0) AS units, COALESCE(SUM(units * price_cents), 0) AS value_cents, COUNT(*) AS trades
+       FROM market_trades WHERE offering_id = $1 AND traded_at > $2`,
+    [offeringId, dayAgo],
+  );
+  if (!found) return NO_STATS;
+  const cents = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+  return {
+    lastPriceCents: cents(found.last_cents),
+    lastTradedAt: iso(found.last_at),
+    priceDayAgoCents: cents(found.day_ago_cents),
+    high24hCents: cents(found.high_cents),
+    low24hCents: cents(found.low_cents),
+    volume24hUnits: Number(found.units),
+    volume24hCents: Number(found.value_cents),
+    trades24h: Number(found.trades),
+  };
+}
+
+/** Where each interval's spans start, on SodaPop's calendar. Fixed text: never from the request. */
+const CANDLE_BUCKETS: Record<CandleInterval, string> = {
+  "1h": `date_trunc('hour', traded_at AT TIME ZONE $2)`,
+  "4h": `date_trunc('day', traded_at AT TIME ZONE $2) + make_interval(hours => (floor(extract(hour FROM traded_at AT TIME ZONE $2) / 4) * 4)::int)`,
+  "1d": `date_trunc('day', traded_at AT TIME ZONE $2)`,
+  "1w": `date_trunc('week', traded_at AT TIME ZONE $2)`,
+};
+
+/** The most candles one answer holds: the latest ones. */
+export const MAX_CANDLES = 300;
+
+/** The trades in each span of time, oldest first, for the price chart. A span with no trade has no candle. */
+export async function marketCandles(db: Queryable, offeringId: string, interval: CandleInterval): Promise<MarketCandleDto[]> {
+  const rows = await db.query(
+    `SELECT start_local AT TIME ZONE $2 AS start,
+            (ARRAY_AGG(price_cents ORDER BY traded_at, seq))[1] AS open_cents,
+            MAX(price_cents) AS high_cents,
+            MIN(price_cents) AS low_cents,
+            (ARRAY_AGG(price_cents ORDER BY traded_at DESC, seq DESC))[1] AS close_cents,
+            SUM(units) AS units, SUM(units * price_cents) AS value_cents, COUNT(*) AS trades
+       FROM (SELECT ${CANDLE_BUCKETS[interval]} AS start_local, price_cents, units, traded_at, seq
+               FROM market_trades WHERE offering_id = $1) spans
+      GROUP BY start_local
+      ORDER BY start_local DESC
+      LIMIT $3`,
+    [offeringId, calendarTimeZone(), MAX_CANDLES],
+  );
+  return rows.reverse().map((candle) => ({
+    start: isoRequired(candle.start),
+    openCents: Number(candle.open_cents),
+    highCents: Number(candle.high_cents),
+    lowCents: Number(candle.low_cents),
+    closeCents: Number(candle.close_cents),
+    units: Number(candle.units),
+    valueCents: Number(candle.value_cents),
+    trades: Number(candle.trades),
+  }));
+}
+
+/** Every horse on the public list whose shares trade here now, open or paused, busiest first. */
+export async function listMarkets(ctx: AppContext): Promise<MarketSummaryDto[]> {
+  if (!(await practiceMarketOn(ctx.db, ctx.config))) return [];
+  const ids = await ctx.db.query(
+    `SELECT o.id FROM offerings o WHERE o.audience = 'public' AND o.status = 'active' AND o.closed_at IS NOT NULL ORDER BY o.closed_at, o.id`,
+  );
+  const markets: MarketSummaryDto[] = [];
+  for (const { id } of ids) {
+    const row = await findOfferingRow(ctx.db, { id });
+    if (!row || !marketAvailability(row, true, today()).on) continue;
+    const [pause, bids, asks, bookValue, stats] = await Promise.all([
+      currentPause(ctx.db, row.id),
+      levels(ctx.db, row.id, "buy"),
+      levels(ctx.db, row.id, "sell"),
+      bookValuePerShare(ctx.db, row),
+      marketStats(ctx.db, row.id),
+    ]);
+    markets.push({
+      offeringId: row.id,
+      slug: row.horse.slug,
+      horseName: row.horse.name,
+      stableName: row.stable.name,
+      state: pause ? "paused" : "open",
+      bestBidCents: bids[0]?.priceCents ?? null,
+      bestAskCents: asks[0]?.priceCents ?? null,
+      bookValuePerShareCents: bookValue,
+      stats,
+    });
+  }
+  return markets.sort((a, b) => b.stats.volume24hCents - a.stats.volume24hCents);
 }
 
 export async function listMyOrders(db: Queryable, userId: string, which: "open" | "all" = "open", offeringId?: string): Promise<MarketOrderDto[]> {
@@ -740,6 +928,7 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
       bids: [],
       asks: [],
       trades: [],
+      stats: NO_STATS,
       days: [],
       bookValuePerShareCents: null,
       insiderWindowClosed: null,
@@ -747,12 +936,13 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
     };
   }
   const rule = availability.rule;
-  const [pause, chosenRace, bids, asks, trades, days, bookValue] = await Promise.all([
+  const [pause, chosenRace, bids, asks, trades, stats, days, bookValue] = await Promise.all([
     currentPause(ctx.db, row.id),
     pendingChosenRace(ctx.db, row.id),
     levels(ctx.db, row.id, "buy"),
     levels(ctx.db, row.id, "sell"),
     ctx.db.query(`SELECT * FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 200`, [row.id]),
+    marketStats(ctx.db, row.id),
     tradeDays(ctx.db, row.id),
     bookValuePerShare(ctx.db, row),
   ]);
@@ -803,6 +993,7 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
     bids,
     asks,
     trades: trades.map(toTradeDto),
+    stats,
     days,
     bookValuePerShareCents: bookValue,
     insiderWindowClosed: chosenRace,

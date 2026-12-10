@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auctionPrice, aYearAfter, resaleRule } from "../src/market.ts";
+import { auctionPrice, aYearAfter, marketOrderLimit, resaleRule, sweepBook } from "../src/market.ts";
 
 describe("who may buy shares after the offering", () => {
   it("lets anyone buy Regulation A shares at once", () => {
@@ -66,5 +66,34 @@ describe("the price that reopens a paused market", () => {
   it("finds no price when nobody will pay what sellers ask", () => {
     expect(auctionPrice([{ limitPriceCents: 4_000, units: 5 }], [{ limitPriceCents: 4_100, units: 5 }], 4_050)).toBeNull();
     expect(auctionPrice([], [{ limitPriceCents: 4_100, units: 5 }], null)).toBeNull();
+  });
+});
+
+describe("a market order", () => {
+  it("goes no more than 5% past the best price, in the member's favour when rounding", () => {
+    expect(marketOrderLimit("buy", 7_000)).toBe(7_350);
+    expect(marketOrderLimit("sell", 7_000)).toBe(6_650);
+    // $0.33: a buyer may pay up to 35 cents (34.65 rounded up), a seller take down to 31 (31.35 rounded down).
+    expect(marketOrderLimit("buy", 33)).toBe(35);
+    expect(marketOrderLimit("sell", 33)).toBe(31);
+    expect(marketOrderLimit("sell", 1)).toBe(1);
+  });
+
+  it("is estimated by walking the book from the best price to the limit", () => {
+    const asks = [
+      { priceCents: 7_000, units: 2 },
+      { priceCents: 7_200, units: 3 },
+      { priceCents: 8_000, units: 5 },
+    ];
+    expect(sweepBook("buy", asks, 4, 7_350)).toEqual({ units: 4, valueCents: 2 * 7_000 + 2 * 7_200, averagePriceCents: 7_100, worstPriceCents: 7_200 });
+    // Past the $73.50 limit the $80 offer is out of reach: five of ten trade.
+    expect(sweepBook("buy", asks, 10, 7_350)).toEqual({ units: 5, valueCents: 2 * 7_000 + 3 * 7_200, averagePriceCents: 7_120, worstPriceCents: 7_200 });
+    const bids = [
+      { priceCents: 6_500, units: 1 },
+      { priceCents: 6_000, units: 4 },
+    ];
+    expect(sweepBook("sell", bids, 3, 6_000)).toEqual({ units: 3, valueCents: 6_500 + 2 * 6_000, averagePriceCents: 6_167, worstPriceCents: 6_000 });
+    expect(sweepBook("sell", bids, 3, 6_200)).toEqual({ units: 1, valueCents: 6_500, averagePriceCents: 6_500, worstPriceCents: 6_500 });
+    expect(sweepBook("buy", [], 3, 9_999)).toEqual({ units: 0, valueCents: 0, averagePriceCents: null, worstPriceCents: null });
   });
 });

@@ -28,7 +28,7 @@ import type { ClosingStatement, DealStructure } from "./offering.ts";
 import type { RacingAssumptions } from "./projection.ts";
 import type { PurseSchedule } from "./purse.ts";
 import type { RaceVoteDecision, RaceVoteStatus } from "./raceVotes.ts";
-import type { MarketBuyers, OrderSide, OrderSource, OrderStatus, PauseKind } from "./market.ts";
+import type { CandleInterval, MarketBuyers, OrderSide, OrderSource, OrderStatus, OrderType, PauseKind } from "./market.ts";
 import type { PriceTag, ValuePoint } from "./value.ts";
 import type { ApiKeyScope } from "./schemas.ts";
 import type { RaceTerms } from "./settlement.ts";
@@ -863,6 +863,8 @@ export interface MarketTradeDto {
   sellerInsider: InsiderKind | null;
   /** Made at the one price that reopened a paused market. */
   auction: boolean;
+  /** The side whose order arrived and took a waiting one; null for an auction. */
+  takerSide: OrderSide | null;
 }
 
 /** One calendar day's trades, for the chart. */
@@ -881,6 +883,8 @@ export interface MarketOrderDto {
   horseName: string;
   horseSlug: string;
   side: OrderSide;
+  type: OrderType;
+  /** For a market order, the band the server set: the worst price it could trade at. */
   limitPriceCents: number;
   units: number;
   unitsFilled: number;
@@ -891,6 +895,51 @@ export interface MarketOrderDto {
   createdAt: string;
   closedAt: string | null;
   cancelReason: string | null;
+}
+
+/** The last price and the last 24 hours, for the top of the trading screen. */
+export interface MarketStatsDto {
+  lastPriceCents: number | null;
+  lastTradedAt: string | null;
+  /** The last price 24 hours ago, to measure the change against; null when nothing had traded by then. */
+  priceDayAgoCents: number | null;
+  high24hCents: number | null;
+  low24hCents: number | null;
+  volume24hUnits: number;
+  volume24hCents: number;
+  trades24h: number;
+}
+
+/** One candle on the price chart: the trades in one span of time. */
+export interface MarketCandleDto {
+  /** When the span starts. */
+  start: string;
+  openCents: number;
+  highCents: number;
+  lowCents: number;
+  closeCents: number;
+  units: number;
+  valueCents: number;
+  trades: number;
+}
+
+export interface MarketCandlesDto {
+  interval: CandleInterval;
+  /** Oldest first. Spans with no trade have no candle. */
+  candles: MarketCandleDto[];
+}
+
+/** One horse in the list of markets. */
+export interface MarketSummaryDto {
+  offeringId: string;
+  slug: string;
+  horseName: string;
+  stableName: string;
+  state: "open" | "paused";
+  bestBidCents: number | null;
+  bestAskCents: number | null;
+  bookValuePerShareCents: number | null;
+  stats: MarketStatsDto;
 }
 
 export interface MarketViewerDto {
@@ -921,11 +970,12 @@ export interface MarketDto {
   /** Who may buy now, under the route the shares were sold by. */
   buyers: MarketBuyers | null;
   rule: string | null;
-  /** Best first, up to ten prices a side. */
+  /** Best first, up to twenty-five prices a side. */
   bids: MarketLevelDto[];
   asks: MarketLevelDto[];
   /** Newest first, up to two hundred. */
   trades: MarketTradeDto[];
+  stats: MarketStatsDto;
   /** Every day with a trade, oldest first. */
   days: MarketDayDto[];
   bookValuePerShareCents: number | null;

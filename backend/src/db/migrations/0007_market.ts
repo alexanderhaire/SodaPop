@@ -12,8 +12,10 @@ ALTER TABLE races ADD COLUMN claiming_price_cents BIGINT CHECK (claiming_price_c
 -- ---------------------------------------------------------------------------
 -- The practice market
 --
--- Members buy and sell shares in a racing horse with each other, by limit
--- order, matched by price and then by time. It runs only on a site holding
+-- Members buy and sell shares in a racing horse with each other, matched by
+-- price and then by time. A limit order waits in the book for its price; a
+-- market order trades at once within a band of the best price, and what does
+-- not trade is cancelled (its limit_price_cents holds that band). It runs only on a site holding
 -- sample data: shares are securities, and a real market in them belongs to a
 -- registered broker-dealer's trading system (docs/company-plan.md, section 12).
 -- A trade moves shares between members in the cap table; no money moves.
@@ -24,6 +26,7 @@ CREATE TABLE market_orders (
   offering_id        UUID NOT NULL REFERENCES offerings (id),
   user_id            UUID NOT NULL REFERENCES users (id),
   side               TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+  type               TEXT NOT NULL DEFAULT 'limit' CHECK (type IN ('limit', 'market')),
   limit_price_cents  BIGINT NOT NULL CHECK (limit_price_cents > 0),
   units              INTEGER NOT NULL CHECK (units > 0),
   units_filled       INTEGER NOT NULL DEFAULT 0,
@@ -54,8 +57,11 @@ CREATE TABLE market_trades (
   seller_insider     TEXT,
   -- True for trades made at the single price that reopened a paused market.
   auction            BOOLEAN NOT NULL DEFAULT FALSE,
+  -- The side whose arriving order took a waiting one. None in an auction.
+  taker_side         TEXT CHECK (taker_side IN ('buy', 'sell')),
   traded_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CHECK (buyer_user_id <> seller_user_id)
+  CHECK (buyer_user_id <> seller_user_id),
+  CHECK ((taker_side IS NULL) = auction)
 );
 CREATE INDEX market_trades_offering_idx ON market_trades (offering_id, traded_at DESC, seq DESC);
 CREATE INDEX market_trades_buyer_idx ON market_trades (buyer_user_id);

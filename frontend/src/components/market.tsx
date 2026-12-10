@@ -9,7 +9,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { CirclePause, CirclePlay } from "lucide-react";
+import { ChartCandlestick, CirclePause, CirclePlay } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import {
   INSIDER_LABELS,
@@ -66,7 +66,12 @@ function tradeTime(iso: string): string {
 
 export function orderLine(order: MarketOrderDto): string {
   const verb = order.side === "buy" ? "Buy" : "Sell";
-  const limit = order.side === "buy" ? `at up to ${usd2(order.limitPriceCents)}` : `at ${usd2(order.limitPriceCents)} or more`;
+  const limit =
+    order.type === "market"
+      ? `at the best prices on offer, ${order.side === "buy" ? "up to" : "down to"} ${usd2(order.limitPriceCents)}`
+      : order.side === "buy"
+        ? `at up to ${usd2(order.limitPriceCents)}`
+        : `at ${usd2(order.limitPriceCents)} or more`;
   return `${verb} ${plural(order.units, "share")} ${limit}`;
 }
 
@@ -169,6 +174,12 @@ export function TradePanel({ offering, market }: { offering: OfferingDetailDto; 
           Buy or sell shares in {offering.horse.name}
         </h2>
         <p className="mt-1 text-sm leading-snug text-ink-soft">Sample accounts only. No money changes hands.</p>
+        <Link
+          to={`/horses/${offering.horse.slug}/trade${location.search}`}
+          className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-turf hover:underline"
+        >
+          <ChartCandlestick className="size-4" aria-hidden /> Open the trading screen
+        </Link>
       </div>
 
       <div className="px-5 py-5">
@@ -478,6 +489,7 @@ function PauseControls({ offering, market }: { offering: OfferingDetailDto; mark
 }
 
 export function MarketBoard({ offering, market }: { offering: OfferingDetailDto; market: MarketDto }) {
+  const location = useLocation();
   const [allTrades, setAllTrades] = useState(false);
   const trades = allTrades ? market.trades : market.trades.slice(0, 12);
   const insiderTrades = market.trades.filter((trade) => trade.buyerInsider || trade.sellerInsider).length;
@@ -501,6 +513,13 @@ export function MarketBoard({ offering, market }: { offering: OfferingDetailDto;
           Until the result is posted, the stable, its staff, the trainer, the vet and the riders may not buy or sell.
         </Notice>
       )}
+
+      <p className="mb-6 text-sm leading-relaxed text-ink-soft">
+        <Link to={`/horses/${offering.horse.slug}/trade${location.search}`} className="inline-flex items-center gap-1.5 font-semibold text-turf hover:underline">
+          <ChartCandlestick className="size-4" aria-hidden /> Open the trading screen
+        </Link>{" "}
+        for a price chart by the hour, the full order book and market orders.
+      </p>
 
       <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
         <BookSide title="Buyers" levels={market.bids} side="buy" />

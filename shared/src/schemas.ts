@@ -767,18 +767,24 @@ export const MAX_SHARE_PRICE_CENTS = 100_000_000;
 export const orderInputSchema = z
   .object({
     side: z.enum(["buy", "sell"]),
+    /** Limit (the default) or market: see ORDER_TYPES in market.ts. */
+    type: z.enum(["limit", "market"]).optional(),
     units: z
       .number({ error: "Enter how many shares" })
       .int("Shares are whole numbers")
       .min(1, "At least one share")
       .max(1_000_000, "More shares than any horse has"),
-    limitPriceCents: positiveCents(MAX_SHARE_PRICE_CENTS),
+    /** The worst price a share the member will take. A market order has none: the server sets its band. */
+    limitPriceCents: positiveCents(MAX_SHARE_PRICE_CENTS).optional(),
     /** A buyer says whether they work with the horse, as at a reservation. Null means they do not. */
     insiderRole: z.enum(keysOf(INSIDER_ROLES)).nullable().optional(),
   })
   .superRefine((order, ctx) => {
     if (order.side === "buy" && order.insiderRole === undefined) {
       ctx.addIssue({ code: "custom", path: ["insiderRole"], message: "Say whether you work with this horse" });
+    }
+    if (order.type !== "market" && order.limitPriceCents === undefined) {
+      ctx.addIssue({ code: "custom", path: ["limitPriceCents"], message: "Enter a price" });
     }
   });
 export type OrderInput = z.infer<typeof orderInputSchema>;

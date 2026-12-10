@@ -39,6 +39,76 @@ export const PAUSE_KINDS = {
 } as const;
 export type PauseKind = keyof typeof PAUSE_KINDS;
 
+/**
+ * A limit order names the worst price its member will take and waits in the
+ * book for a match. A market order takes the best prices on offer at once,
+ * never further than MARKET_ORDER_BAND_BPS from the best one, and whatever
+ * does not trade at once is cancelled, never left waiting.
+ */
+export const ORDER_TYPES = {
+  limit: "Limit",
+  market: "Market",
+} as const;
+export type OrderType = keyof typeof ORDER_TYPES;
+
+/** How far past the best price on offer a market order may go: 5%. */
+export const MARKET_ORDER_BAND_BPS = 500;
+
+/** The worst price a market order may trade at, from the best price on the other side when it arrives. */
+export function marketOrderLimit(side: OrderSide, bestCents: number): number {
+  return side === "buy"
+    ? Math.ceil((bestCents * (10_000 + MARKET_ORDER_BAND_BPS)) / 10_000)
+    : Math.max(Math.floor((bestCents * (10_000 - MARKET_ORDER_BAND_BPS)) / 10_000), 1);
+}
+
+export interface BookLevel {
+  priceCents: number;
+  units: number;
+}
+
+export interface Sweep {
+  /** Shares that would trade. */
+  units: number;
+  /** What they would come to. */
+  valueCents: number;
+  /** Their average price a share; null when none would trade. */
+  averagePriceCents: number | null;
+  /** The last price reached; null when none would trade. */
+  worstPriceCents: number | null;
+}
+
+/**
+ * What an order for `units` would trade at once against the other side of the
+ * book (best price first), going no further than `limitCents`. An estimate for
+ * the order form: the book can change before the order arrives.
+ */
+export function sweepBook(side: OrderSide, levels: readonly BookLevel[], units: number, limitCents: number): Sweep {
+  let left = Math.max(Math.floor(units), 0);
+  let traded = 0;
+  let valueCents = 0;
+  let worstPriceCents: number | null = null;
+  for (const level of levels) {
+    if (left === 0) break;
+    if (side === "buy" ? level.priceCents > limitCents : level.priceCents < limitCents) break;
+    const take = Math.min(left, level.units);
+    if (take <= 0) continue;
+    traded += take;
+    valueCents += take * level.priceCents;
+    worstPriceCents = level.priceCents;
+    left -= take;
+  }
+  return { units: traded, valueCents, averagePriceCents: traded > 0 ? Math.round(valueCents / traded) : null, worstPriceCents };
+}
+
+/** The spans a candle on the price chart can cover. */
+export const CANDLE_INTERVALS = {
+  "1h": "1 hour",
+  "4h": "4 hours",
+  "1d": "1 day",
+  "1w": "1 week",
+} as const;
+export type CandleInterval = keyof typeof CANDLE_INTERVALS;
+
 /** Open orders one member may have in one horse at a time. */
 export const MAX_OPEN_ORDERS_PER_HORSE = 20;
 

@@ -130,8 +130,10 @@ give every figure.
 **Shares cannot change hands on a real site yet.** They are securities, and a
 market in them needs a registered broker-dealer's trading system (section 12 of
 the company plan). On a site showing sample data, members can try one: a
-practice market in each racing horse's shares, with orders at a price limit,
-matched by price and then by time. It keeps the rules the plan sets for the
+practice market in each racing horse's shares. Limit orders wait in the book
+and are matched by price and then by time. Market orders trade at once at the
+best prices on offer, going no more than 5% past the best one, and whatever
+cannot trade at once is cancelled. It keeps the rules the plan sets for the
 real market:
 
 - A buyer passes the same checks as at a reservation, and who may buy follows
@@ -145,9 +147,25 @@ real market:
 - Each day's last trade is drawn on the chart beside the value on the books,
   and while a horse trades, anyone who can see it can see its books, as a buyer
   would need to.
+- Nobody trades with themselves. An order that would reach the member's own
+  order on the other side is refused, and the refusal says how many shares
+  would trade without reaching it.
 
 No money moves: a trade moves sample shares between sample accounts. On a site
 without sample data the market stays off.
+
+**Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
+laid out like an exchange's advanced view: the last price, its change over 24
+hours and the 24 hours' high, low and shares traded; a candle chart by the
+hour, four hours, day or week, with the shares traded under it and the value on
+the books across it; the depth of the book; the order book and the latest
+trades; an order box for limit and market orders that shows what an order would
+trade now; and the member's open and finished orders. It refreshes itself every
+few seconds. Rising candles are hollow and falling ones filled, so colour is
+never the only cue, and a table, the arrow keys and descriptions for screen
+readers give every figure. Its figures come from the web app's own API
+(`/api/markets`, and `market` and `market/candles` under each horse), which is
+not versioned and may change.
 
 **Members can connect an AI assistant to their own account.** Under Account,
 Assistants and programs, a member connects Claude, or any program that speaks
@@ -159,7 +177,7 @@ in the practice market. They can disconnect it at any time.
 
 | | |
 | --- | --- |
-| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), vote on each horse's next race, follow each horse's account line by line and a chart of what a share is worth on the books, download a statement, buy shares in a stable they are invited to and follow its account, work through an owner's licence step by step and send its number for checking, connect an AI assistant to their account, and on a site with sample data, buy and sell shares with each other in a practice market |
+| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), vote on each horse's next race, follow each horse's account line by line and a chart of what a share is worth on the books, download a statement, buy shares in a stable they are invited to and follow its account, work through an owner's licence step by step and send its number for checking, connect an AI assistant to their account, and on a site with sample data, buy and sell shares with each other in a practice market, on a trading screen with candles, the order book and market orders |
 | For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, post news and notes for owners, see which owners work with the horse, let owners vote on the next race, enter race results and bills, pay out, call for money, wind up, sell shares in the stable itself by invitation and keep its account |
 | For SodaPop staff | Review listings and stables' offers of their own shares and record the legal route for each, verify stables and members, check members' licences and help with applications, read the audit log |
 | For everyone | A news board with every stable's posts as they happen, how much of each horse its insiders hold, an explainer of racing economics with a worked example, and a plain account of the risks |
@@ -238,7 +256,8 @@ given one of two ways under Account, Assistants and programs:
 
 Tools: the same four, with `get_horse` showing a horse as the member sees it
 on the site, and `my_shares`, `my_orders`, `get_market` and `value_history`.
-With trading allowed, `place_order` and `cancel_order` too. Its instructions
+With trading allowed, `place_order` (a limit order, or a market order that
+trades at once) and `cancel_order` too. Its instructions
 tell the assistant to place only orders the member asked for, after saying the
 terms back to them. Orders go to the practice market, so on a site without
 sample data an assistant can read and every order is refused. SodaPop keeps

@@ -26,6 +26,8 @@ const Admin = lazy(() => import("./pages/Admin.tsx").then((module) => ({ default
 const Office = lazy(() => import("./pages/office/Office.tsx").then((module) => ({ default: module.Office })));
 const ListingEditor = lazy(() => import("./pages/office/ListingEditor.tsx").then((module) => ({ default: module.ListingEditor })));
 const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((module) => ({ default: module.ManageHorse })));
+// The trading screen is a page of its own, with charts, so it is loaded when first opened.
+const Trade = lazy(() => import("./pages/Trade.tsx").then((module) => ({ default: module.Trade })));
 // Reached only when a program such as Claude asks a member for access.
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent.tsx").then((module) => ({ default: module.OAuthConsent })));
 const ManageStableShares = lazy(() =>
@@ -52,6 +54,15 @@ function RequireUser({ admin }: { admin?: boolean }) {
 export function App() {
   return (
     <Routes>
+      {/* Dark and full-screen, without the site's header and footer. */}
+      <Route
+        path="horses/:slug/trade"
+        element={
+          <Suspense fallback={<PageLoading />}>
+            <Trade />
+          </Suspense>
+        }
+      />
       <Route element={<Shell />}>
         <Route index element={<Home />} />
         <Route path="horses" element={<Horses />} />

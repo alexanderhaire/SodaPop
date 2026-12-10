@@ -223,6 +223,33 @@ describe("trading through an assistant, on sample data", () => {
     expect(text(unknown)).toMatch(/no horse by that name that you can see/);
   });
 
+  it("places market orders, and says what part of one could not trade", async () => {
+    const empty = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 1, order_type: "market", works_with_horse: "no" });
+    expect(empty.isError).toBe(true);
+    expect(text(empty)).toMatch(/Nobody is selling right now/);
+    const priced = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 1, order_type: "market", limit_price: 70, works_with_horse: "no" });
+    expect(text(priced)).toMatch(/has no limit_price/);
+    const unpriced = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 1, works_with_horse: "no" });
+    expect(text(unpriced)).toMatch(/A limit order needs limit_price/);
+
+    await tool(annKey, "place_order", { slug: horse.slug, side: "sell", shares: 3, limit_price: 70 });
+    await tool(annKey, "place_order", { slug: horse.slug, side: "sell", shares: 3, limit_price: 90 });
+    const bought = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 5, order_type: "market", works_with_horse: "no" });
+    expect(bought.isError).toBeFalsy();
+    expect(text(bought).split("\n")[0]).toBe(
+      "Bought 3 shares in Relay Runner at $70.00 on average. No seller offered the other 2 within 5% of the best price, so they were not bought.",
+    );
+    expect(text(bought)).toMatch(/Buy 5 shares in Relay Runner at the best prices on offer \(no more than \$73\.50\): 3 traded at \$70\.00 on average, the rest cancelled\./);
+    expect(bought.structuredContent!.order).toMatchObject({ type: "market", shares: 5, sharesTraded: 3, status: "Cancelled" });
+
+    // Selling them back at market meets Ann's bid.
+    await tool(annKey, "place_order", { slug: horse.slug, side: "buy", shares: 3, limit_price: 69, works_with_horse: "no" });
+    const sold = await tool(benKey, "place_order", { slug: horse.slug, side: "sell", shares: 3, order_type: "market" });
+    expect(text(sold)).toMatch(
+      /^Sold 3 shares in Relay Runner at \$69\.00 on average\.\nSell 3 shares in Relay Runner at the best prices on offer \(no less than \$65\.55\): all traded at \$69\.00 on average\./,
+    );
+  });
+
   it("gives the value of a share, to members and on the public server", async () => {
     const history = await tool(benKey, "value_history", { slug: horse.slug });
     expect(history.isError).toBeFalsy();
