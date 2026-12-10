@@ -75,6 +75,8 @@ in production:
 | `PLACEMENT_FEE_BPS` | Leave at `0` until counsel says otherwise | A fee that grows with the amount raised is the kind of pay that needs a registered broker-dealer or funding portal. See the company plan. |
 | `SERVICING_FEE_MONTHLY_CENTS` | `7500` unless you change the price | SodaPop's flat monthly fee per horse, shown in every listing's costs. |
 | `TIME_ZONE` | `America/New_York` unless most of your racing is elsewhere | The one calendar SodaPop keeps: which day "today" is for the books, payouts, race dates and owners' votes, for every stable and member. Set it before launch; changing it later moves the line between one day and the next. |
+| `PUBLIC_URL` | The site's address, such as `https://sodapop.example`, with no path | Programs that sign in to a member's account through OAuth, Claude's apps among them, are told this address as the one that signs them in, and the links in assistants' answers start with it. Unset, it is read from each request, which works behind one proxy at one address. Set it once the site answers at more than one address, such as Railway's and your own domain. |
+| `PRACTICE_MARKET` | Leave it unset | Members can buy and sell shares with each other in a practice market only while the database holds sample data. On a site without sample data it never runs, whatever this says. `false` turns it off on a demonstration site too. |
 
 The server creates its tables, and applies any later changes to them, each time
 it starts. There is no separate migration step.
@@ -94,15 +96,27 @@ NODE_ENV=production DATABASE_URL=postgres://... ADMIN_EMAIL=you@example.com ADMI
 both. Put it behind HTTPS: in production, sign-in cookies are only sent over
 HTTPS, so the site will not keep you signed in over plain `http://`.
 
-### Data API and MCP server
+### Data API and MCP servers
 
-Both are on by default, read-only and need no settings: `/data/v1/...` for
-programs and `/mcp` for AI assistants (the README lists the addresses). They
-serve the public list only, and each has its own rate limit per address. In
-production the app trusts one proxy in front of it (`TRUST_PROXY_HOPS=1`, right
-for Railway). If there are more, such as Cloudflare in front of Railway, raise
-it, so the limits count real visitors' addresses and the links in answers use
-the public address.
+The public ones are on by default, read-only and need no settings:
+`/data/v1/...` for programs and `/mcp` for AI assistants (the README lists the
+addresses). They serve the public list only, and each has its own rate limit
+per address. In production the app trusts one proxy in front of it
+(`TRUST_PROXY_HOPS=1`, right for Railway). If there are more, such as
+Cloudflare in front of Railway, raise it, so the limits count real visitors'
+addresses and the links in answers use the public address.
+
+A member's own MCP server, at `/mcp/member`, needs no settings either. It
+answers to a key the member made on their account page, or to a token from the
+OAuth sign-in that Claude's apps use, served under `/oauth/` (registering a
+program, the approval, tokens and revoking them) and described at
+`/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-protected-resource/mcp/member`. Whatever sits in front of
+the server must pass those paths through, and the `Authorization` header with
+them. The member approves a program on the web app's own page,
+`/oauth/consent`. Tokens last an hour and renewals 30 days, and each renewal
+can be used once; keys last until the member revokes them. The database keeps
+only a hash of each. Set `PUBLIC_URL` on the real site (above).
 
 ## Docker
 
@@ -149,6 +163,9 @@ where noted:
   every sample account, the sample administrator included, and see anyone who
   registers on the demonstration site.
 - The health check path is `/healthz`.
+- `PUBLIC_URL` and `PRACTICE_MARKET` are not set. The site has one address,
+  so it reads it from each request, and the practice market runs on the
+  sample data once a version with it is deployed.
 - The service deploys from `main`. Until the work was merged, it followed the
   working branch instead, so the demonstration could go up first.
 - Step 4 has not been done: the old variables are still on the service. Revoke
@@ -180,6 +197,8 @@ To set it up from the start, or to turn it into the real site later:
      again after the first successful start; the account stays.
    - `PORT`: `8080`, to match the port the public address already points at.
      (Or change the address's target port instead. They only need to agree.)
+   - `PUBLIC_URL`: the site's address, once it has its own domain, so
+     programs signing in to members' accounts always see the same one.
    - Leave `SEED_DEMO` unset for the real site. For a demonstration site with
      the sample horses, set `SEED_DEMO=true` and a `DEMO_PASSWORD`.
    - To turn the demonstration site into the real one, give it an empty
@@ -238,6 +257,20 @@ time has passed every 30 seconds, and again before a horse's page or the news
 board is shown, then posts the result. Running more than one copy of the
 server is safe: each vote is counted once.
 
+**A paused practice market reopens on its own**, on a site with sample data.
+In the same 30-second round, and again before a horse's market is shown, the
+server reopens any market whose race-day or news pause is over, with an
+auction at one price. A stable pauses its horse's market when news is coming,
+and posting the news reopens it; staff can pause any market. Both do it from
+the horse's page.
+
+**Members' keys and connected apps.** Members make and revoke keys, and
+disconnect apps, under Account, Assistants and programs. A disconnected app
+loses its tokens at once. Each key made or revoked and each app connected,
+refused or disconnected is in the audit log, and so is each practice order
+placed or cancelled. Every six hours the server deletes tokens and approval
+requests that have run out.
+
 **Update the site.** Deploy the new version. The server brings the database up
 to date when it starts.
 
@@ -261,15 +294,33 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 and 10 December 2026, in the sandbox this version was built in:
 
-- The full test suite (234 tests) against the in-memory database, on
+- The full test suite (278 tests) against the in-memory database, on
   10 December. The 82 API tests written before the licence helper also passed
   against Postgres 16; the tests added since (licences, the news board, race
-  votes, the fixes from the code review and shares in a stable) have run only
-  on the in-memory database so far. Every database migration, the one for
-  shares in a stable included, has also run on PostgreSQL 18 on Railway
-  (below).
+  votes, the fixes from the code review, shares in a stable, the value of a
+  share, the practice market and the sign-in for programs) have run only on
+  the in-memory database so far. Every database migration up to the one for
+  shares in a stable has also run on PostgreSQL 18 on Railway (below). The two
+  since, for the practice market and for programs, have run only on the
+  embedded database.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
+- A member's MCP server and its sign-in, on 10 December, with the web app in
+  Chromium and a script standing in for Claude. The script found the sign-in
+  from the server's first refusal and the two descriptions, registered itself
+  and sent the member's browser to approve it. The member signed in and
+  approved, and the script came back with the code, exchanged it with its PKCE
+  verifier and listed ten tools. It read the member's shares, the market and
+  the value of a share, bought a share, placed an order that waited and
+  cancelled it. The approval page refused to answer in a second browser. A key
+  made on the account page worked with the same server. Renewing tokens, a
+  code or a renewal used twice, a wrong verifier, unsafe return addresses,
+  read-only approvals, refusals and revoked keys are covered by the automated
+  tests.
+- The production build, on 10 December, run as it would be on a host: the
+  sign-in's descriptions and registration answered, the member's server
+  turned away a request without a key and named the way to sign in, the
+  approval page loaded, and the sample market's 87 trades were loaded.
 - The Docker image, on 9 December, before shares in a stable were added: it
   builds, serves the web app and the API, signs an administrator in, keeps its
   data across restarts, runs against Postgres, takes over a volume owned by
@@ -328,15 +379,28 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
     until enough shares were paid for; and a stable running the fund's account:
     an entry posted and reversed, a month's fee charged, a payout declared and
     marked paid, and a call for more money with one member's part paid and
-    another's waived, all of which then showed on the member's statement.
+    another's waived, all of which then showed on the member's statement;
+  - the value of a share and the practice market, on 10 December: the chart on
+    a racing horse's page, signed out and as a member, with the crosshair
+    followed by mouse and by the arrow keys and the table view; the
+    placeholder on a horse whose offering is still open; a member buying two
+    shares at the best price on offer, which traded at once; and the market,
+    the trade box and the stable's pause control on a desktop and on a phone;
+  - connecting an assistant, on 10 December: the account page's keys and
+    connected apps, a key made and shown once with the command for Claude
+    Code, and the approval page on a desktop and on a phone.
 
   No page scrolled sideways at 390 pixels wide or showed a script error, and
   the public pages, the invitation pages, the licence page, the news board,
   the stable office's news, owners and race votes tabs, the review desk's
-  licences tab, and every page for shares in a stable (the offer, with its
+  licences tab, every page for shares in a stable (the offer, with its
   reserve box open, the member's portfolio and statement, each tab of the
-  stable office's page and the review desk's queue) passed an automated
-  accessibility check (axe, WCAG A and AA rules).
+  stable office's page and the review desk's queue), a racing horse's page
+  with its chart, table view and market (signed out, as a member and as its
+  stable, on a desktop and on a phone), the account page's assistants and
+  programs, and the approval page passed an automated accessibility check
+  (axe, WCAG A and AA rules). A table too wide for the screen can be scrolled
+  from the keyboard.
 
 Not tested:
 
@@ -344,6 +408,12 @@ Not tested:
   data. The demonstration site is the only deployment so far.
 - The stable office, the review desk and the member pages on the deployed
   site. They were clicked through only on a local copy (above).
+- The chart, the practice market and connecting assistants on the deployed
+  site. They have not been deployed yet.
+- Claude's own apps and Claude Code connecting to a member's account. The
+  sign-in was run with a script that follows the MCP specification, not with
+  Claude, which needs a public address to reach. Try both against the
+  demonstration site once it has this version.
 - Real payments, identity checks and email. None are connected.
 - Load. The server has rate limits and should be comfortable with a pilot's
   worth of traffic, but nobody has measured it.

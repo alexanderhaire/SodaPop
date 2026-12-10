@@ -114,15 +114,56 @@ offered only to members it invites, never on the public list or the stable's
 public page, and SodaPop records the legal route for each one when it reviews
 it.
 
+## What a share is worth, and a practice market
+
+**Once an offering closes, the horse's page charts what a share is worth on
+the books.** The estimate is plain: the horse at its last price tag, plus the
+money in its account, divided by the shares. The price tag is the horse's value
+in the offering until it runs in a claiming race, then that race's claiming
+price, and nothing once it is sold, claimed or retired, when the money from a
+sale is in the account instead. Bills take the line down, purses and owners'
+money put it up, and a payout takes it down by what each share was paid.
+Nothing else moves it, and the chart says it is an estimate, not a price anyone
+has paid. Owners and the stable see it; a crosshair, the arrow keys and a table
+give every figure.
+
+**Shares cannot change hands on a real site yet.** They are securities, and a
+market in them needs a registered broker-dealer's trading system (section 12 of
+the company plan). On a site showing sample data, members can try one: a
+practice market in each racing horse's shares, with orders at a price limit,
+matched by price and then by time. It keeps the rules the plan sets for the
+real market:
+
+- A buyer passes the same checks as at a reservation, and who may buy follows
+  the route the shares were sold under. Shares sold under Regulation D, for one,
+  do not trade in their first year.
+- Trading pauses on the day of a race the owners chose, until its result is
+  posted, and when the stable says news is coming, until the news is posted.
+  It reopens with an auction at one price.
+- People who work with the horse cannot trade while it is paused or a race the
+  owners chose is pending. Their trades are shown by group, never by name.
+- Each day's last trade is drawn on the chart beside the value on the books,
+  and while a horse trades, anyone who can see it can see its books, as a buyer
+  would need to.
+
+No money moves: a trade moves sample shares between sample accounts. On a site
+without sample data the market stays off.
+
+**Members can connect an AI assistant to their own account.** Under Account,
+Assistants and programs, a member connects Claude, or any program that speaks
+MCP, by approving it there or by making a key. The assistant can then read
+their shares and orders and, if they allow it, place and cancel orders for them
+in the practice market. They can disconnect it at any time.
+
 ## What is in the box
 
 | | |
 | --- | --- |
-| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), vote on each horse's next race, follow each horse's account line by line, download a statement, buy shares in a stable they are invited to and follow its account, work through an owner's licence step by step and send its number for checking |
+| For members | Browse horses, read the deal, the costs and the risks, reserve shares (saying whether they work with the horse), vote on each horse's next race, follow each horse's account line by line and a chart of what a share is worth on the books, download a statement, buy shares in a stable they are invited to and follow its account, work through an owner's licence step by step and send its number for checking, connect an AI assistant to their account, and on a site with sample data, buy and sell shares with each other in a practice market |
 | For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, post news and notes for owners, see which owners work with the horse, let owners vote on the next race, enter race results and bills, pay out, call for money, wind up, sell shares in the stable itself by invitation and keep its account |
 | For SodaPop staff | Review listings and stables' offers of their own shares and record the legal route for each, verify stables and members, check members' licences and help with applications, read the audit log |
 | For everyone | A news board with every stable's posts as they happen, how much of each horse its insiders hold, an explainer of racing economics with a worked example, and a plain account of the risks |
-| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results, insiders and owners' race votes, the news board, and what a race would pay |
+| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results, insiders and owners' race votes, the news board, and what a race would pay. A second MCP server for a member's own account, reached with their key or their approval: their shares and orders, and orders in the practice market |
 
 ## Run it
 
@@ -150,10 +191,12 @@ backups and password resets.
 
 ## Data for programs and AI assistants
 
-Both are read-only and need no account. They serve exactly what the public
-pages serve: horses on the public list. Listings by invitation, listings not
-yet approved, the books and anything about members never come through them,
-and neither can reserve, buy or sell shares.
+The data API and the public MCP server are read-only and need no account. They
+serve exactly what the public pages serve: horses on the public list. Listings
+by invitation, listings not yet approved, the books and anything about members
+never come through them, and neither can reserve, buy or sell shares. (While
+the practice market runs on sample data, a racing horse's value on the books is
+public, as on its page.)
 
 **Data API**, for code. Money is in integer cents and percentages in basis
 points (1% = 100). Any site may call it.
@@ -176,8 +219,35 @@ HTTP). Tools: `list_horses`, `get_horse`, `get_news` and `race_day_payout`, answ
 plain words with the same figures as structured data. Add it to an assistant
 as a remote MCP server using that address.
 
-Each allows 900 (data API) or 600 (MCP) requests per address per 15 minutes.
-Version 1 may still change before launch.
+**MCP server for a member's own account**, at
+`https://<your-site>/mcp/member`. It answers only with the member's approval,
+given one of two ways under Account, Assistants and programs:
+
+- **Claude on the web, on the desktop or on a phone.** Add a custom connector
+  with that address. Claude sends the member to SodaPop to sign in and approve
+  it (OAuth 2.1 with PKCE; Claude registers itself), and they choose there
+  whether it may trade. The site publishes what Claude needs to find all this
+  at `/.well-known/oauth-protected-resource/mcp/member` and
+  `/.well-known/oauth-authorization-server`.
+- **Claude Code, or a program of your own.** Make a key on the account page.
+  It is shown once; send it as a bearer token:
+
+  ```sh
+  claude mcp add --transport http sodapop https://<your-site>/mcp/member --header "Authorization: Bearer <your key>"
+  ```
+
+Tools: the same four, with `get_horse` showing a horse as the member sees it
+on the site, and `my_shares`, `my_orders`, `get_market` and `value_history`.
+With trading allowed, `place_order` and `cancel_order` too. Its instructions
+tell the assistant to place only orders the member asked for, after saying the
+terms back to them. Orders go to the practice market, so on a site without
+sample data an assistant can read and every order is refused. SodaPop keeps
+only a hash of each key and token. A member can have ten keys, and revoking a
+key or disconnecting an app on the account page stops it at once.
+
+The data API allows 900 requests per address per 15 minutes, the public MCP
+server 600 per address, and a member's MCP server 600 per key or app. Version
+1 may still change before launch.
 
 ## Layout
 

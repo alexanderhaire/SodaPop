@@ -234,7 +234,8 @@ Each of these is a decision or a build, in rough order of need.
 | Identity and accreditation checks are set by hand | An administrator changes a member's status after checking documents outside the system | A verification provider |
 | No signed documents | Subscription and operating agreements are uploaded files, not e-signatures | An e-signature provider |
 | No limits for Regulation Crowdfunding | The yearly cap for non-accredited members is not calculated | Build with route C |
-| No trading or transfers | Members cannot sell shares to each other yet | Trading on a registered partner's system for Regulation A shares, and transfers the stable approves for the rest (section 12) |
+| No trading or transfers | Members cannot sell shares to each other on a real site. A practice market with the planned rules runs only on sample data | Trading on a registered partner's system for Regulation A shares, and transfers the stable approves for the rest (section 12) |
+| A share's value is an estimate from the books | Between claiming races nobody re-values the horse, so one that improves or is hurt keeps its last price tag until it races in a claimer or is sold | Counsel's view (question 20), then an appraisal at set times, or the market's own prices once shares trade |
 | No insider trading windows or trade reports | News first and declared insiders are built; the rules for when insiders may trade are not | Counsel's policy, then a build with the trading venue (section 12) |
 | Shares in a stable are by invitation only | A stable can sell shares in itself, with limits, statements and fees counted through it, but only to members it invites: never on the public list or its public page. Staff record the legal route for each, and the sample is approved under Regulation D Rule 506(b) | Counsel's choice of structure (questions 15 and 18), then what that structure needs (section 12) |
 | A vote's result is not checked against the race run | A stable could run the horse elsewhere without posting a reason | Compare the next race the stable records with the race owners chose, and post any difference on the board |
@@ -303,8 +304,8 @@ From the research, in the order they block decisions:
    those states? After the one-year lock, can Regulation D and Crowdfunding shares trade there too?
 10. Can SodaPop record transfers between members that the stable approves, without registering, if it takes no fee
     on them?
-11. Does one LLC owning several horses outright raise anything a single-horse offering does not? Could a read-only
-    MCP server, or an AI assistant using it, be treated as giving advice?
+11. Does one LLC owning several horses outright raise anything a single-horse offering does not? Could the MCP
+    servers, or an AI assistant using them, be treated as giving advice?
 12. Which Florida licence does a part-owner of a horse need, and may a member who holds the owner's licence be allowed
     above the line in that state?
 13. Once a horse's shares trade, must its series use a registered transfer agent, and does it keep the conditional
@@ -323,6 +324,11 @@ From the research, in the order they block decisions:
     must be licensed or registered as an owner or authorised agent in any launch state?
 18. Is a stable that is paid a fee to run a stable fund an investment adviser under any of the three structures, and
     if so, which exemption fits a small one?
+19. Once shares trade, may a member let an AI assistant place orders for them, through SodaPop's MCP server or the
+    venue's, and what must come first: the member's approval of each order, limits on what it may do, a record of
+    what it did?
+20. Is the value of a share on the books, charted beside the market's prices, fair to show buyers and sellers as it is
+    made, or does it need an appraisal, another method or more warnings first?
 
 ## 11. Recheck first
 
@@ -340,7 +346,9 @@ stable. A first version of this section advised holding trading back. The founde
 speculation are the point: people should be able to buy and sell shares in a horse as its prospects change, a
 trainer who may own a horse should be able to trade it, and people should be able to buy into a stable. This version
 aims at a real market from the start, built so that it is lawful and fair. Later the same day the founder asked for
-owners to vote on each horse's next race, and described a stable as a fund of horses; both are below.
+owners to vote on each horse's next race, and described a stable as a fund of horses; both are below. On 10 December
+the founder asked for a chart, like a stock's, of what a horse's shares are worth over time, and for members to be
+able to connect Claude and trade; both are below too.
 
 Facts with a section number come from `docs/research/regulation.md`; section 10 there holds the ones gathered for
 this version. Facts marked † are general knowledge that was not rechecked against a primary source for this plan.
@@ -355,7 +363,10 @@ Check them before relying on them.
 | Trainers, stables and others close to a horse trading | Yes, under insider rules: news to everyone first and insiders' holdings shown (both built), then trading windows and public reports of insiders' trades |
 | Market makers and liquidity providers | Through the trading venue, registered as dealers where the law requires. Ask the SEC to extend its September 2026 exemption to shares like these |
 | A news board | Built: every stable's news, at the same moment, on the site, through the data API and through the MCP server |
-| An MCP server and data API | Built, read-only |
+| An MCP server and data API | Built: read-only for everyone, and an MCP server for each member's own account, which they connect to Claude with a key or an approval |
+| A chart of what a share is worth | Built: the value on the books, day by day, beside the practice market's prices where it runs |
+| A practice market | Built, on sample data only, with the rules planned for the real market so they can be tried. It never runs on real shares |
+| AI assistants trading for members | Built for the practice market, only where the member allowed it. With real shares, the venue's rules and counsel decide (question 19) |
 | A trading engine in C++ or Rust | The venue's job, not SodaPop's |
 | Stripe | Yes, with Connect, for the money that moves after an offering closes, once Stripe approves the business. Money for offerings and trades goes through the broker-dealer |
 | USDC | Payouts in USDC through Stripe for owners who want them, once Stripe opens that to platforms like SodaPop. Bills, purses and the books stay in dollars |
@@ -466,15 +477,47 @@ registered as dealers where the law requires†, with the news board and the dat
 The venue runs the matching engine, so SodaPop needs no engine in C++ or Rust. SodaPop's speed is in the news: it
 reaches everyone at once, and programs can poll the board every few seconds (`/data/v1/news`, cached for at most five
 seconds) or ask through the MCP server (`get_news`). A live push over WebSockets is worth adding once the venue's
-market is running, for results on race day and news as it is posted.
+market is running, for results on race day and news as it is posted. The practice market below has a small engine of
+its own inside the server, for trying the rules, not for speed.
+
+### A chart of a share's value, and a practice market
+
+Built on 10 December 2026.
+
+**The chart.** Without a market there is no price to chart, so the chart shows the value on the books: the horse at
+its last price tag (its value in the offering, then the claiming price of any claiming race it runs in, then nothing
+once it has gone), plus its account, divided by the shares. Bills, purses, owners' money, payouts and a sale move it,
+and nothing else does. It says it is an estimate. It is built from the books, so only owners and the stable see it;
+where shares trade, anyone who can see the horse does, because a buyer needs what a seller knows. Between claiming
+races nobody re-values the horse (section 8 and question 20).
+
+**The practice market.** It runs only while the site holds sample data, so the rules in this section can be tried on
+the demonstration site before real money depends on them:
+
+- limit orders, matched by price and then by time, each trade at the price of the order that was waiting;
+- a buyer passes the checks of a reservation, the per-member limit, licences and shares held through a stable
+  included, and who may buy follows the route the shares were sold under: under Regulation A, anyone at once; under
+  Regulation Crowdfunding, accredited investors only in the first year; under Regulation D, nobody in the first year;
+  under any other route, nobody until counsel says how;
+- trading pauses for a race the owners chose, from the start of race day until the result is posted, when the stable
+  says news is coming, and when SodaPop pauses it, and each pause ends with an auction at one price;
+- people who work with the horse cannot trade while it is paused or a chosen race is pending, and their trades are
+  shown by group, never by name;
+- each order records whether it came from the website, an AI assistant or a program.
+
+**Assistants.** A member connects Claude to their own account, with OAuth for Claude's apps or a key for Claude Code,
+and chooses separately whether it may trade. The server tells the assistant to place only orders the member asked
+for, after saying the terms back, and it gives no advice. Every order still passes the checks above. With real
+shares, who may place orders for a member is question 19.
 
 ### An MCP server and data API
 
 Built on 9 December 2026, read-only and limited to the public list (see the README): the horses, their terms, costs,
 results and insiders, the news board, and what a race would pay. The MCP server is for AI assistants; the data API is
 for programs, which is what quantitative traders use. Both answer with facts, not advice on what to buy or sell
-(advice is regulated†), and neither buys, sells or moves money. A member's own holdings and statements through either
-need a sign-in for programs (API keys or OAuth), which comes next.
+(advice is regulated†), and neither buys, sells or moves money. On 10 December a second MCP server followed, for a
+member's own account, with a sign-in for programs (above). Members' statements, and their own records through the
+data API, are still to build.
 
 ### Stripe, cards and USDC
 
@@ -670,8 +713,8 @@ of a horse needs; that is question 12 for counsel.
 9. Before any stable sells its own shares to real members: counsel's choice of structure and its view on the
    Advisers Act (questions 15 and 18). Stable shares are built and stay by invitation only until then; build what
    the chosen structure needs (above) before offering them more widely.
-10. A sign-in for programs, so members can read their own holdings and statements through the data API and the MCP
-    server.
+10. ~~A sign-in for programs, so members can read their own holdings through the MCP server.~~ Done, 10 December
+    2026, with orders in the practice market. Members' statements, and the data API, still to build.
 11. Check the live site's key exchange, and add Cloudflare in front if needed.
 12. Leave aside an unregistered market, tokens outside an exemption, and a USDC reserve, and recheck when the law
     changes.
