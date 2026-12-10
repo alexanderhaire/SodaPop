@@ -1,18 +1,44 @@
 /**
- * The order book as a ladder (sellers above, buyers below, the spread between)
- * and the feed of the latest trades, for the trading screen.
+ * The order book and the feed of the latest trades, for the trading screen.
+ * The desktop screen shows the book as a ladder (sellers above, buyers below,
+ * the spread between); a phone shows it side by side (bids on the left, asks
+ * on the right, the best prices first), as the reference screenshots do.
  */
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import type { InsiderKind, MarketDto, MarketLevelDto, MarketTradeDto, OrderSide } from "@sodapop/shared";
-import { calendarDateOf, calendarZoneName, count, todayIso, usd2 } from "../../lib/format.ts";
+import type { InsiderKind, MarketDto, MarketLevelDto, MarketOrderDto, MarketTradeDto, OrderSide } from "@sodapop/shared";
+import { calendarDateOf, calendarZoneName, count, plural, todayIso, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
+import { useWideScreen } from "./common.tsx";
 
 const dollars = (cents: number) => (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Levels shown on each side of the ladder. */
 const LEVELS = 11;
+
+/** The viewer's own shares still waiting in the book, by side and price ("buy:9075"). */
+function ownWaiting(orders: readonly MarketOrderDto[]): Map<string, number> {
+  const mine = new Map<string, number>();
+  for (const order of orders) {
+    if (order.status !== "open" || order.type !== "limit") continue;
+    const key = `${order.side}:${order.limitPriceCents}`;
+    mine.set(key, (mine.get(key) ?? 0) + order.units - order.unitsFilled);
+  }
+  return mine;
+}
+
+/** ", 2 of them yours", for screen readers, after a level's size. */
+function yoursWords(yours: number, units: number): string {
+  if (yours <= 0) return "";
+  if (yours >= units) return units === 1 ? ", yours" : ", all of them yours";
+  return `, ${count(yours)} of them yours`;
+}
+
+/** What a price button in the book says to a screen reader. */
+function priceLabel(level: MarketLevelDto, side: OrderSide, yours: number): string {
+  return `${usd2(level.priceCents)}, ${plural(level.units, "share")} ${side === "buy" ? "wanted" : "offered"}${yoursWords(yours, level.units)}. Use this price for your order.`;
+}
 
 function PanelTitle({ id, children, aside, hidden }: { id: string; children: string; aside?: ReactNode; hidden?: boolean }) {
   // Inside tabs, the tab names the panel and the heading is for screen readers.
@@ -32,7 +58,10 @@ function PanelTitle({ id, children, aside, hidden }: { id: string; children: str
   );
 }
 
+// --- the ladder, for the desktop screen ------------------------------------------------------------
+
 export function OrderBook({ market, onPrice, titled = true }: { market: MarketDto; onPrice: (cents: number) => void; titled?: boolean }) {
+  const headingId = useId();
   const asks = market.asks.slice(0, LEVELS);
   const bids = market.bids.slice(0, LEVELS);
   const most = Math.max(...asks.map((level) => level.units), ...bids.map((level) => level.units), 1);
@@ -41,14 +70,7 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
   const spread = bestBid !== null && bestAsk !== null ? bestAsk - bestBid : null;
   const last = market.stats.lastPriceCents;
   const previous = market.trades[1]?.priceCents ?? null;
-
-  // The viewer's own waiting shares at each price.
-  const mine = new Map<string, number>();
-  for (const order of market.viewer.orders) {
-    if (order.status !== "open" || order.type !== "limit") continue;
-    const key = `${order.side}:${order.limitPriceCents}`;
-    mine.set(key, (mine.get(key) ?? 0) + order.units - order.unitsFilled);
-  }
+  const mine = ownWaiting(market.viewer.orders);
 
   const row = (level: MarketLevelDto, side: OrderSide) => {
     const share = Math.max((level.units / most) * 100, 3);
@@ -69,7 +91,7 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
               "figure -mx-1 cursor-pointer rounded px-1 py-[3px] text-right text-[0.8rem] font-medium hover:bg-paper-deep",
               side === "buy" ? "text-term-buy-text" : "text-term-sell-text",
             )}
-            aria-label={`${usd2(level.priceCents)}, ${count(level.units)} shares ${side === "buy" ? "wanted" : "offered"}. Use this price for your order.`}
+            aria-label={priceLabel(level, side, yours)}
           >
             {dollars(level.priceCents)}
           </button>
@@ -82,8 +104,8 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
   };
 
   return (
-    <section aria-labelledby="book-heading" className="flex min-h-0 flex-col">
-      <PanelTitle id="book-heading" hidden={!titled} aside={<span className="text-xs text-ink-faint">Pick a price for your order</span>}>
+    <section aria-labelledby={headingId} className="flex min-h-0 flex-col">
+      <PanelTitle id={headingId} hidden={!titled} aside={<span className="text-xs text-ink-faint">Pick a price for your order</span>}>
         Order book
       </PanelTitle>
       <table className="w-full border-collapse">
@@ -166,6 +188,178 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
   );
 }
 
+// --- side by side, for a phone ---------------------------------------------------------------------
+
+/**
+ * How the side-by-side book divides its width, in percent: each half holds an
+ * amount and a price, and the halves meet in the middle, where the depth bars
+ * start. The amount is the wider, for its heading.
+ */
+const AMOUNT_WIDTH = 32;
+const PRICE_WIDTH = 50 - AMOUNT_WIDTH;
+
+/**
+ * The depth bars: dark tints of the buy and sell colours. Over the page's
+ * colour the figures written on them keep at least 5:1 (the sell price on the
+ * sell tint is the lowest, at 5.2:1).
+ */
+const BID_TINT = "rgb(43 181 160 / 0.24)";
+const ASK_TINT = "rgb(201 74 82 / 0.32)";
+
+/**
+ * Text sizes of the side-by-side book and of the trades on a phone. The
+ * reference screenshots set the book smaller than the figures above it: its
+ * digits stand about 8.7px tall and its headings' capitals 7px, which this
+ * font reaches at about 11.5px and 10px. These sizes stay a little larger, to
+ * be read with ease.
+ */
+const HEAD_TEXT = "text-xs";
+const FIGURE_TEXT = "text-[0.8125rem]";
+
+/** A dot by an amount where the viewer's own orders wait. */
+function OwnDot() {
+  return <span aria-hidden className="mr-1.5 inline-block size-1.5 shrink-0 rounded-full bg-ink align-middle" />;
+}
+
+/**
+ * The order book side by side: bids on the left, asks on the right, the best
+ * prices first and facing each other in the middle, where the bars of depth
+ * start. Each price is a button that puts it on the order ticket.
+ */
+export function PairBook({
+  market,
+  onPrice,
+  levels = 14,
+  label,
+}: {
+  market: MarketDto;
+  onPrice: (cents: number) => void;
+  levels?: number;
+  label?: string;
+}) {
+  const bids = market.bids.slice(0, levels);
+  const asks = market.asks.slice(0, levels);
+  const most = Math.max(...bids.map((level) => level.units), ...asks.map((level) => level.units), 1);
+  const mine = ownWaiting(market.viewer.orders);
+  const yoursAt = (level: MarketLevelDto, side: OrderSide) => mine.get(`${side}:${level.priceCents}`) ?? 0;
+  const anyYours = bids.some((level) => yoursAt(level, "buy") > 0) || asks.some((level) => yoursAt(level, "sell") > 0);
+  const rows = Math.max(bids.length, asks.length, 1);
+
+  const amountCell = (level: MarketLevelDto | undefined, side: OrderSide) => {
+    if (!level) return <td className="p-0" />;
+    const yours = yoursAt(level, side);
+    return (
+      <td className={cx("figure p-0 whitespace-nowrap text-ink", FIGURE_TEXT, side === "buy" ? "pl-4 text-left" : "pr-4 text-right")}>
+        {yours > 0 && <OwnDot />}
+        {count(level.units)}
+        {yours > 0 && <span className="sr-only">{yoursWords(yours, level.units)}</span>}
+      </td>
+    );
+  };
+
+  const priceCell = (level: MarketLevelDto | undefined, side: OrderSide) => {
+    if (!level) return <td className="p-0" />;
+    // The bar's length is a share of the half, measured from the middle; it runs on under the amount.
+    const share = Math.max(level.units / most, 0.02);
+    return (
+      <td className="relative p-0">
+        <span
+          aria-hidden
+          className={cx("pointer-events-none absolute inset-y-px -z-10", side === "buy" ? "right-0" : "left-0")}
+          style={{ width: `${((share * 50) / PRICE_WIDTH) * 100}%`, backgroundColor: side === "buy" ? BID_TINT : ASK_TINT }}
+        />
+        <button
+          type="button"
+          onClick={() => onPrice(level.priceCents)}
+          aria-label={priceLabel(level, side, yoursAt(level, side))}
+          className={cx(
+            "figure block h-6 w-full cursor-pointer leading-6 whitespace-nowrap -outline-offset-2 hover:underline",
+            FIGURE_TEXT,
+            side === "buy" ? "pr-1.5 text-right text-term-buy-text" : "pl-1.5 text-left text-term-sell-text",
+          )}
+        >
+          {dollars(level.priceCents)}
+        </button>
+      </td>
+    );
+  };
+
+  const empty = (side: OrderSide) => (
+    <td colSpan={2} className="px-4 py-0 text-center text-[0.8125rem] leading-6 text-ink-soft">
+      {side === "buy" ? "Nobody is bidding." : "Nobody is selling."}
+    </td>
+  );
+
+  const head = cx("pt-2 pb-0.5 align-bottom leading-tight font-normal text-ink-faint", HEAD_TEXT);
+
+  return (
+    <div>
+      <table className="isolate w-full table-fixed border-collapse">
+        <caption className="sr-only">{label ?? "Order book: bids on the left, asks on the right, best prices first"}</caption>
+        <colgroup>
+          <col style={{ width: `${AMOUNT_WIDTH}%` }} />
+          <col style={{ width: `${PRICE_WIDTH}%` }} />
+          <col style={{ width: `${PRICE_WIDTH}%` }} />
+          <col style={{ width: `${AMOUNT_WIDTH}%` }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col" className={cx(head, "pr-0.5 pl-3 text-left")}>
+              <span className="sr-only">Bid </span>Amount (shares)
+            </th>
+            <th scope="col" className={cx(head, "pr-0.5 text-right")}>
+              Bid (USD)
+            </th>
+            <th scope="col" className={cx(head, "pl-0.5 text-left")}>
+              Ask (USD)
+            </th>
+            <th scope="col" className={cx(head, "pr-3 pl-0.5 text-right")}>
+              <span className="sr-only">Ask </span>Amount (shares)
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: rows }, (_, index) => {
+            const bid = bids[index];
+            const ask = asks[index];
+            return (
+              <tr key={index} className="h-6">
+                {index === 0 && bids.length === 0 ? (
+                  empty("buy")
+                ) : (
+                  <>
+                    {amountCell(bid, "buy")}
+                    {priceCell(bid, "buy")}
+                  </>
+                )}
+                {index === 0 && asks.length === 0 ? (
+                  empty("sell")
+                ) : (
+                  <>
+                    {priceCell(ask, "sell")}
+                    {amountCell(ask, "sell")}
+                  </>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {(anyYours || market.bids.length > levels || market.asks.length > levels) && (
+        <div className="space-y-1 px-4 pt-2.5 text-[0.8125rem] leading-snug text-ink-soft">
+          {anyYours && (
+            <p className="flex items-center">
+              <OwnDot />
+              Your own orders are waiting here.
+            </p>
+          )}
+          {(market.bids.length > levels || market.asks.length > levels) && <p>The {levels} best prices on each side.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // --- the latest trades -------------------------------------------------------------------------
 
 const INSIDER_WORDS: Record<InsiderKind, string> = {
@@ -192,39 +386,48 @@ function insiderNote(trade: MarketTradeDto): string | null {
   return notes.length > 0 ? notes.join(", ") : null;
 }
 
+/**
+ * The latest trades, newest first. On the desktop screen they scroll inside
+ * their panel; on a phone they run on with the page, the latest forty.
+ */
 export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTradeDto[]; titled?: boolean }) {
+  const wide = useWideScreen();
+  const headingId = useId();
   // Trades that arrive while the screen is open glow once.
   const known = useRef<Set<string> | null>(null);
   const isNew = (id: string) => known.current !== null && !known.current.has(id);
   useEffect(() => {
     known.current = new Set(trades.map((trade) => trade.id));
   }, [trades]);
-  const shown = trades.slice(0, 60);
+  const shown = trades.slice(0, wide ? 60 : 40);
+  // A phone sets the trades as it sets the book; the desktop screen keeps them small, in a panel.
+  const head = cx("py-1.5 font-normal lg:text-[0.7rem] lg:font-semibold", HEAD_TEXT);
+  const cell = cx("py-0 lg:py-[3px] lg:text-[0.8rem]", FIGURE_TEXT);
 
   return (
-    <section aria-labelledby="trades-heading" className="flex min-h-0 flex-1 flex-col">
-      <PanelTitle id="trades-heading" hidden={!titled}>
+    <section aria-labelledby={headingId} className="flex min-h-0 flex-1 flex-col">
+      <PanelTitle id={headingId} hidden={!titled}>
         Latest trades
       </PanelTitle>
       {shown.length === 0 ? (
-        <p className="px-3 py-3 text-sm text-ink-soft">No trades yet.</p>
+        <p className="px-4 py-3 text-sm text-ink-soft lg:px-3">No trades yet.</p>
       ) : (
         <div
-          className="relative min-h-40 flex-1 basis-0 overflow-y-auto"
-          tabIndex={0}
-          role="region"
-          aria-label="Latest trades, newest first"
+          className="relative lg:min-h-40 lg:flex-1 lg:basis-0 lg:overflow-y-auto"
+          // Only a box that scrolls needs to take focus, so a keyboard can scroll it.
+          {...(wide ? { tabIndex: 0, role: "region", "aria-label": "Latest trades, newest first" } : {})}
         >
           <table className="w-full border-collapse">
-            <thead className="sticky top-0 bg-card">
-              <tr className="text-[0.7rem] font-semibold text-ink-faint">
-                <th scope="col" className="py-1.5 pr-2 pl-3 text-left font-semibold">
+            {!wide && <caption className="sr-only">Latest trades, newest first</caption>}
+            <thead className="lg:sticky lg:top-0 lg:bg-card">
+              <tr className="text-ink-faint">
+                <th scope="col" className={cx(head, "pr-2 pl-4 text-left lg:pl-3")}>
                   Price (USD)
                 </th>
-                <th scope="col" className="px-2 py-1.5 text-right font-semibold">
-                  Trade size
+                <th scope="col" className={cx(head, "px-2 text-right")}>
+                  Amount (shares)
                 </th>
-                <th scope="col" className="py-1.5 pr-3 pl-2 text-right font-semibold">
+                <th scope="col" className={cx(head, "pr-4 pl-2 text-right lg:pr-3")}>
                   Time
                 </th>
               </tr>
@@ -235,11 +438,11 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
                 const up = trade.takerSide === "buy";
                 const down = trade.takerSide === "sell";
                 return (
-                  <tr key={trade.id} className={cx(isNew(trade.id) && (down ? "flash-down" : "flash-up"))}>
-                    <td className="py-[3px] pr-2 pl-3">
+                  <tr key={trade.id} className={cx("h-6 lg:h-auto", isNew(trade.id) && (down ? "flash-down" : "flash-up"))}>
+                    <td className={cx(cell, "pr-2 pl-4 lg:pl-3")}>
                       <span
                         className={cx(
-                          "figure inline-flex items-center gap-1 text-[0.8rem] font-medium",
+                          "figure inline-flex items-center gap-1 lg:font-medium",
                           up ? "text-term-buy-text" : down ? "text-term-sell-text" : "text-ink-soft",
                         )}
                       >
@@ -258,16 +461,19 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
                         {dollars(trade.priceCents)}
                       </span>
                     </td>
-                    <td className="figure px-2 py-[3px] text-right text-[0.8rem]">
-                      {count(trade.units)}
-                      {note && (
-                        <span className="ml-1 text-term-book-text" title={`Marked: ${note}`}>
-                          <span aria-hidden>•</span>
-                          <span className="sr-only">, {note}</span>
-                        </span>
-                      )}
+                    <td className={cx(cell, "figure px-2 text-right")}>
+                      {/* The insider's dot hangs in the gap after the figure, so the figures stay in line. */}
+                      <span className="relative">
+                        {count(trade.units)}
+                        {note && (
+                          <span className="absolute left-full ml-0.5 text-term-book-text" title={`Marked: ${note}`}>
+                            <span aria-hidden>•</span>
+                            <span className="sr-only">, {note}</span>
+                          </span>
+                        )}
+                      </span>
                     </td>
-                    <td className="py-[3px] pr-3 pl-2 text-right text-[0.75rem] whitespace-nowrap text-ink-soft">
+                    <td className="py-0 pr-4 pl-2 text-right text-[0.8125rem] whitespace-nowrap text-ink-soft lg:py-[3px] lg:pr-3 lg:text-[0.75rem]">
                       <time dateTime={trade.tradedAt}>{tradeClock(trade.tradedAt)}</time>
                     </td>
                   </tr>
@@ -277,7 +483,7 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
           </table>
         </div>
       )}
-      <p className="border-t border-term-line px-3 py-1.5 text-[0.7rem] leading-snug text-ink-faint">
+      <p className="mt-1 border-t border-term-line px-4 py-2 text-xs leading-snug text-ink-faint lg:mt-0 lg:px-3 lg:py-1.5 lg:text-[0.7rem]">
         <ArrowUp className="inline size-3 text-term-buy-text" aria-hidden /> a buyer took an offer ·{" "}
         <ArrowDown className="inline size-3 text-term-sell-text" aria-hidden /> a seller took a bid · A auction ·{" "}
         <span className="text-term-book-text">•</span> an insider
