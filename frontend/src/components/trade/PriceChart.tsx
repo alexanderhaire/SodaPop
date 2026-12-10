@@ -19,6 +19,7 @@ export const INTERVALS: readonly {
   words: string;
   empty: string;
 }[] = [
+  { value: "15m", label: "15m", words: "Every 15 minutes", empty: "Quarter hours" },
   { value: "1h", label: "1H", words: "Hourly", empty: "Hours" },
   {
     value: "4h",
@@ -26,6 +27,7 @@ export const INTERVALS: readonly {
     words: "Every four hours",
     empty: "Spans of four hours",
   },
+  { value: "6h", label: "6H", words: "Every six hours", empty: "Spans of six hours" },
   { value: "1d", label: "1D", words: "Daily", empty: "Days" },
   { value: "1w", label: "1W", words: "Weekly", empty: "Weeks" },
 ];
@@ -83,9 +85,12 @@ function inZone(iso: string, options: Intl.DateTimeFormatOptions): string {
   });
 }
 
+/** Spans shorter than a day, whose candles are told apart by the time of day. */
+const withinDay = (interval: CandleInterval) => interval === "15m" || interval === "1h" || interval === "4h" || interval === "6h";
+
 /** When a candle starts, as its legend and table show it. */
 export function candleWhen(iso: string, interval: CandleInterval): string {
-  if (interval === "1h" || interval === "4h")
+  if (withinDay(interval))
     return inZone(iso, {
       month: "short",
       day: "numeric",
@@ -113,9 +118,9 @@ function candleSentence(candle: MarketCandleDto, interval: CandleInterval, book:
 /** An x-axis label: the time within a day, or the date where a new day (or month) starts. */
 function axisLabel(iso: string, previous: string | null, interval: CandleInterval): string {
   const day = (value: string) => calendarDateOf(value);
-  if (interval === "1h" || interval === "4h") {
+  if (withinDay(interval)) {
     if (previous === null || day(previous) !== day(iso)) return inZone(iso, { month: "short", day: "numeric" });
-    return inZone(iso, { hour: "numeric" });
+    return inZone(iso, interval === "15m" ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric" });
   }
   if (interval === "1d" && previous !== null && day(previous).slice(0, 7) !== day(iso).slice(0, 7))
     return inZone(iso, { month: "short", year: "2-digit" });

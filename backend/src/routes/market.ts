@@ -47,7 +47,7 @@ export function marketRoutes(ctx: AppContext): Router {
     res.json(await buildMarket(ctx, access.row, req.user));
   });
 
-  // The price chart: the trades in each hour, four hours, day or week. Unknown intervals get days.
+  // The price chart: the trades in each quarter hour, hour, four or six hours, day or week. Unknown intervals get days.
   router.get("/offerings/:slug/market/candles", async (req, res) => {
     const slug = String(req.params.slug);
     if (!SLUG.test(slug)) throw notFound("That horse");

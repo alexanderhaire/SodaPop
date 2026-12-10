@@ -1,0 +1,223 @@
+/**
+ * What every part of the trading screens shares: how a horse's market is
+ * named, the change over 24 hours, choices remembered in the browser, the
+ * horses a member watches, and the dark page they all sit on.
+ */
+
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import type { MarketStatsDto } from "@sodapop/shared";
+import { usd2 } from "../../lib/format.ts";
+import { cx } from "../ui.tsx";
+
+/** A horse's market named like a trading pair: its name in capitals, priced in US dollars. */
+export function marketTicker(slug: string): string {
+  return `${slug.replace(/-/g, "").toUpperCase().slice(0, 14)}-USD`;
+}
+
+/** How often the book and the trades are fetched again while a market is open on screen. */
+export const POLL_MS = 3_000;
+
+/** A choice on the trading screens remembered in the browser, such as the span of each candle. */
+export function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (value: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const stored = window.localStorage.getItem(`sodapop.trade.${key}`);
+      return allowed.includes(stored as T) ? (stored as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const remember = useCallback(
+    (next: T) => {
+      setValue(next);
+      try {
+        window.localStorage.setItem(`sodapop.trade.${key}`, next);
+      } catch {
+        // A browser that keeps nothing still works, without remembering.
+      }
+    },
+    [key],
+  );
+  return [value, remember];
+}
+
+/** The page is dark to its edges, overscroll included, while it is open. */
+export function useTerminalPage() {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("terminal-page");
+    return () => root.classList.remove("terminal-page");
+  }, []);
+}
+
+/** The change over 24 hours, in cents and as a percentage; null without a price a day ago. */
+export function dayChange(stats: MarketStatsDto): { cents: number; percent: number } | null {
+  if (stats.lastPriceCents === null || stats.priceDayAgoCents === null || stats.priceDayAgoCents === 0) return null;
+  const cents = stats.lastPriceCents - stats.priceDayAgoCents;
+  return { cents, percent: (cents / stats.priceDayAgoCents) * 100 };
+}
+
+/** Which way a change went, for its colour and its words. */
+export function direction(cents: number | null | undefined): "up" | "down" | "flat" {
+  if (!cents) return "flat";
+  return cents > 0 ? "up" : "down";
+}
+
+/** The 24-hour change in dollars and as a percentage, with an arrow. */
+export function Change({ stats, className }: { stats: MarketStatsDto; className?: string }) {
+  const change = dayChange(stats);
+  if (!change) return <span className={cx("text-ink-faint", className)}>–</span>;
+  const way = direction(change.cents);
+  const sign = way === "up" ? "+" : way === "down" ? "−" : "";
+  return (
+    <span
+      className={cx(
+        "figure inline-flex items-center gap-0.5",
+        way === "up" && "text-term-buy-text",
+        way === "down" && "text-term-sell-text",
+        way === "flat" && "text-ink-soft",
+        className,
+      )}
+    >
+      {way === "up" && <ArrowUp className="size-3.5" aria-hidden />}
+      {way === "down" && <ArrowDown className="size-3.5" aria-hidden />}
+      <span className="sr-only">{way === "up" ? "Up" : way === "down" ? "Down" : "No change,"}</span>
+      {sign}
+      {usd2(Math.abs(change.cents))} ({sign}
+      {Math.abs(change.percent).toFixed(2)}%)
+    </span>
+  );
+}
+
+/** The 24-hour change as a percentage alone, as a list of markets shows it. */
+export function ChangePercent({ stats, className }: { stats: MarketStatsDto; className?: string }) {
+  const change = dayChange(stats);
+  if (!change) return <span className={cx("text-sm text-ink-faint", className)}>–</span>;
+  const way = direction(change.cents);
+  return (
+    <span
+      className={cx(
+        "figure text-sm",
+        way === "up" && "text-term-buy-text",
+        way === "down" && "text-term-sell-text",
+        way === "flat" && "text-ink-soft",
+        className,
+      )}
+    >
+      <span className="sr-only">{way === "up" ? "Up " : way === "down" ? "Down " : "No change, "}</span>
+      {way === "up" ? "+" : way === "down" ? "−" : ""}
+      {Math.abs(change.percent).toFixed(2)}%
+    </span>
+  );
+}
+
+// --- the horses a member watches ------------------------------------------------------------------
+//
+// Kept in this browser only, like the other choices on these screens. Every
+// part of the page that shows a star reads the same list, so they agree.
+
+const WATCH_KEY = "sodapop.trade.watchlist";
+const watchers = new Set<() => void>();
+let watchCache: { raw: string | null; slugs: readonly string[] } = { raw: null, slugs: [] };
+// Used when the browser keeps nothing: the list then lasts while the page is open.
+let watchMemory: readonly string[] = [];
+
+function readWatchlist(): readonly string[] {
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(WATCH_KEY);
+  } catch {
+    return watchMemory;
+  }
+  if (raw !== watchCache.raw) {
+    let slugs: string[] = [];
+    try {
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) slugs = parsed.filter((entry): entry is string => typeof entry === "string");
+    } catch {
+      slugs = [];
+    }
+    watchCache = { raw, slugs };
+  }
+  return watchCache.slugs;
+}
+
+function writeWatchlist(slugs: readonly string[]) {
+  watchMemory = slugs;
+  try {
+    window.localStorage.setItem(WATCH_KEY, JSON.stringify(slugs));
+  } catch {
+    // Kept in memory only.
+  }
+  for (const notify of watchers) notify();
+}
+
+function subscribeWatchlist(notify: () => void): () => void {
+  watchers.add(notify);
+  // Another tab changed the list.
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === WATCH_KEY) notify();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    watchers.delete(notify);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** The horses this browser watches, by slug, and a way to star or unstar one. */
+export function useWatchlist(): { slugs: readonly string[]; watching: (slug: string) => boolean; toggle: (slug: string) => void } {
+  const slugs = useSyncExternalStore(subscribeWatchlist, readWatchlist, () => [] as readonly string[]);
+  const watching = useCallback((slug: string) => slugs.includes(slug), [slugs]);
+  const toggle = useCallback((slug: string) => {
+    const now = readWatchlist();
+    writeWatchlist(now.includes(slug) ? now.filter((entry) => entry !== slug) : [...now, slug]);
+  }, []);
+  return { slugs, watching, toggle };
+}
+
+// --- the screen's width and the last market opened ---------------------------------------------------
+
+/** The width at which the trading screen shows its desktop layout: Tailwind's `lg`. */
+const WIDE = "(min-width: 1024px)";
+
+function subscribeWide(notify: () => void): () => void {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+}
+
+/**
+ * True on a screen wide enough for the desktop layout. The trading screen
+ * renders one layout or the other, never both, so ids stay unique and only
+ * one chart measures itself.
+ */
+export function useWideScreen(): boolean {
+  return useSyncExternalStore(
+    subscribeWide,
+    () => window.matchMedia(WIDE).matches,
+    () => true,
+  );
+}
+
+const LAST_KEY = "sodapop.trade.last";
+
+/** Note the horse whose market was opened last, so the Trade button can return to it. */
+export function rememberLastMarket(slug: string) {
+  try {
+    window.localStorage.setItem(LAST_KEY, slug);
+  } catch {
+    // Not remembered.
+  }
+}
+
+/** The horse whose market was opened last in this browser, if any. */
+export function lastMarketSlug(): string | null {
+  try {
+    const slug = window.localStorage.getItem(LAST_KEY);
+    return slug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ? slug : null;
+  } catch {
+    return null;
+  }
+}

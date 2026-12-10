@@ -8,7 +8,7 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, CirclePause, CirclePlay, X } from "lucide-react";
+import { ChevronDown, CirclePause, CirclePlay, X } from "lucide-react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import {
   CANDLE_INTERVALS,
@@ -16,13 +16,13 @@ import {
   type MarketCandlesDto,
   type MarketDto,
   type MarketOrderDto,
-  type MarketStatsDto,
   type MarketSummaryDto,
   type OfferingDetailDto,
 } from "@sodapop/shared";
 import { useTitle, Wordmark } from "../components/Layout.tsx";
 import { withNext } from "../components/member/next.ts";
 import { OrderBook, TradeFeed } from "../components/trade/Book.tsx";
+import { Change, ChangePercent, dayChange, marketTicker, POLL_MS, useRemembered, useTerminalPage } from "../components/trade/common.tsx";
 import { MyOrders } from "../components/trade/Orders.tsx";
 import { CandleChart, DepthChart, INTERVALS } from "../components/trade/PriceChart.tsx";
 import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ticket.tsx";
@@ -30,35 +30,6 @@ import { cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.t
 import { api, ApiError } from "../lib/api.ts";
 import { count, plural, usd2 } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
-
-/** A horse's market named like a trading pair: its name in capitals, priced in US dollars. */
-export function marketTicker(slug: string): string {
-  return `${slug.replace(/-/g, "").toUpperCase().slice(0, 14)}-USD`;
-}
-
-/** How often the book and the trades are fetched again while the screen is open. */
-const POLL_MS = 3_000;
-
-/** A choice on this screen remembered in the browser, such as the span of each candle. */
-function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const stored = window.localStorage.getItem(`sodapop.trade.${key}`);
-      return allowed.includes(stored as T) ? (stored as T) : fallback;
-    } catch {
-      return fallback;
-    }
-  });
-  const remember = (next: T) => {
-    setValue(next);
-    try {
-      window.localStorage.setItem(`sodapop.trade.${key}`, next);
-    } catch {
-      // A browser that keeps nothing still works, without remembering.
-    }
-  };
-  return [value, remember];
-}
 
 /** One line for each waiting order that traded since the last look, while the screen is open. */
 function useFillNotes(orders: readonly MarketOrderDto[] | undefined) {
@@ -91,47 +62,6 @@ function useFillNotes(orders: readonly MarketOrderDto[] | undefined) {
   }, [notes]);
   const dismiss = (key: string) => setNotes((current) => current.filter((note) => note.key !== key));
   return { notes, dismiss };
-}
-
-/** The page is dark to its edges, overscroll included, while it is open. */
-function useTerminalPage() {
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.add("terminal-page");
-    return () => root.classList.remove("terminal-page");
-  }, []);
-}
-
-/** The change over 24 hours, in cents and as a percentage; null without a price a day ago. */
-function dayChange(stats: MarketStatsDto): { cents: number; percent: number } | null {
-  if (stats.lastPriceCents === null || stats.priceDayAgoCents === null || stats.priceDayAgoCents === 0) return null;
-  const cents = stats.lastPriceCents - stats.priceDayAgoCents;
-  return { cents, percent: (cents / stats.priceDayAgoCents) * 100 };
-}
-
-function Change({ stats, className }: { stats: MarketStatsDto; className?: string }) {
-  const change = dayChange(stats);
-  if (!change) return <span className={cx("text-ink-faint", className)}>–</span>;
-  const up = change.cents > 0;
-  const down = change.cents < 0;
-  return (
-    <span
-      className={cx(
-        "figure inline-flex items-center gap-0.5",
-        up && "text-term-buy-text",
-        down && "text-term-sell-text",
-        !up && !down && "text-ink-soft",
-        className,
-      )}
-    >
-      {up && <ArrowUp className="size-3.5" aria-hidden />}
-      {down && <ArrowDown className="size-3.5" aria-hidden />}
-      <span className="sr-only">{up ? "Up" : down ? "Down" : "No change,"}</span>
-      {up ? "+" : down ? "−" : ""}
-      {usd2(Math.abs(change.cents))} ({up ? "+" : down ? "−" : ""}
-      {Math.abs(change.percent).toFixed(2)}%)
-    </span>
-  );
 }
 
 /** A glow on a figure when it changes, in the direction it moved. */
@@ -276,21 +206,6 @@ function MarketPicker({
         </div>
       )}
     </div>
-  );
-}
-
-/** The 24-hour change as a percentage alone, as a list of markets shows it. */
-function ChangePercent({ stats }: { stats: MarketStatsDto }) {
-  const change = dayChange(stats);
-  if (!change) return <span className="text-sm text-ink-faint">–</span>;
-  const up = change.cents > 0;
-  const down = change.cents < 0;
-  return (
-    <span className={cx("figure text-sm", up && "text-term-buy-text", down && "text-term-sell-text", !up && !down && "text-ink-soft")}>
-      <span className="sr-only">{up ? "Up " : down ? "Down " : "No change, "}</span>
-      {up ? "+" : down ? "−" : ""}
-      {Math.abs(change.percent).toFixed(2)}%
-    </span>
   );
 }
 

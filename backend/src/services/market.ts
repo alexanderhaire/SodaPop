@@ -831,9 +831,15 @@ export async function marketStats(db: Queryable, offeringId: string, now: Date =
 }
 
 /** Where each interval's spans start, on SodaPop's calendar. Fixed text: never from the request. */
+/** Spans of several hours start at midnight on SodaPop's calendar, then every few hours of its clock. */
+const hoursFromMidnight = (hours: number) =>
+  `(date_trunc('day', traded_at AT TIME ZONE $2) + make_interval(hours => (floor(extract(hour FROM traded_at AT TIME ZONE $2) / ${hours}) * ${hours})::int)) AT TIME ZONE $2`;
+
 const CANDLE_BUCKETS: Record<CandleInterval, string> = {
+  "15m": `date_trunc('hour', traded_at, $2) + make_interval(mins => (floor(extract(minute FROM traded_at AT TIME ZONE $2) / 15) * 15)::int)`,
   "1h": `date_trunc('hour', traded_at, $2)`,
-  "4h": `(date_trunc('day', traded_at AT TIME ZONE $2) + make_interval(hours => (floor(extract(hour FROM traded_at AT TIME ZONE $2) / 4) * 4)::int)) AT TIME ZONE $2`,
+  "4h": hoursFromMidnight(4),
+  "6h": hoursFromMidnight(6),
   "1d": `date_trunc('day', traded_at, $2)`,
   "1w": `date_trunc('week', traded_at, $2)`,
 };

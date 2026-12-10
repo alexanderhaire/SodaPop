@@ -142,6 +142,12 @@
   color-scheme: dark;
 }
 
+/* On the dark trading screens figures are set in the sans, with digits of even width, as exchanges set them. */
+.terminal .figure {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+}
+
 @layer base {
   html.terminal-page {
     background-color: #0a0b0d;

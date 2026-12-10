@@ -189,6 +189,20 @@ describe("the trading screen, on sample data", () => {
       units: 6,
       trades: 3,
     });
+    // Quarter hours: 9:15, 9:45 and 10:00 in New York, then 3:30 the next day.
+    const quarterHourly = (await candles("15m")).candles.slice(0, 4);
+    expect(quarterHourly.map((candle) => [candle.start, candle.units, candle.trades])).toEqual([
+      ["2026-11-02T14:15:00.000Z", 2, 1],
+      ["2026-11-02T14:45:00.000Z", 1, 1],
+      ["2026-11-02T15:00:00.000Z", 3, 1],
+      ["2026-11-03T20:30:00.000Z", 2, 1],
+    ]);
+    // Six hours from midnight in New York: 6 a.m. to noon, then noon to 6 p.m. the next day.
+    const sixHourly = (await candles("6h")).candles.slice(0, 2);
+    expect(sixHourly.map((candle) => [candle.start, candle.lowCents, candle.units, candle.trades])).toEqual([
+      ["2026-11-02T11:00:00.000Z", dollars(65), 6, 3],
+      ["2026-11-03T17:00:00.000Z", dollars(70), 2, 1],
+    ]);
     const daily = await candles("1d");
     expect(daily.interval).toBe("1d");
     expect(daily.candles[0]).toMatchObject({

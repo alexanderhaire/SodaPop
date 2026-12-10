@@ -102,8 +102,10 @@ export function sweepBook(side: OrderSide, levels: readonly BookLevel[], units: 
 
 /** The spans a candle on the price chart can cover. */
 export const CANDLE_INTERVALS = {
+  "15m": "15 minutes",
   "1h": "1 hour",
   "4h": "4 hours",
+  "6h": "6 hours",
   "1d": "1 day",
   "1w": "1 week",
 } as const;
