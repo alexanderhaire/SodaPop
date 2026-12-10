@@ -28,6 +28,9 @@ const ListingEditor = lazy(() => import("./pages/office/ListingEditor.tsx").then
 const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((module) => ({ default: module.ManageHorse })));
 // The trading screen is a page of its own, with charts, so it is loaded when first opened.
 const Trade = lazy(() => import("./pages/Trade.tsx").then((module) => ({ default: module.Trade })));
+// The list of markets and the member's orders share the trading screen's dark frame.
+const Markets = lazy(() => import("./pages/Markets.tsx").then((module) => ({ default: module.Markets })));
+const History = lazy(() => import("./pages/History.tsx").then((module) => ({ default: module.History })));
 // Reached only when a program such as Claude asks a member for access.
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent.tsx").then((module) => ({ default: module.OAuthConsent })));
 const ManageStableShares = lazy(() =>
@@ -60,6 +63,22 @@ export function App() {
         element={
           <Suspense fallback={<PageLoading />}>
             <Trade />
+          </Suspense>
+        }
+      />
+      <Route
+        path="markets"
+        element={
+          <Suspense fallback={<PageLoading />}>
+            <Markets />
+          </Suspense>
+        }
+      />
+      <Route
+        path="orders"
+        element={
+          <Suspense fallback={<PageLoading />}>
+            <History />
           </Suspense>
         }
       />

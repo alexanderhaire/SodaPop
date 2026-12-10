@@ -8,17 +8,7 @@
  * takes no room, as on other trading screens. The caption says so.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-} from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { valueOn, type CandleInterval, type MarketCandleDto, type MarketLevelDto, type ValuePoint } from "@sodapop/shared";
 import { calendarDateOf, calendarZoneName, count, plural, usd2 } from "../../lib/format.ts";
@@ -166,6 +156,28 @@ function ticks(min: number, max: number, parts: number): number[] {
   const step = niceStep(max - min, parts);
   const out: number[] = [];
   for (let value = Math.ceil(min / step) * step; value <= max; value += step) out.push(value);
+  return out;
+}
+
+/** Prices for grid lines about `gap` pixels apart over `pixels`, on round figures: 1, 2, 2.5 or 5 times a power of ten cents. */
+function priceTicks(low: number, high: number, pixels: number, gap: number): number[] {
+  const perPixel = (high - low) / Math.max(pixels, 1);
+  const power = 10 ** Math.floor(Math.log10(Math.max(perPixel * gap, 1)));
+  let step = Math.max(Math.round(power * 10), 1);
+  let best = Infinity;
+  for (const scale of [power / 10, power, power * 10]) {
+    for (const factor of [1, 2, 2.5, 5]) {
+      const candidate = Math.max(Math.round(factor * scale), 1);
+      const spacing = candidate / perPixel;
+      const miss = Math.abs(Math.log(spacing / gap));
+      if (spacing >= 30 && miss < best) {
+        best = miss;
+        step = candidate;
+      }
+    }
+  }
+  const out: number[] = [];
+  for (let value = Math.ceil(low / step) * step; value <= high; value += step) out.push(value);
   return out;
 }
 
@@ -355,6 +367,8 @@ function movingAverage(candles: readonly MarketCandleDto[], length: number): (nu
 // candle before it: a new year, month or day, or a round hour. The heaviest
 // labels are kept first, then lighter ones where they fit, scanning from the
 // left, so the labels fall at even steps and stay put while the chart pans.
+// Where trading is thin a month's label can lose its place to the month
+// before; the next label then names the month ("Dec 2", not "2").
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SPAN_MS: Record<CandleInterval, number> = {
@@ -365,33 +379,54 @@ const SPAN_MS: Record<CandleInterval, number> = {
   "1d": 86_400_000,
   "1w": 604_800_000,
 };
+const YEAR_MARK = 70;
+const MONTH_MARK = 60;
+const DAY_MARK = 50;
 
 interface TimeMark {
   index: number;
   weight: number;
   text: string;
+  /** The text names the month or the year. */
+  dated: boolean;
+  wall: WallTime;
 }
 
-function markFor(wall: WallTime, before: WallTime): { weight: number; text: string } {
-  if (wall.year !== before.year) return { weight: 70, text: String(wall.year) };
-  if (wall.month !== before.month) return { weight: 60, text: MONTHS[wall.month - 1] ?? "" };
-  if (wall.day !== before.day) return { weight: 50, text: String(wall.day) };
+function markFor(wall: WallTime, before: WallTime): { weight: number; text: string; dated: boolean } {
+  if (wall.year !== before.year) return { weight: YEAR_MARK, text: String(wall.year), dated: true };
+  if (wall.month !== before.month) return { weight: MONTH_MARK, text: MONTHS[wall.month - 1] ?? "", dated: true };
+  if (wall.day !== before.day) return { weight: DAY_MARK, text: String(wall.day), dated: false };
   const hour = wall.hour % 12 === 0 ? 12 : wall.hour % 12;
   const text = `${hour}${wall.minute === 0 ? "" : `:${String(wall.minute).padStart(2, "0")}`} ${wall.hour < 12 ? "AM" : "PM"}`;
-  if (wall.minute !== 0) return { weight: wall.minute === 30 ? 21 : 20, text };
-  return { weight: wall.hour % 12 === 0 ? 34 : wall.hour % 6 === 0 ? 33 : wall.hour % 3 === 0 ? 32 : 30, text };
+  if (wall.minute !== 0) return { weight: wall.minute === 30 ? 21 : 20, text, dated: false };
+  return { weight: wall.hour % 12 === 0 ? 34 : wall.hour % 6 === 0 ? 33 : wall.hour % 3 === 0 ? 32 : 30, text, dated: false };
 }
+
+const monthDay = (wall: WallTime) => `${MONTHS[wall.month - 1] ?? ""} ${wall.day}`;
 
 function timeMarks(candles: readonly MarketCandleDto[], interval: CandleInterval, zone: string): TimeMark[] {
   const walls = candles.map((candle) => wallTimeIn(zone, Date.parse(candle.start)));
   return walls.map((wall, index) => {
     const before = walls[index - 1] ?? wallTimeIn(zone, Date.parse(candles[0]!.start) - SPAN_MS[interval]);
-    return { index, ...markFor(wall, before) };
+    return { index, wall, ...markFor(wall, before) };
   });
 }
 
-/** The labels to show, at least `spacing` candles apart. */
+/** The labels to show, at least `spacing` candles apart, each naming any bigger boundary passed since the label before it. */
 function chooseMarks(marks: readonly TimeMark[], spacing: number): TimeMark[] {
+  let previous = -1;
+  return pickMarks(marks, spacing).map((mark) => {
+    let passed = 0;
+    for (let index = previous + 1; index <= mark.index; index += 1) passed = Math.max(passed, marks[index]?.weight ?? 0);
+    previous = mark.index;
+    if (passed <= mark.weight || passed < DAY_MARK) return mark;
+    if (mark.weight === MONTH_MARK) return { ...mark, text: `${MONTHS[mark.wall.month - 1] ?? ""} ${mark.wall.year}` };
+    // A new month gets its name; a new day in the same month, its number.
+    return passed >= MONTH_MARK ? { ...mark, text: monthDay(mark.wall), dated: true } : { ...mark, text: String(mark.wall.day) };
+  });
+}
+
+function pickMarks(marks: readonly TimeMark[], spacing: number): TimeMark[] {
   const weights = [...new Set(marks.map((mark) => mark.weight))].sort((a, b) => b - a);
   let chosen: TimeMark[] = [];
   for (const weight of weights) {
@@ -444,7 +479,7 @@ const VOLUME_SHARE = 0.16;
 /** The empty room right of the newest candle, as a share of the plot's width. */
 const ROOM_SHARE = 0.2;
 /** The least room between two dates under the plot. */
-const LABEL_GAP = 72;
+const LABEL_GAP = 64;
 /** Slots across the plot before the member zooms: about 40 candles and the room on a phone. */
 const SLOTS_ACROSS = 52;
 
@@ -490,9 +525,9 @@ export function CandleChart({
   const [pointerY, setPointerY] = useState<number | null>(null);
   const [keyboard, setKeyboard] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ kind: "drag"; x: number; right: number; moved: boolean } | { kind: "pinch"; distance: number; slot: number } | null>(
-    null,
-  );
+  const gesture = useRef<
+    { kind: "drag"; x: number; right: number; moved: boolean } | { kind: "pinch"; distance: number; slot: number } | null
+  >(null);
   const uid = useId();
   const liveId = `${uid}-live`;
   const clipId = `chart-plot-${uid.replace(/[^\w-]/g, "")}`;
@@ -528,7 +563,8 @@ export function CandleChart({
   const priceTop = plotTop + 6;
   const priceBottom = plotBottom - (showVolume ? plotHeight * 0.13 : 6);
 
-  const defaultSlot = clamp(Math.round((plotWidth / SLOTS_ACROSS) * 2) / 2, 6, 16);
+  // About the reference's candle width, or wider where a short history would leave most of the plot empty.
+  const defaultSlot = clamp(Math.round(Math.max(plotWidth / SLOTS_ACROSS, (plotWidth * (1 - ROOM_SHARE)) / Math.max(n, 1)) * 2) / 2, 6, 16);
   const slot = zoomSlot ?? defaultSlot;
   const capacity = plotWidth / slot;
   const room = Math.round(capacity * ROOM_SHARE);
@@ -569,6 +605,16 @@ export function CandleChart({
 
   const spacing = Math.max(Math.ceil(LABEL_GAP / slot), 1);
   const labels = useMemo(() => chooseMarks(marks, spacing), [marks, spacing]);
+  // The dates in view that fit whole. The first names its month when it would be a bare day.
+  const fits = (index: number, text: string) => {
+    const at = x(index);
+    const half = textWidth(text, AXIS_FONT) / 2;
+    return at - half >= plotLeft + 2 && at + half <= width - 2;
+  };
+  const dates = labels.filter((mark) => mark.index >= start && mark.index < end && fits(mark.index, mark.text));
+  const firstDate = dates[0];
+  if (firstDate && !firstDate.dated && /^\d{1,2}$/.test(firstDate.text) && fits(firstDate.index, monthDay(firstDate.wall)))
+    dates[0] = { ...firstDate, text: monthDay(firstDate.wall), dated: true };
 
   // The price scale fits what is in view: the candles (or the closes for a line) and the lines drawn with them.
   let low = Infinity;
@@ -586,7 +632,6 @@ export function CandleChart({
       take(candle.highCents);
     }
     if (showBook) take(books[index]);
-    if (showAverage) take(averages[index]);
   }
   const newestInView = n > 0 && end === n;
   if (newestInView) take(lastPriceCents);
@@ -601,7 +646,8 @@ export function CandleChart({
   const y = (cents: number) => priceTop + ((yMax - cents) / (yMax - yMin)) * (priceBottom - priceTop);
   const priceAt = (pixel: number) => yMax - ((pixel - priceTop) / (priceBottom - priceTop)) * (yMax - yMin);
   // Grid lines run the plot's whole height, over the bars of shares traded too.
-  const priceTicks = ticks(priceAt(plotBottom), priceAt(plotTop), Math.max(Math.round(plotHeight / 50), 3));
+  // An empty chart has no scale to show, only its message.
+  const gridPrices = n === 0 ? [] : priceTicks(priceAt(plotBottom), priceAt(plotTop), plotHeight, 48);
 
   let mostUnits = 1;
   for (let index = start; index < end; index += 1) mostUnits = Math.max(mostUnits, candles[index]!.units);
@@ -627,12 +673,15 @@ export function CandleChart({
       bookPath += `H${x(index) + slot / 2}`;
     }
     const average = averages[index];
-    if (showAverage && average !== null && average !== undefined) averagePath += `${averagePath === "" ? "M" : "L"}${x(index)},${y(average)}`;
+    if (showAverage && average !== null && average !== undefined)
+      averagePath += `${averagePath === "" ? "M" : "L"}${x(index)},${y(average)}`;
     if (style === "line") closePath += `${closePath === "" ? "M" : "L"}${x(index)},${y(candles[index]!.closeCents)}`;
   }
   const lineRose = (candles[end - 1]?.closeCents ?? 0) >= (candles[start]?.closeCents ?? 0);
 
-  const lastY = lastPriceCents !== null && newestInView ? Math.round(y(lastPriceCents)) + 0.5 : null;
+  // The last price keeps its line and tag while the chart pans back, as long as it is within the scale.
+  const lastPixel = lastPriceCents === null || n === 0 ? null : Math.round(y(lastPriceCents)) + 0.5;
+  const lastY = lastPixel !== null && lastPixel >= plotTop && lastPixel <= plotBottom ? lastPixel : null;
   const tagTop = lastY === null ? null : clamp(Math.round(lastY - TAG_HEIGHT / 2), plotTop, plotBottom - TAG_HEIGHT);
 
   // The legend: the focused candle, or the newest, against the close before it.
@@ -734,18 +783,23 @@ export function CandleChart({
               )}
               {showVolume && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className={cx("inline-block h-2.5 w-1.5 shrink-0 rounded-[1px]", legendRose ? "bg-term-buy/45" : "bg-term-sell/45")} />
+                  <span
+                    className={cx("inline-block h-2.5 w-1.5 shrink-0 rounded-[1px]", legendRose ? "bg-term-buy/35" : "bg-term-sell/35")}
+                  />
                   Vol <span className="text-ink">{count(legendCandle.units)}</span> {legendCandle.units === 1 ? "share" : "shares"}
                 </span>
               )}
             </p>
           )}
         </div>
-        {style !== "line" && (
+        {style !== "line" && n > 0 && (
           <ul className="hidden shrink-0 items-center gap-3 pt-0.5 text-xs text-ink-soft lg:flex" aria-label="Key">
             <li className="flex items-center gap-1.5">
               <span
-                className={cx("inline-block h-2.5 w-2 rounded-[1px]", style === "hollow" ? "border-[1.5px] border-term-buy" : "bg-term-buy")}
+                className={cx(
+                  "inline-block h-2.5 w-2 rounded-[1px]",
+                  style === "hollow" ? "border-[1.5px] border-term-buy" : "bg-term-buy",
+                )}
                 aria-hidden
               />{" "}
               Rose
@@ -840,15 +894,15 @@ export function CandleChart({
             <svg width={width} height={height} className="absolute inset-0 block" aria-hidden>
               <defs>
                 <clipPath id={clipId}>
-                  <rect x={plotLeft} y={0} width={plotWidth} height={plotBottom} />
+                  <rect x={plotLeft} y={plotTop} width={plotWidth} height={plotHeight} />
                 </clipPath>
               </defs>
 
               {/* faint grid lines, and the prices at the right */}
-              {priceTicks.map((tick) => {
+              {gridPrices.map((tick) => {
                 const lineY = Math.round(y(tick)) + 0.5;
                 if (lineY < plotTop || lineY > plotBottom) return null;
-                const underTag = tagTop !== null && lineY > tagTop - 8 && lineY < tagTop + TAG_HEIGHT + 8;
+                const underTag = tagTop !== null && lineY > tagTop - 6 && lineY < tagTop + TAG_HEIGHT + 6;
                 const atEdge = lineY < plotTop + 7 || lineY > plotBottom - 7;
                 return (
                   <g key={tick}>
@@ -968,30 +1022,30 @@ export function CandleChart({
                     strokeDasharray="3 3"
                     strokeWidth={1}
                   />
-                  <LastPriceTag left={Math.round(plotRight) + 2} top={tagTop} right={width - 1} price={dollars(lastPriceCents)} interval={interval} />
+                  <LastPriceTag
+                    left={Math.round(plotRight) + 2}
+                    top={tagTop}
+                    right={width - 1}
+                    price={dollars(lastPriceCents)}
+                    interval={interval}
+                  />
                 </>
               )}
 
               {/* dates along the bottom */}
-              {labels.map((mark) => {
-                if (mark.index < start || mark.index >= end) return null;
-                const at = x(mark.index);
-                const half = textWidth(mark.text, AXIS_FONT) / 2;
-                if (at - half < plotLeft + 2 || at + half > width - 2) return null;
-                return (
-                  <text
-                    key={`d${candles[mark.index]?.start ?? mark.index}`}
-                    x={at}
-                    y={plotBottom + 16}
-                    textAnchor="middle"
-                    className="figure"
-                    fontSize={AXIS_FONT}
-                    fill="var(--color-ink-faint)"
-                  >
-                    {mark.text}
-                  </text>
-                );
-              })}
+              {dates.map((mark) => (
+                <text
+                  key={`d${candles[mark.index]?.start ?? mark.index}`}
+                  x={x(mark.index)}
+                  y={plotBottom + 16}
+                  textAnchor="middle"
+                  className="figure"
+                  fontSize={AXIS_FONT}
+                  fill="var(--color-ink-faint)"
+                >
+                  {mark.text}
+                </text>
+              ))}
 
               {/* crosshair */}
               {focused !== null && (
@@ -1052,7 +1106,7 @@ export function CandleChart({
             </svg>
           )}
           {n === 0 && (
-            <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-ink-soft">
+            <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-balance text-ink-soft">
               No trades yet. The first trade draws the first candle.
             </p>
           )}
@@ -1067,13 +1121,14 @@ export function CandleChart({
               : ""}
           </p>
         </div>
+        {/* Shown once the member pans or zooms: a small round button, with a target 44px across. */}
         {changed && (
           <button
             type="button"
             onClick={reset}
             aria-label="Reset the chart"
             title="Reset the chart"
-            className="absolute left-1/2 grid size-8 -translate-x-1/2 cursor-pointer place-items-center rounded-full bg-term-raised text-ink-soft shadow-md shadow-black/40 hover:text-ink"
+            className="absolute left-1/2 grid size-8 -translate-x-1/2 cursor-pointer place-items-center rounded-full bg-term-raised text-ink-soft shadow-md shadow-black/40 after:absolute after:-inset-1.5 after:rounded-full hover:text-ink"
             style={{ bottom: X_AXIS_HEIGHT + 6 }}
           >
             <RotateCcw className="size-4" aria-hidden />
@@ -1082,19 +1137,19 @@ export function CandleChart({
       </div>
 
       <p className="px-3 pt-0.5 pb-2 text-xs text-ink-faint lg:hidden">
-        Practice trades on sample data, {zoneWords} time. {meta.empty} with no trades are left out.
+        Practice trades, {zoneWords} time. Spans with no trades are left out.
       </p>
       <div className="hidden items-center justify-between gap-x-4 border-t border-term-line px-3 py-1.5 text-xs text-ink-faint lg:flex">
         <p>
-          Practice trades on sample data, in {zoneWords} time. {meta.empty} with no trades are left out. Book value is the estimate from the
-          horse&rsquo;s books.
+          Practice trades on sample data, in {zoneWords} time. {meta.empty} with no trades are left out.
+          {showBook && " Book value is the estimate from the horse’s books."}
         </p>
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             className="cursor-pointer rounded p-1 text-ink-soft hover:bg-term-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
             onClick={() => zoomBy(1 / 1.4)}
-            disabled={slot <= MIN_SLOT}
+            disabled={n === 0 || slot <= MIN_SLOT}
             aria-label="Show more candles"
             title="Show more candles"
           >
@@ -1104,7 +1159,7 @@ export function CandleChart({
             type="button"
             className="cursor-pointer rounded p-1 text-ink-soft hover:bg-term-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
             onClick={() => zoomBy(1.4)}
-            disabled={slot >= MAX_SLOT}
+            disabled={n === 0 || slot >= MAX_SLOT}
             aria-label="Show fewer, wider candles"
             title="Show fewer, wider candles"
           >
@@ -1121,7 +1176,19 @@ export function CandleChart({
  * the current candle. It ticks each second on its own, so the chart around it
  * does not redraw.
  */
-function LastPriceTag({ left, top, right, price, interval }: { left: number; top: number; right: number; price: string; interval: CandleInterval }) {
+function LastPriceTag({
+  left,
+  top,
+  right,
+  price,
+  interval,
+}: {
+  left: number;
+  top: number;
+  right: number;
+  price: string;
+  interval: CandleInterval;
+}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let timer = 0;
@@ -1228,7 +1295,13 @@ export function CandleTableView({
         </div>
       )}
       <p className="px-3 pt-1.5 pb-2 text-xs text-ink-faint lg:border-t lg:border-term-line">
-        Practice trades on sample data. {meta.empty} with no trades are left out.
+        <span className="lg:hidden">
+          Practice trades, {zone === "America/New_York" ? "New York" : zone} time. Spans with no trades are left out.
+        </span>
+        <span className="hidden lg:inline">
+          Practice trades on sample data, in {zone === "America/New_York" ? "New York" : zone} time. {meta.empty} with no trades are left
+          out.
+        </span>
       </p>
     </div>
   );
@@ -1299,7 +1372,7 @@ export function DepthChart({ bids, asks, horseName }: DepthChartProps) {
   const yTop = most * 1.12;
   const y = (units: number) => bottom - (units / yTop) * (bottom - top);
   const unitTicks = ticks(0, yTop, Math.max(Math.round((bottom - top) / 50), 2)).filter((tick) => tick > 0);
-  const priceTicks = ticks(xMin, xMax, Math.max(Math.round((plotRight - plotLeft) / 110), 2));
+  const priceMarks = ticks(xMin, xMax, Math.max(Math.round((plotRight - plotLeft) / 110), 2));
 
   const area = (steps: readonly Step[], edge: number) => {
     if (steps.length === 0) return "";
@@ -1455,7 +1528,7 @@ export function DepthChart({ bids, asks, horseName }: DepthChartProps) {
                 Sellers
               </text>
             )}
-            {priceTicks.map((tick) => {
+            {priceMarks.map((tick) => {
               const at = x(tick);
               const half = textWidth(dollars(tick), AXIS_FONT) / 2;
               if (at - half < 2 || at + half > plotRight + DEPTH_AXIS_WIDTH / 2) return null;
