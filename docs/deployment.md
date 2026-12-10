@@ -69,11 +69,12 @@ in production:
 | --- | --- | --- |
 | `NODE_ENV` | `production` | Secure cookies, no sample data, correct handling of the proxy in front of the app. The Docker image sets it for you. |
 | `DATABASE_URL` | A Postgres connection string | Without it the server falls back to the embedded database, which is for development and demos. |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your email and a password of 12 characters or more | Creates the first administrator at startup. If an account with that email already exists it is promoted instead, and its password is left alone. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your email and a password of 12 characters or more | Creates the first administrator at startup. If a member account with that email already exists, it is promoted, takes `ADMIN_PASSWORD` and is signed out everywhere, since anyone could have signed up with the address first. An existing administrator keeps its own password. |
 | `PORT` | Usually set by the host | The port the server listens on. Defaults to 4000. |
 | `DATA_DIR` | A folder on a persistent disk | Uploaded files live in `DATA_DIR/uploads`. The Docker image uses `/app/data`. |
 | `PLACEMENT_FEE_BPS` | Leave at `0` until counsel says otherwise | A fee that grows with the amount raised is the kind of pay that needs a registered broker-dealer or funding portal. See the company plan. |
 | `SERVICING_FEE_MONTHLY_CENTS` | `7500` unless you change the price | SodaPop's flat monthly fee per horse, shown in every listing's costs. |
+| `TIME_ZONE` | `America/New_York` unless most of your racing is elsewhere | The one calendar SodaPop keeps: which day "today" is for the books, payouts, race dates and owners' votes, for every stable and member. Set it before launch; changing it later moves the line between one day and the next. |
 
 The server creates its tables, and applies any later changes to them, each time
 it starts. There is no separate migration step.
@@ -202,9 +203,12 @@ records the reset in the audit log. Pass the password to them by a channel you
 trust and ask them to change it under Account. With the embedded database,
 stop the server first; with Postgres it can stay up.
 
-**Make someone an administrator.** Set `ADMIN_EMAIL` to their email (with any
-`ADMIN_PASSWORD` of 12 characters or more) and restart. An existing account is
-promoted and keeps its own password.
+**Make someone an administrator.** Set `ADMIN_EMAIL` to their email and
+`ADMIN_PASSWORD` to a password of 12 characters or more, and restart. An
+existing member account is promoted, takes that password and is signed out
+everywhere, because anyone could have signed up with the address before it was
+made the administrator's. Give them the password by a channel you trust and ask
+them to change it under Account.
 
 **Verify people.** Administrators mark members' identities as verified, and
 stables as verified, on the Admin page. A member's payment cannot be recorded
@@ -244,10 +248,10 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 December 2026, in the sandbox this version was built in:
 
-- The full test suite (205 tests) against the in-memory database. The 82 API
+- The full test suite (218 tests) against the in-memory database. The 82 API
   tests written before the licence helper also passed against Postgres 16; the
-  11 licence tests, the 7 news board tests and the 10 race vote tests have run
-  only on the in-memory database so far.
+  tests added since (licences, the news board, race votes and the fixes from the
+  code review) have run only on the in-memory database so far.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - The Docker image: it builds, serves the web app and the API, signs an

@@ -146,7 +146,12 @@ export function LicencesPanel() {
   const [note, setNote] = useState("");
   const [noteError, setNoteError] = useState<string | undefined>();
   const decide = useSave((input: { id: string } & LicenceDecisionInput) =>
-    api.post(`/admin/licences/${input.id}/decision`, { decision: input.decision, note: input.note }),
+    api.post(`/admin/licences/${input.id}/decision`, {
+      decision: input.decision,
+      note: input.note,
+      licenceNumber: input.licenceNumber,
+      expiresOn: input.expiresOn,
+    }),
   );
 
   if (query.isPending) return <PageLoading />;
@@ -164,7 +169,12 @@ export function LicencesPanel() {
   };
   const confirm = () => {
     if (!deciding) return;
-    const checked = check(licenceDecisionSchema, { decision: deciding.decision, note });
+    const checked = check(licenceDecisionSchema, {
+      decision: deciding.decision,
+      note,
+      licenceNumber: deciding.licence.licenceNumber,
+      expiresOn: deciding.licence.expiresOn,
+    });
     if (!checked.ok) {
       setNoteError(checked.fields.note);
       return;

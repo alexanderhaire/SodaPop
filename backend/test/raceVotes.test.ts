@@ -15,6 +15,7 @@ import {
   createTestApp,
   createVerifiedMember,
   createVerifiedStable,
+  daysFromToday,
   goLive,
   sampleListing,
   signIn,
@@ -23,7 +24,7 @@ import {
 } from "./helpers.ts";
 
 const DAY = 86_400_000;
-const day = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const day = daysFromToday;
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 let test: TestApp;
@@ -141,7 +142,7 @@ describe("opening a vote", () => {
     expect((await fields(voteInput({ eligibleAndFit: false }))).eligibleAndFit).toMatch(/eligible/);
     expect((await fields(voteInput({ closesAt: inHours(2) }))).closesAt).toMatch(/at least 12 hours/);
     expect((await fields(voteInput({ closesAt: inHours(24 * 20) }))).closesAt).toMatch(/within 14 days/);
-    expect((await fields(voteInput({ closesAt: `${day(6)}T12:00:00Z` }))).closesAt).toMatch(/before the day of the first race/);
+    expect((await fields(voteInput({ closesAt: `${day(6)}T12:00:00Z` }))).closesAt).toMatch(/before the first race day begins: midnight, New York time/);
     expect((await fields(voteInput({ options: [race({ raceDate: day(-1) }), race({ raceDate: day(8) })] })))["options.0.raceDate"]).toMatch(/after today/);
     expect((await fields(voteInput({ options: [race({ raceDate: day(120) }), race({ raceDate: day(8) })] })))["options.0.raceDate"]).toMatch(/90 days/);
   });
@@ -283,5 +284,26 @@ describe("the count", () => {
     expect(await closeDueRaceVotes(test.ctx.db)).toBe(0);
     // With that vote off, the stable can open another.
     await openVote(voteInput()).expect(201);
+  });
+
+  it("will not wind up a horse while owners vote, and never counts a vote on one that has ended", async () => {
+    const vote = await latestVote();
+    expect(vote.status).toBe("open");
+    const blocked = await stable.agent
+      .post(`/api/manage/offerings/${horse.id}/wind-up`)
+      .send({ reason: "sold", note: "Sold privately to another stable.", effectiveOn: day(0) })
+      .expect(409);
+    expect(blocked.body.error.message).toMatch(/voting on this horse's next race/);
+
+    // A vote opened before that rule could still be open on a horse that has since been wound up.
+    await test.ctx.db.query(`UPDATE offerings SET status = 'wound_up' WHERE id = $1`, [horse.id]);
+    const newsBefore = (await page()).updates[0]?.title;
+    await ballot(carol.agent, vote.id, vote.options[0]!.id).expect(409);
+    expect(await closeDueRaceVotes(test.ctx.db, new Date(Date.now() + 3 * DAY))).toBe(0);
+    const after = await latestVote();
+    expect(after.status).toBe("called_off");
+    expect(after.result).toBeNull();
+    // Nothing is posted telling owners the stable will enter a horse it no longer runs.
+    expect((await page()).updates[0]?.title).toBe(newsBefore);
   });
 });

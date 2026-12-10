@@ -4,8 +4,15 @@
  */
 
 import { ArrowRight } from "lucide-react";
-import { LEDGER_CATEGORIES, WIND_UP_REASONS, type LedgerCategory, type LedgerGroup, type ManageOfferingDto } from "@sodapop/shared";
-import { daysUntil, formatDate, pct, plural, runway, usd0, usd2 } from "../../lib/format.ts";
+import {
+  LEDGER_CATEGORIES,
+  presetForJurisdiction,
+  WIND_UP_REASONS,
+  type LedgerCategory,
+  type LedgerGroup,
+  type ManageOfferingDto,
+} from "@sodapop/shared";
+import { count, daysUntil, formatDate, pct, plural, runway, usd0, usd2 } from "../../lib/format.ts";
 import { CategoryTotals, ClosingSlip, LedgerTable } from "../books.tsx";
 import { Button, Notice, Stat } from "../ui.tsx";
 import { LedgerList } from "./BooksTab.tsx";
@@ -84,12 +91,16 @@ export function attentionItems(data: ManageOfferingDto): Attention[] {
   }
 
   const unlicensed = holders.filter((holder) => holder.needsRacingLicence && !holder.isStable && !holder.licensed);
+  const ownersOver = presetForJurisdiction(offering.terms.jurisdiction)?.licensingOwnersOver ?? null;
   if (unlicensed.length > 0 && offering.compliance.licensingThresholdBps !== null) {
     items.push({
       key: "licence",
       tone: "info",
       title: `${plural(unlicensed.length, "owner")} may need a racing licence`,
-      body: `In ${offering.terms.jurisdiction}, an owner with ${pct(offering.compliance.licensingThresholdBps)} of a horse or more needs a licence from the racing commission. Check that theirs are in place before the horse is entered.`,
+      body:
+        ownersOver !== null
+          ? `In ${offering.terms.jurisdiction}, every owner of a horse with ${count(ownersOver)} owners or fewer needs a licence from the racing commission; with more, only owners with ${pct(offering.compliance.licensingThresholdBps)} or more do. Check that theirs are in place before the horse is entered.`
+          : `In ${offering.terms.jurisdiction}, an owner with ${pct(offering.compliance.licensingThresholdBps)} of a horse or more needs a licence from the racing commission. Check that theirs are in place before the horse is entered.`,
       tab: "owners",
       action: "See the owners",
     });
@@ -146,7 +157,7 @@ export function OverviewTab({ data, goTo }: TabProps) {
     <div className="space-y-12">
       {woundUp && offering.windUp && (
         <Notice tone="info" title={`${WIND_UP_REASONS[offering.windUp.reason]}, ${formatDate(offering.windUp.effectiveOn)}`}>
-          <p className="prose-plain">{offering.windUp.note}</p>
+          {offering.windUp.note && <p className="prose-plain">{offering.windUp.note}</p>}
           <p className="mt-2">The partnership has ended and the books are closed. Everything below is the permanent record.</p>
         </Notice>
       )}

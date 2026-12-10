@@ -1,4 +1,14 @@
-import { formatBps, formatUsd, HORSE_SEXES, type HorseDto } from "@sodapop/shared";
+import {
+  calendarDaysBetween,
+  dateIn,
+  DEFAULT_TIME_ZONE,
+  formatBps,
+  formatUsd,
+  HORSE_SEXES,
+  startOfDayIn,
+  timeZoneLabel,
+  type HorseDto,
+} from "@sodapop/shared";
 
 /** $1,234.56, or $1,234 when there are no cents. */
 export const usd = (cents: number) => formatUsd(cents);
@@ -47,16 +57,41 @@ export function formatDateTime(value: string | null | undefined): string {
   return date.toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+// SodaPop's calendar (shared/src/calendar.ts): days are counted in the
+// platform's time zone, as the server counts them, wherever the browser is.
+let calendarZone = DEFAULT_TIME_ZONE;
+
+/** Set from the session's platform info. */
+export function setCalendarZone(timeZone: string): void {
+  calendarZone = timeZone;
+}
+
+export function calendarZoneName(): string {
+  return calendarZone;
+}
+
+/** "New York time": how the zone days are counted in is named in the copy. */
+export function calendarZoneLabel(): string {
+  return timeZoneLabel(calendarZone);
+}
+
+/** Today's date on SodaPop's calendar. */
 export function todayIso(): string {
-  const now = new Date();
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 10);
+  return dateIn(calendarZone);
+}
+
+/** The date on SodaPop's calendar of a moment, such as when an offering closed. */
+export function calendarDateOf(instant: string): string {
+  return dateIn(calendarZone, new Date(instant));
+}
+
+/** The moment a day on SodaPop's calendar begins. */
+export function calendarDayStart(dateOnly: string): Date {
+  return startOfDayIn(calendarZone, dateOnly);
 }
 
 export function daysUntil(dateOnly: string): number {
-  const target = new Date(`${dateOnly}T00:00:00Z`).getTime();
-  const today = new Date(`${todayIso()}T00:00:00Z`).getTime();
-  return Math.round((target - today) / 86_400_000);
+  return calendarDaysBetween(todayIso(), dateOnly);
 }
 
 export function plural(count: number, one: string, many = `${one}s`): string {

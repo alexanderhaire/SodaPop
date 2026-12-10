@@ -3,6 +3,8 @@
  */
 
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -654,6 +656,21 @@ export function Tabs<Value extends string>({
 // --- dialog ----------------------------------------------------------------------------
 
 /** A modal built on the browser's own <dialog>: focus is trapped and Escape closes it. */
+const DialogHoldContext = createContext<(holding: boolean) => void>(() => {});
+
+/**
+ * Keep the dialog around a form open while the form is saving. Closing it
+ * then would throw the form away, and opening it again would show a fresh
+ * form that could send the same money a second time.
+ */
+export function useHoldDialogOpen(saving: boolean): void {
+  const setHolding = useContext(DialogHoldContext);
+  useEffect(() => {
+    setHolding(saving);
+    return () => setHolding(false);
+  }, [saving, setHolding]);
+}
+
 export function Dialog({
   open,
   onClose,
@@ -668,6 +685,7 @@ export function Dialog({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [holding, setHolding] = useState(false);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -679,9 +697,13 @@ export function Dialog({
     <dialog
       ref={ref}
       onClose={onClose}
+      onCancel={(event) => {
+        // Escape waits while a form inside is saving.
+        if (holding) event.preventDefault();
+      }}
       onClick={(event) => {
         // A click on the backdrop lands on the dialog element itself.
-        if (event.target === ref.current) onClose();
+        if (event.target === ref.current && !holding) onClose();
       }}
       className={cx(
         "m-auto w-[calc(100vw-2rem)] rounded-lg border border-rule bg-card p-0 text-ink shadow-2xl backdrop:backdrop-blur-[2px]",
@@ -695,13 +717,16 @@ export function Dialog({
             <button
               type="button"
               onClick={onClose}
-              className="-mr-1 cursor-pointer rounded p-1 text-ink-faint hover:bg-paper-deep hover:text-ink"
+              disabled={holding}
+              className="-mr-1 cursor-pointer rounded p-1 text-ink-faint hover:bg-paper-deep hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Close"
             >
               <X className="size-5" aria-hidden />
             </button>
           </div>
-          <div className="overflow-y-auto px-5 py-5">{children}</div>
+          <div className="overflow-y-auto px-5 py-5">
+            <DialogHoldContext.Provider value={setHolding}>{children}</DialogHoldContext.Provider>
+          </div>
         </div>
       )}
     </dialog>

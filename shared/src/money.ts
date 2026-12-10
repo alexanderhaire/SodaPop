@@ -46,6 +46,14 @@ export function bpsOf(amount: Cents, bps: Bps): Cents {
     throw new RangeError(`rate must be a non-negative whole number of basis points, got ${bps}`);
   }
   const product = amount * bps;
+  if (!Number.isSafeInteger(product)) {
+    // Past 2^53 a double drops cents, so work the large ones out in whole numbers.
+    const exact = BigInt(amount) * BigInt(bps);
+    const denominator = BigInt(BPS_DENOMINATOR);
+    const remainder = exact % denominator;
+    const away = (remainder < 0n ? -remainder : remainder) * 2n >= denominator;
+    return Number(exact / denominator + (away ? (exact < 0n ? -1n : 1n) : 0n));
+  }
   const quotient = Math.trunc(product / BPS_DENOMINATOR);
   const remainder = product % BPS_DENOMINATOR;
   if (Math.abs(remainder) * 2 >= BPS_DENOMINATOR) {
@@ -139,8 +147,9 @@ export function formatUsd(amount: Cents, options: FormatUsdOptions = {}): string
 
 /** Format basis points as a percentage: 1250 → "12.5%". */
 export function formatBps(bps: Bps, maxDecimals = 2): string {
-  const pct = bps / 100;
-  const text = pct.toFixed(maxDecimals).replace(/\.?0+$/, "");
+  const fixed = (bps / 100).toFixed(maxDecimals);
+  // Only zeros after the point are padding: "250" stays "250", "12.50" becomes "12.5".
+  const text = fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
   return `${text}%`;
 }
 

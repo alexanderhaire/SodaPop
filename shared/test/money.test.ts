@@ -23,6 +23,15 @@ describe("bpsOf", () => {
     expect(bpsOf(15, 1_000)).toBe(2); // 1.5¢ → 2¢
   });
 
+  it("stays exact on amounts too large for float multiplication", () => {
+    // Past 2^53 a double rounds the product, and here that tips the half cent the wrong way.
+    expect(bpsOf(4_464_457_261_519, 4_921)).toBe(2_196_959_418_393);
+    expect(bpsOf(1_983_606_507_906, 9_883)).toBe(1_960_398_311_763);
+    expect(bpsOf(4_999_999_999_999, 9_999)).toBe(4_999_499_999_999);
+    expect(bpsOf(-4_999_999_999_995, 1)).toBe(-500_000_000);
+    expect(bpsOf(4_999_999_999_995, 1)).toBe(500_000_000);
+  });
+
   it("rejects fractional cents and negative rates", () => {
     expect(() => bpsOf(10.5, 100)).toThrow(RangeError);
     expect(() => bpsOf(100, -1)).toThrow(RangeError);
@@ -93,6 +102,10 @@ describe("formatting and parsing", () => {
     expect(formatBps(1_000)).toBe("10%");
     expect(formatBps(1_250)).toBe("12.5%");
     expect(formatBps(33)).toBe("0.33%");
+    // Without decimals, only zeros after a point are padding.
+    expect(formatBps(1_000, 0)).toBe("10%");
+    expect(formatBps(25_000, 0)).toBe("250%");
+    expect(formatBps(1_250, 0)).toBe("13%");
   });
 
   it("parses typed dollar amounts", () => {

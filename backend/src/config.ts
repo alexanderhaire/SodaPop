@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_TIME_ZONE, isTimeZone } from "@sodapop/shared";
 
 export type RuntimeEnv = "development" | "test" | "production";
 
@@ -34,6 +35,11 @@ export interface Config {
   servicingFeeMonthlyCents: number;
   /** Members must pass identity verification before a reservation can be marked funded. */
   requireKycToFund: boolean;
+  /**
+   * The IANA time zone SodaPop's calendar days are in (TIME_ZONE): when
+   * reservations close, the latest date the books accept, race days.
+   */
+  timeZone: string;
   /** Load sample horses and accounts into an empty database at startup. */
   seedDemo: boolean;
   demoPassword: string | null;
@@ -96,6 +102,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       1_000_000,
     ),
     requireKycToFund: flag(source.REQUIRE_KYC_TO_FUND, true),
+    timeZone: source.TIME_ZONE?.trim() || DEFAULT_TIME_ZONE,
     seedDemo: flag(source.SEED_DEMO, env === "development"),
     demoPassword: source.DEMO_PASSWORD || null,
   };
@@ -105,6 +112,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       "[config] DATABASE_URL is not set. Using the embedded database under DATA_DIR – " +
         "fine for a demo, but data is lost unless that directory is on a persistent volume.",
     );
+  }
+  if (!isTimeZone(config.timeZone)) {
+    throw new Error(`TIME_ZONE must be an IANA time zone such as ${DEFAULT_TIME_ZONE}; got ${config.timeZone}`);
   }
   if (config.adminEmail && !config.adminPassword) {
     throw new Error("ADMIN_EMAIL is set but ADMIN_PASSWORD is not");

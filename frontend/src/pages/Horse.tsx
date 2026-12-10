@@ -13,6 +13,7 @@ import {
   INVESTOR_ELIGIBILITY,
   licencesNeededFor,
   ordinal,
+  priceOffering,
   RISK_ACKNOWLEDGEMENTS,
   runningCostBasis,
   SECURITIES_PATHS,
@@ -20,13 +21,13 @@ import {
   WIND_UP_REASONS,
   type InsiderHoldingDto,
   type OfferingDetailDto,
-  type OfferingTerms,
   type RaceTerms,
   type StablingMode,
 } from "@sodapop/shared";
 import { CategoryTotals, ClosingSlip, LedgerTable, RaceTable } from "../components/books.tsx";
 import { attempt, MonthlyCostSlip, PurseDollarBar, PurseSlip, SharePriceSlip, YearOutlookSlip } from "../components/economics.tsx";
 import { HorseArt, OfferingStatusBadge, StableLine } from "../components/horse.tsx";
+import { engineTerms, monthlySpend } from "../lib/offering.ts";
 import { Page, useTitle } from "../components/Layout.tsx";
 import { NextRace, VotePrompt } from "../components/raceVotes.tsx";
 import { defaultUnits, ReservePanel } from "../components/ReservePanel.tsx";
@@ -60,20 +61,6 @@ import {
   usd2,
 } from "../lib/format.ts";
 import { NotFound } from "./NotFound.tsx";
-
-function engineTerms(offering: OfferingDetailDto): OfferingTerms {
-  const { terms } = offering;
-  return {
-    structure: terms.structure,
-    valuationCents: terms.valuationCents,
-    unitsTotal: terms.unitsTotal,
-    unitsRetained: terms.unitsRetained,
-    reserveMonths: terms.reserveMonths,
-    monthlyCostCents: terms.monthlyCostCents,
-    setupCostsCents: terms.setupCostsCents,
-    placementFeeBps: terms.placementFeeBps,
-  };
-}
 
 function Section({ id, title, intro, children }: { id: string; title: string; intro?: ReactNode; children: ReactNode }) {
   return (
@@ -261,7 +248,7 @@ function Costs({ offering, units }: { offering: OfferingDetailDto; units: number
             </>
           )}
           <Fact label="Reserve at closing">
-            <span className="figure">{usd0(Math.round(terms.monthlyCostCents * terms.reserveMonths))}</span>
+            <span className="figure">{usd0(priceOffering(engineTerms(offering)).reserveTargetCents)}</span>
             <span className="block text-sm text-ink-faint">
               {plural(terms.reserveMonths, "month")} at {usd0(terms.monthlyCostCents)}, paid in by every share
             </span>
@@ -374,7 +361,9 @@ function Deal({ offering }: { offering: OfferingDetailDto }) {
 function Books({ offering }: { offering: OfferingDetailDto }) {
   const { books, closingStatement, terms, viewer } = offering;
   if (!books) return null;
-  const burn = books.recentMonthlyBurnCents ?? terms.monthlyCostCents;
+  // A month with no upkeep bills is no measure: fall back to the listing's estimate, as the office does.
+  const spend = monthlySpend(offering);
+  const burn = spend.cents;
   const latest = books.entries.slice(0, 12);
   return (
     <Section
@@ -387,7 +376,7 @@ function Books({ offering }: { offering: OfferingDetailDto }) {
         <Stat
           label="Spending a month"
           value={usd0(burn)}
-          hint={books.recentMonthlyBurnCents !== null ? "Average of recent months" : "The listing's estimate"}
+          hint={spend.measured ? "Average of recent months" : "The listing's estimate"}
         />
         <Stat label="That covers" value={runway(books.balanceCents, burn)} hint="At the current rate, with no purse money" />
       </div>
@@ -573,7 +562,7 @@ export function Horse() {
 
       {offering.windUp && (
         <Notice tone="info" className="mt-8" title={`${WIND_UP_REASONS[offering.windUp.reason]}, ${formatDate(offering.windUp.effectiveOn)}`}>
-          <p className="prose-plain">{offering.windUp.note}</p>
+          {offering.windUp.note && <p className="prose-plain">{offering.windUp.note}</p>}
         </Notice>
       )}
       {offering.review?.notes && offering.status === "changes_requested" && (

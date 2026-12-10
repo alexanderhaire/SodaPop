@@ -78,10 +78,11 @@ describe("closingStatement", () => {
     expect(closing.reserveFromBuyersCents).toBe(dollars(35_070));
     expect(closing.unitsHeldBySeller).toBe(300);
     expect(closing.setupFromSellerCents).toBe(dollars(600));
-    expect(closing.reserveFromSellerCents).toBe(dollars(14_940));
-    expect(closing.reserveFundedCents).toBe(dollars(50_010));
-    expect(closing.netCashToSellerCents).toBe(dollars(26_460));
-    expect(closing.runwayMonths).toBeCloseTo(12.05, 2);
+    // The stable pays $50.10 a share into the reserve, as the buyers did ($35,070 ÷ 700).
+    expect(closing.reserveFromSellerCents).toBe(dollars(15_030));
+    expect(closing.reserveFundedCents).toBe(dollars(50_100));
+    expect(closing.netCashToSellerCents).toBe(dollars(26_370));
+    expect(closing.runwayMonths).toBeCloseTo(12.07, 2);
 
     // buyers' money is fully accounted for
     expect(
@@ -98,8 +99,22 @@ describe("closingStatement", () => {
     const closing = closingStatement(base, 350);
     expect(closing.unitsHeldBySeller).toBe(650);
     expect(closing.reserveFromBuyersCents).toBe(dollars(17_535));
-    expect(closing.reserveFromSellerCents).toBe(dollars(32_370));
-    expect(closing.netCashToSellerCents).toBe(-dollars(12_670));
+    expect(closing.reserveFromSellerCents).toBe(dollars(32_565));
+    expect(closing.netCashToSellerCents).toBe(-dollars(12_865));
+  });
+
+  it("charges the stable's shares the same reserve as the buyers', even when the price rounds up a long way", () => {
+    // $60,000 horse in 100,000 shares: $1.18 needed a share, priced at $2.
+    const cheap: OfferingTerms = { ...base, unitsTotal: 100_000, unitsRetained: 30_000 };
+    expect(unitPrice(cheap)).toBe(dollars(2));
+    for (const sold of [1, 7_000, 70_000]) {
+      const closing = closingStatement(cheap, sold);
+      const buyersPerShare = closing.reserveFromBuyersCents / sold;
+      const stablePerShare = closing.reserveFromSellerCents / closing.unitsHeldBySeller;
+      expect(stablePerShare).toBeGreaterThanOrEqual(buyersPerShare);
+      expect(stablePerShare - buyersPerShare).toBeLessThan(1 / closing.unitsHeldBySeller + 1e-9);
+      expect(closing.reserveFundedCents).toBeGreaterThanOrEqual(dollars(49_800));
+    }
   });
 
   it("always funds at least the reserve target", () => {

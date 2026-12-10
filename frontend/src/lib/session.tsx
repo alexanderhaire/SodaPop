@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { LoginInput, PlatformInfoDto, RegisterInput, SessionDto, UserDto } from "@sodapop/shared";
+import { DEFAULT_TIME_ZONE, type LoginInput, type PlatformInfoDto, type RegisterInput, type SessionDto, type UserDto } from "@sodapop/shared";
 import { api } from "./api.ts";
+import { setCalendarZone } from "./format.ts";
 
 const SESSION_KEY = ["session"] as const;
 
@@ -10,6 +11,8 @@ const FALLBACK_PLATFORM: PlatformInfoDto = {
   demoPassword: null,
   placementFeeBps: 0,
   servicingFeeMonthlyCents: 0,
+  requireKycToFund: true,
+  timeZone: DEFAULT_TIME_ZONE,
 };
 
 /** Who is signed in. `ready` is false until the first answer arrives. */
@@ -24,11 +27,14 @@ export function useSession(): {
     queryFn: () => api.get<SessionDto>("/session"),
     staleTime: 60_000,
   });
+  const platform = query.data?.platform ?? FALLBACK_PLATFORM;
+  // Every date on the page counts days the way the server does.
+  setCalendarZone(platform.timeZone);
   return {
     ready: query.data !== undefined || query.isError,
     user: query.data?.user ?? null,
     managesStable: query.data?.managesStable ?? false,
-    platform: query.data?.platform ?? FALLBACK_PLATFORM,
+    platform,
   };
 }
 

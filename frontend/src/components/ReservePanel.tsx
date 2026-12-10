@@ -15,10 +15,12 @@ import {
   type InsiderRole,
   type LicensingAuthorityId,
   type OfferingDetailDto,
+  stakeSummary,
   type SubscriptionInput,
 } from "@sodapop/shared";
 import { api } from "../lib/api.ts";
 import { count, daysUntil, formatDate, percentOfHorse, plural, usd, usd2 } from "../lib/format.ts";
+import { engineTerms } from "../lib/offering.ts";
 import { useSave, useSession } from "../lib/session.tsx";
 import { ProgressBar } from "./horse.tsx";
 import { ReceiptLine, ReceiptTotal } from "./Receipt.tsx";
@@ -133,7 +135,7 @@ function ConfirmDialog({
   open: boolean;
   onClose: () => void;
 }) {
-  const { user } = useSession();
+  const { user, platform } = useSession();
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const [insider, setInsider] = useState<InsiderRole | "no" | null>(null);
   const [done, setDone] = useState<{ totalCents: number; units: number } | null>(null);
@@ -141,7 +143,8 @@ function ConfirmDialog({
     api.post<{ id: string; totalCents: number }>(`/offerings/${offering.id}/reservations`, input),
   );
   const allAccepted = RISK_ACKNOWLEDGEMENTS.every((statement) => accepted.has(statement.key));
-  const totalCents = units * offering.unitPriceCents;
+  const stake = stakeSummary(engineTerms(offering), units);
+  const totalCents = stake.costCents;
 
   const close = () => {
     onClose();
@@ -163,7 +166,7 @@ function ConfirmDialog({
           Nothing has been charged. {offering.stable.name} will send you payment instructions, and the shares become yours
           when your payment is confirmed. You can cancel the reservation any time before that.
         </p>
-        {user && user.kycStatus !== "verified" && (
+        {user && user.kycStatus !== "verified" && platform.requireKycToFund && (
           <Notice tone="warning" className="mt-4" title="One more thing">
             SodaPop has to verify your identity before a payment can be confirmed. See your account for where that stands.
           </Notice>
@@ -183,7 +186,7 @@ function ConfirmDialog({
       <div className="rounded-md bg-paper px-4 py-3">
         <ReceiptLine
           label={`${plural(units, "share")} in ${offering.horse.name}`}
-          detail={`${percentOfHorse((units / offering.unitsTotal) * 100)} of the horse, at ${usd(offering.unitPriceCents)} a share`}
+          detail={`${percentOfHorse(stake.percent)} of the horse, at ${usd(offering.unitPriceCents)} a share`}
           amountCents={totalCents}
           strong
         />
@@ -251,7 +254,10 @@ export function ReservePanel({
   const taken = progress.unitsReserved + progress.unitsFunded;
   const closesIn = terms.closesOn ? daysUntil(terms.closesOn) : null;
   const expired = closesIn !== null && closesIn < 0;
-  const monthlyShare = Math.round((terms.monthlyCostCents * units) / terms.unitsTotal);
+  // What the box shows and the button reserves: never more than this viewer may take now,
+  // even after someone else's reservation, or their own, shrank what is left.
+  const chosen = Math.max(Math.min(units, max), 0);
+  const stake = stakeSummary(engineTerms(offering), chosen);
 
   // Why this viewer cannot reserve right now, if they cannot.
   let blocked: { title: string; body: string; link?: { to: string; label: string } } | null = null;
@@ -342,7 +348,7 @@ export function ReservePanel({
               )}
             </div>
             <div className="mt-2">
-              <Quantity value={Math.min(units, max)} max={max} onChange={onUnits} />
+              <Quantity value={chosen} max={max} onChange={onUnits} />
             </div>
             {toHoldMore && (
               <p className="mt-2 text-xs leading-relaxed text-ink-faint">
@@ -355,7 +361,7 @@ export function ReservePanel({
             )}
 
             <div className="mt-5 space-y-2.5">
-              <ReceiptLine label="Part of the horse" value={percentOfHorse((units / offering.unitsTotal) * 100)} />
+              <ReceiptLine label="Part of the horse" value={percentOfHorse(stake.percent)} />
               <ReceiptLine
                 label="An average month's bills"
                 detail={
@@ -363,9 +369,9 @@ export function ReservePanel({
                     ? `Your part. Paid from the reserve for about the first ${plural(terms.reserveMonths, "month")}`
                     : `Your part. Billed to you after the first ${plural(terms.reserveMonths, "month")}`
                 }
-                value={usd2(monthlyShare)}
+                value={usd2(stake.monthlyCostShareCents)}
               />
-              <ReceiptTotal label="To pay now" amountCents={units * offering.unitPriceCents} />
+              <ReceiptTotal label="To pay now" amountCents={stake.costCents} />
             </div>
 
             <div className="mt-5">
@@ -373,7 +379,7 @@ export function ReservePanel({
                 <div className={cx(buttonClass("primary", "lg", "w-full"), "opacity-50")}>&nbsp;</div>
               ) : user ? (
                 <Button size="lg" className="w-full" onClick={() => setConfirming(true)}>
-                  Reserve {plural(Math.min(units, max), "share")}
+                  Reserve {plural(chosen, "share")}
                 </Button>
               ) : (
                 <LinkButton size="lg" className="w-full" to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}>
@@ -394,7 +400,7 @@ export function ReservePanel({
         </p>
       )}
 
-      <ConfirmDialog offering={offering} units={Math.min(units, Math.max(max, 1))} open={confirming} onClose={() => setConfirming(false)} />
+      <ConfirmDialog offering={offering} units={Math.max(chosen, 1)} open={confirming} onClose={() => setConfirming(false)} />
     </aside>
   );
 }

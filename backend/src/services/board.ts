@@ -41,6 +41,61 @@ export interface BoardQuery {
 const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
 
+/** Any fixed number: the advisory lock every news item is written under. */
+const NEWS_LOCK_KEY = 5_310_771;
+
+/**
+ * Write a news item. Items are stamped when written, under a lock held until
+ * the transaction commits, so they become visible in the order of their
+ * stamps: a follower asking for news `since` the newest item it has seen never
+ * misses one that was still being written. Callers lock the horse's row first.
+ */
+export async function insertNews(
+  tx: Queryable,
+  item: {
+    id: string;
+    offeringId: string;
+    authorUserId: string | null;
+    kind: string;
+    title: string;
+    body: string;
+    visibility: "public" | "owners";
+    at?: Date | null;
+  },
+): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(${NEWS_LOCK_KEY})`);
+  await tx.query(
+    `INSERT INTO updates (id, offering_id, author_user_id, kind, title, body, visibility, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, clock_timestamp()))`,
+    [item.id, item.offeringId, item.authorUserId, item.kind, item.title, item.body, item.visibility, item.at ?? null],
+  );
+}
+
+/**
+ * Whether a timestamp names a moment that exists. The patterns above let
+ * through Feb 30 or 25:00, which JavaScript quietly rolls over and Postgres
+ * refuses.
+ */
+function realInstant(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return false;
+  const [year, month, day, hour, minute, second = 0, offsetHours = 0, offsetMinutes = 0] = match
+    .slice(1)
+    .map((part) => (part === undefined ? undefined : Number(part))) as number[];
+  const date = new Date(Date.UTC(year!, month! - 1, day!));
+  return (
+    year! >= 1900 &&
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month! - 1 &&
+    date.getUTCDate() === day &&
+    hour! <= 23 &&
+    minute! <= 59 &&
+    second <= 59 &&
+    offsetHours <= 14 &&
+    offsetMinutes <= 59
+  );
+}
+
 /** Times are given to the microsecond, so that `since` and `before` never skip or repeat an item. */
 const POSTED_AT = `to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
@@ -56,14 +111,14 @@ export async function listBoard(db: Queryable, query: BoardQuery = {}): Promise<
   if (query.kind) where.push(`u.kind = ${add(query.kind)}`);
   if (query.horse) where.push(`h.slug = ${add(query.horse.trim().toLowerCase())}`);
   if (query.since) {
-    if (!TIMESTAMP.test(query.since) || Number.isNaN(Date.parse(query.since))) {
+    if (!TIMESTAMP.test(query.since) || !realInstant(query.since)) {
       throw badRequest("Give `since` as a date and time, such as 2026-12-09T14:30:00Z.");
     }
     where.push(`u.created_at > ${add(query.since)}::timestamptz`);
   }
   if (query.before) {
     const cursor = CURSOR.exec(query.before);
-    if (!cursor) throw badRequest("That `before` value is not one this board gave out. Use the `next` value of the page before.");
+    if (!cursor || !realInstant(cursor[1]!)) throw badRequest("That `before` value is not one this board gave out. Use the `next` value of the page before.");
     where.push(`(u.created_at, u.id) < (${add(cursor[1])}::timestamptz, ${add(cursor[2])}::uuid)`);
   }
 

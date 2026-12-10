@@ -146,7 +146,10 @@ function ReservationCard({
   kycStatus: KycStatus;
   onCancel: () => void;
 }) {
+  const { platform } = useSession();
   const verified = kycStatus === "verified";
+  // Whether the stable has to wait for the identity check before recording a payment.
+  const waitsForCheck = !verified && platform.requireKycToFund;
   return (
     <article className="sheet p-5" aria-labelledby={`reservation-${reservation.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -173,7 +176,7 @@ function ReservationCard({
       <div className="mt-4">
         <p className="text-sm font-semibold">What happens next</p>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-ink-soft marker:font-semibold marker:text-ink">
-          {!verified && <li>SodaPop confirms who you are. Until it has, the stable cannot record a payment from you.</li>}
+          {waitsForCheck && <li>SodaPop confirms who you are. Until it has, the stable cannot record a payment from you.</li>}
           <li>The stable sends you its payment instructions. Nothing is charged through this site.</li>
           <li>You pay the stable.</li>
           <li>The stable records your payment here. From then on the shares are yours.</li>
@@ -306,7 +309,7 @@ function PastReservations({ reservations }: { reservations: SubscriptionDto[] })
 // --- the member's standing ---------------------------------------------------------------------
 
 function Standing({ waitingToPay }: { waitingToPay: boolean }) {
-  const { user } = useSession();
+  const { user, platform } = useSession();
   if (!user) return null;
   const verified = user.kycStatus === "verified";
   return (
@@ -335,7 +338,7 @@ function Standing({ waitingToPay }: { waitingToPay: boolean }) {
           </dd>
         </div>
       </dl>
-      {!verified && waitingToPay && (
+      {!verified && waitingToPay && platform.requireKycToFund && (
         <Notice tone="warning" className="mt-4">
           Your reservation is safe, but the stable cannot record your payment until your identity check reads Verified.
         </Notice>

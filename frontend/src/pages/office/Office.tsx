@@ -15,7 +15,7 @@ import { Receipt, ReceiptLine } from "../../components/Receipt.tsx";
 import { SilksIcon } from "../../components/Silks.tsx";
 import { Badge, Button, Dialog, EmptyState, ErrorNotice, LinkButton, Notice, PageLoading } from "../../components/ui.tsx";
 import { api } from "../../lib/api.ts";
-import { count, daysUntil, describeHorse, formatDate, pct, plural, usd } from "../../lib/format.ts";
+import { calendarDateOf, count, daysUntil, describeHorse, formatDate, pct, plural, usd } from "../../lib/format.ts";
 import { useSave, useSession } from "../../lib/session.tsx";
 
 const MAX_STABLES = 5;
@@ -198,7 +198,7 @@ function ListingRow({
       line = (
         <>
           {plural(progress.ownersCount, "owner")}
-          {offering.closedAt ? `. Offering closed ${formatDate(offering.closedAt)}.` : "."}
+          {offering.closedAt ? `. Offering closed ${formatDate(calendarDateOf(offering.closedAt))}.` : "."}
         </>
       );
       action = "Books, results and payouts";

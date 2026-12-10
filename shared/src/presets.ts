@@ -146,6 +146,11 @@ export interface JurisdictionPreset {
    * licensed or registered. Used to suggest a per-member cap just below it.
    */
   licensingThresholdBps: number | null;
+  /**
+   * Where the threshold applies only to horses with more than this many owners
+   * (New York: 35). With that many or fewer, every owner must be licensed.
+   */
+  licensingOwnersOver: number | null;
   licensing: string;
   /** What in this preset is a published rule and what is an estimate. */
   notes: string[];
@@ -193,6 +198,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
       managementFeeBasis: "net_of_race_costs",
     },
     licensingThresholdBps: 500,
+    licensingOwnersOver: null,
     licensing:
       "Kentucky does not require a licence from a person owning 5% or less of a horse. A group names a licensed principal owner and discloses every interest to the stewards.",
     notes: [
@@ -239,6 +245,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
       managementFeeBasis: "net_of_race_costs",
     },
     licensingThresholdBps: 300,
+    licensingOwnersOver: 35,
     licensing:
       "When a horse has more than 35 owners, New York licenses only those holding 3% or more. A change to 20 owners and 5% was proposed in 2026; check the current rule.",
     notes: [
@@ -299,6 +306,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
       managementFeeBasis: "net_of_race_costs",
     },
     licensingThresholdBps: 500,
+    licensingOwnersOver: null,
     licensing:
       "California has no percentage threshold: a company that owns a horse appoints a licensed managing employee and discloses every interest by name and percentage. The 5% shown here is the HISA registration threshold.",
     notes: [
@@ -351,6 +359,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
       managementFeeBasis: "net_of_race_costs",
     },
     licensingThresholdBps: 500,
+    licensingOwnersOver: null,
     licensing:
       "Florida individually licenses the officers, managers and 10%-or-greater holders of a company that owns a horse. The 5% shown here is the HISA registration threshold.",
     notes: [
@@ -392,6 +401,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
       managementFeeBasis: "net_of_race_costs",
     },
     licensingThresholdBps: 500,
+    licensingOwnersOver: null,
     licensing:
       "Rules differ by state. HISA does not require owners below 5% to register, and several states use a similar threshold; confirm with the racing commission where the horse will run.",
     notes: [
@@ -420,6 +430,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
       managementFeeBasis: "net_of_race_costs",
     },
     licensingThresholdBps: null,
+    licensingOwnersOver: null,
     licensing: "Licensing depends on the state racing commission; confirm before listing.",
     notes: [
       "Trainer and driver customarily take 5% of earnings each. The driver's 5% comes from a single trade article; confirm with your trainer.",
@@ -437,6 +448,28 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
 
 export function findJurisdictionPreset(id: string): JurisdictionPreset | undefined {
   return JURISDICTION_PRESETS.find((preset) => preset.id === id);
+}
+
+/** The preset an offering's jurisdiction names, by id or by label. */
+export function presetForJurisdiction(jurisdiction: string): JurisdictionPreset | undefined {
+  return findJurisdictionPreset(jurisdiction) ?? JURISDICTION_PRESETS.find((preset) => preset.label === jurisdiction);
+}
+
+/**
+ * Whether an owner of this many shares has to hold a racing licence: from the
+ * threshold up, and, where the threshold applies only to horses with many
+ * owners, every owner of a horse with fewer.
+ */
+export function needsRacingLicence(input: {
+  units: number;
+  unitsTotal: number;
+  thresholdBps: number | null;
+  owners: number;
+  ownersOver: number | null;
+}): boolean {
+  if (input.thresholdBps === null || input.units <= 0) return false;
+  if (input.ownersOver !== null && input.owners <= input.ownersOver) return true;
+  return input.units * 10_000 >= input.thresholdBps * input.unitsTotal;
 }
 
 /** A copy of the preset's race terms, safe to edit. */

@@ -30,6 +30,7 @@ import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId, newInviteCode } from "../lib/security.ts";
 import { uniqueSlug } from "../lib/slug.ts";
 import { toStableDto } from "../offerings/mappers.ts";
+import { insertNews } from "./board.ts";
 import { lockManagedOffering, requireStatus, withEngineErrors } from "./common.ts";
 
 const MAX_STABLES_PER_USER = 5;
@@ -459,10 +460,15 @@ export async function postUpdate(
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["live", "active", "wound_up"], "Updates can be posted once the listing is live.");
     const id = newId();
-    await tx.query(
-      `INSERT INTO updates (id, offering_id, author_user_id, kind, title, body, visibility) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, offeringId, user.id, input.kind, input.title, input.body, input.visibility],
-    );
+    await insertNews(tx, {
+      id,
+      offeringId,
+      authorUserId: user.id,
+      kind: input.kind,
+      title: input.title,
+      body: input.body,
+      visibility: input.visibility,
+    });
     await audit(tx, {
       actorUserId: user.id,
       action: "update.post",

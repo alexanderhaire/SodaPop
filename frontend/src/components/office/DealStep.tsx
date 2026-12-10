@@ -208,8 +208,10 @@ export function DealStep({ draft, setDraft, errors, math }: StepProps) {
             <p>
               Racing in {preset.label}, an owner with {pct(thresholdBps)} of a horse or more has to be licensed or
               registered. A limit of <span className="figure font-medium">{count(suggestedCap)}</span> shares (
-              {percentOfHorse((suggestedCap / total) * 100)}) keeps every member below that, so nobody needs a licence
-              to own a share.
+              {percentOfHorse((suggestedCap / total) * 100)}) keeps every member below that
+              {preset.licensingOwnersOver === null
+                ? ", so nobody needs a licence to own a share."
+                : `. That spares members a licence only while the horse has more than ${count(preset.licensingOwnersOver)} owners: with ${count(preset.licensingOwnersOver)} or fewer, every owner needs one, whatever their share.`}
             </p>
             {terms.maxUnitsPerMember !== suggestedCap && (
               <Button variant="secondary" size="sm" className="mt-2.5" onClick={() => set({ maxUnitsPerMember: suggestedCap })}>

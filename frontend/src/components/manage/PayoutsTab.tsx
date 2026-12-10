@@ -16,7 +16,7 @@ import {
 import { api, fieldErrors } from "../../lib/api.ts";
 import { count, formatDate, plural, runway, usd2 } from "../../lib/format.ts";
 import { useSave } from "../../lib/session.tsx";
-import { Badge, Button, Dialog, EmptyState, ErrorNotice, MoneyField, Notice, Segmented, Stat, TextField } from "../ui.tsx";
+import { Badge, Button, Dialog, EmptyState, ErrorNotice, MoneyField, Notice, Segmented, Stat, TextField, useHoldDialogOpen } from "../ui.tsx";
 import {
   bookStart,
   bookToday,
@@ -61,6 +61,7 @@ function DeclarePayout({
   const [amount, setAmount] = useState<number | null>(null);
   const [memo, setMemo] = useState("");
   const save = useSave((input: DistributionInput) => api.post<{ id: string }>(`/manage/offerings/${offering.id}/distributions`, input));
+  useHoldDialogOpen(save.isPending);
   const { errors, setErrors, edit } = useFormErrors(save);
 
   const total = kind === "final" ? balance : amount;
@@ -183,7 +184,7 @@ function DeclarePayout({
       </p>
       <ErrorNotice error={save.error} className="mt-4" />
       <DialogActions>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
           Cancel
         </Button>
         <Button type="submit" busy={save.isPending} disabled={balance <= 0}>

@@ -285,6 +285,11 @@ export function RaceDayStep({ draft, setDraft, errors, math }: StepProps) {
             </div>
           );
         })}
+        {errors["raceTerms.bookkeeperDeductions"] && (
+          <p className="text-sm font-medium text-cherry-deep" role="alert">
+            {errors["raceTerms.bookkeeperDeductions"]}.
+          </p>
+        )}
         {terms.bookkeeperDeductions.length < MAX_ROWS && (
           <Button
             variant="secondary"

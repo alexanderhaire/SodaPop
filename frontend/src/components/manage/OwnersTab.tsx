@@ -3,7 +3,7 @@
  */
 
 import { Download } from "lucide-react";
-import type { InsiderRole } from "@sodapop/shared";
+import { presetForJurisdiction, type InsiderRole } from "@sodapop/shared";
 import { count, formatDate, pct, percentOfHorse, plural } from "../../lib/format.ts";
 import { Badge, LinkButton, Notice, Stat, TableScroll, TD, TD_NUM, TH, TH_NUM } from "../ui.tsx";
 import { ReservationHistory } from "./ReservationsTab.tsx";
@@ -41,6 +41,15 @@ export function OwnersTab({ data }: TabProps) {
   const checked = needLicence.filter((holder) => holder.licensed).length;
   const ended = offering.status === "wound_up";
   const allUnits = holders.reduce((sum, holder) => sum + holder.units, 0);
+  // Where the line applies only to horses with many owners (New York), a horse
+  // with fewer needs every owner licensed.
+  const ownersOver = presetForJurisdiction(offering.terms.jurisdiction)?.licensingOwnersOver ?? null;
+  const everyone = ownersOver !== null && holders.length <= ownersOver;
+  const rule =
+    ownersOver === null || threshold === null
+      ? `In ${offering.terms.jurisdiction}, an owner with ${threshold === null ? "" : pct(threshold)} of a horse or more needs an owner's licence from the racing commission before the horse runs.`
+      : `In ${offering.terms.jurisdiction}, every owner of a horse with ${count(ownersOver)} owners or fewer needs an owner's licence from the racing commission before it runs. Above that, only owners with ${pct(threshold)} or more do. ${offering.horse.name} has ${plural(holders.length, "owner")}.`;
+  const line = everyone ? "need one" : "at or above that";
 
   return (
     <div className="space-y-8">
@@ -76,13 +85,14 @@ export function OwnersTab({ data }: TabProps) {
 
       {threshold !== null ? (
         <Notice tone={needLicence.length > 0 && !ended ? "warning" : "info"} title="Racing licences">
-          In {offering.terms.jurisdiction}, an owner with {pct(threshold)} of a horse or more needs an owner's licence from the racing
-          commission before the horse runs.{" "}
+          {rule}{" "}
           {needLicence.length === 0
-            ? "No member is at or above that."
+            ? everyone
+              ? "No member holds shares yet."
+              : "No member is at or above that."
             : checked === needLicence.length
-              ? `${plural(needLicence.length, "member is", "members are")} at or above that, and SodaPop has checked ${needLicence.length === 1 ? "their licences" : "the licences of each"}.`
-              : `${plural(needLicence.length, "member is", "members are")} at or above that and marked below. ${checked > 0 ? `SodaPop has checked the licences of ${count(checked)}. ` : ""}Check that each licence is in place.`}
+              ? `${plural(needLicence.length, everyone ? "member needs" : "member is", everyone ? "members need" : "members are")} ${everyone ? "one" : line}, and SodaPop has checked ${needLicence.length === 1 ? "their licences" : "the licences of each"}.`
+              : `${plural(needLicence.length, everyone ? "member needs" : "member is", everyone ? "members need" : "members are")} ${everyone ? "one" : line} and ${needLicence.length === 1 ? "is" : "are"} marked below. ${checked > 0 ? `SodaPop has checked the licences of ${count(checked)}. ` : ""}Check that each licence is in place.`}
         </Notice>
       ) : (
         <Notice tone="info" title="Racing licences">

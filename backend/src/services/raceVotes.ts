@@ -38,9 +38,10 @@ import type { AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one, type Db, type Queryable, type Row } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
-import { iso, isoRequired } from "../lib/dates.ts";
+import { calendarTimeZone, iso, isoRequired, today } from "../lib/dates.ts";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
+import { insertNews } from "./board.ts";
 import { lockManagedOffering, requireStatus } from "./common.ts";
 
 /** How many votes the horse's page shows, newest first. */
@@ -66,11 +67,16 @@ async function postNews(
   tx: Queryable,
   news: { offeringId: string; authorUserId: string | null; kind: UpdateKind; title: string; body: string; at: Date | null },
 ): Promise<void> {
-  await tx.query(
-    `INSERT INTO updates (id, offering_id, author_user_id, kind, title, body, visibility, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'public', COALESCE($7::timestamptz, now()))`,
-    [newId(), news.offeringId, news.authorUserId, news.kind, news.title.slice(0, 140), news.body, news.at],
-  );
+  await insertNews(tx, {
+    id: newId(),
+    offeringId: news.offeringId,
+    authorUserId: news.authorUserId,
+    kind: news.kind,
+    title: news.title.slice(0, 140),
+    body: news.body,
+    visibility: "public",
+    at: news.at,
+  });
 }
 
 // --- opening a vote ---------------------------------------------------------------
@@ -83,7 +89,7 @@ export async function openRaceVote(
   clock?: Date,
 ): Promise<{ id: string }> {
   const now = clock ?? new Date();
-  const problems = raceVoteTimingProblems(input, now);
+  const problems = raceVoteTimingProblems(input, now, calendarTimeZone());
   if (problems.length > 0) {
     const fields: Record<string, string> = {};
     for (const problem of problems) fields[problem.path.join(".")] ??= problem.message;
@@ -192,8 +198,16 @@ export async function castRaceBallot(
   const now = clock ?? new Date();
   await ctx.db.tx(async (tx) => {
     // Locking the vote row keeps a ballot and the count from passing each other.
-    const vote = await one(tx, `SELECT id, offering_id, status, closes_at FROM race_votes WHERE id = $1 FOR UPDATE`, [voteId]);
+    const vote = await one(
+      tx,
+      `SELECT v.id, v.offering_id, v.status, v.closes_at, o.status AS offering_status
+         FROM race_votes v JOIN offerings o ON o.id = v.offering_id
+        WHERE v.id = $1
+          FOR UPDATE OF v`,
+      [voteId],
+    );
     if (!vote) throw notFound("That vote");
+    if (vote.offering_status !== "active") throw conflict("This horse's co-ownership has ended, so its vote is closed.");
     const roll = await one(tx, `SELECT units FROM race_vote_rolls WHERE vote_id = $1 AND user_id = $2`, [voteId, user.id]);
     if (!roll) throw forbidden("Only owners who held shares when this vote opened can vote in it.");
     if (vote.status !== "open" || new Date(vote.closes_at) <= now) throw conflict("This vote has closed.");
@@ -218,6 +232,10 @@ export async function closeDueRaceVotes(db: Db, clock?: Date): Promise<number> {
   let closed = 0;
   for (const { id } of due) {
     const didClose = await db.tx(async (tx) => {
+      // The horse first, then the vote: the order the stable's stop takes, so the two cannot deadlock.
+      const found = await one(tx, `SELECT offering_id FROM race_votes WHERE id = $1`, [id]);
+      if (!found) return false;
+      const offering = await one(tx, `SELECT id, status FROM offerings WHERE id = $1 FOR UPDATE`, [found.offering_id]);
       const vote = await one(
         tx,
         `SELECT v.*, h.name AS horse_name
@@ -229,7 +247,16 @@ export async function closeDueRaceVotes(db: Db, clock?: Date): Promise<number> {
         [id],
       );
       // Closed by another worker since the list was read.
-      if (!vote || vote.status !== "open") return false;
+      if (!offering || !vote || vote.status !== "open") return false;
+      if (offering.status !== "active") {
+        // The co-ownership ended while owners were voting: nothing to enter, so nothing is counted or posted.
+        await tx.query(`UPDATE race_votes SET status = 'called_off', stop_reason = $2, stopped_at = $3 WHERE id = $1`, [
+          id,
+          "The co-ownership ended before the vote closed, so the votes were not counted.",
+          now,
+        ]);
+        return false;
+      }
       const options = (await tx.query(`SELECT * FROM race_vote_options WHERE vote_id = $1 ORDER BY position`, [id])).map(optionFacts);
       const ballots = await tx.query(
         `SELECT b.option_id, r.units
@@ -346,7 +373,7 @@ export async function stopRaceVote(
     const winner = optionFacts(
       (await one(tx, `SELECT * FROM race_vote_options WHERE id = $1`, [vote.winner_option_id])) as Row,
     );
-    if (winner.raceDate < now.toISOString().slice(0, 10)) {
+    if (winner.raceDate < today(now)) {
       throw conflict("The race owners chose has already been run. Post what happened as news instead.");
     }
     await tx.query(`UPDATE race_votes SET stop_reason = $2, stopped_at = $3, stopped_by_user_id = $4 WHERE id = $1`, [

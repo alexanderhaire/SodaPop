@@ -118,7 +118,9 @@ function Calculator() {
             <p className="mt-2 text-sm text-ink-soft">
               That is {usd0(closing.horseEquitySoldCents)} for the part of the horse you sold, less{" "}
               {usd0(closing.reserveFromSellerCents)} into the reserve and {usd0(closing.setupFromSellerCents)} of setup costs
-              for the shares you keep. The horse's account opens with {usd0(closing.reserveFundedCents)}.
+              for the shares you keep. The horse's account opens with{" "}
+              {usd0(closing.reserveFundedCents + closing.setupFromBuyersCents + closing.setupFromSellerCents)}: the reserve and the
+              setup costs.
             </p>
           </div>
         )}

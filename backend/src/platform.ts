@@ -33,5 +33,7 @@ export async function getPlatformInfo(ctx: AppContext): Promise<PlatformInfoDto>
     demoPassword: demoMode && ctx.config.env !== "production" && !ctx.config.demoPassword ? DEV_DEMO_PASSWORD : null,
     placementFeeBps: ctx.config.placementFeeBps,
     servicingFeeMonthlyCents: ctx.config.servicingFeeMonthlyCents,
+    requireKycToFund: ctx.config.requireKycToFund,
+    timeZone: ctx.config.timeZone,
   };
 }

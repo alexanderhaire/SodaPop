@@ -10,6 +10,8 @@
 
 import {
   ledgerCategoryInfo,
+  needsRacingLicence,
+  presetForJurisdiction,
   type CapitalCallDto,
   type CategoryTotalDto,
   type DistributionDto,
@@ -351,7 +353,8 @@ export async function buildOfferingDetail(
     races,
     raceVotes,
     closingStatement: seesOwnersOnly ? (row.closing_statement ?? null) : null,
-    windUp: row.wind_up ?? null,
+    // The reason and date are public; the note is written for the owners.
+    windUp: row.wind_up ? { ...row.wind_up, note: seesOwnersOnly ? row.wind_up.note : null } : null,
     review: manages ? { notes: row.review_notes ?? null, reviewedAt: iso(row.reviewed_at) } : null,
     books,
     viewer,
@@ -390,6 +393,9 @@ export async function loadHolders(db: Queryable, offering: Row): Promise<HolderD
     [offering.id],
   );
   const threshold: number | null = offering.licensing_threshold_bps ?? null;
+  // New York's line applies only to horses with more than 35 owners; with
+  // fewer, every owner has to be licensed.
+  const ownersOver = presetForJurisdiction(offering.jurisdiction)?.licensingOwnersOver ?? null;
   const licensed = await licensedOwners(
     db,
     offering,
@@ -403,7 +409,13 @@ export async function loadHolders(db: Queryable, offering: Row): Promise<HolderD
     units: row.units,
     percent: (row.units / offering.units_total) * 100,
     isStable: row.is_stable,
-    needsRacingLicence: threshold !== null && row.units * 10_000 >= threshold * offering.units_total,
+    needsRacingLicence: needsRacingLicence({
+      units: row.units,
+      unitsTotal: offering.units_total,
+      thresholdBps: threshold,
+      owners: rows.length,
+      ownersOver,
+    }),
     licensed: licensed.has(row.user_id),
     insiderRole: isInsiderRole(row.insider_role) ? row.insider_role : null,
     acquiredAt: iso(row.acquired_at)!,

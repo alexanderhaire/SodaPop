@@ -17,6 +17,7 @@
  */
 
 import { RACE_CLASSES, SURFACES, type HorseStatus, type RaceClass, type Surface } from "./domain.ts";
+import { addCalendarDays, dateIn, startOfDayIn, timeZoneLabel } from "./calendar.ts";
 import { formatUsd } from "./money.ts";
 
 export const RACE_VOTE_LIMITS = {
@@ -86,19 +87,19 @@ export interface FieldProblem {
   message: string;
 }
 
-const DAY_MS = 86_400_000;
-
 /**
  * Problems with when a vote closes and when its races are, measured from
- * `now`. The vote must close before the day of the first race on the list.
+ * `now`. Race days are days on SodaPop's calendar, in `timeZone`; the vote
+ * must close before the first race day on the list begins.
  */
 export function raceVoteTimingProblems(
   input: { closesAt: string; options: readonly { raceDate: string }[] },
   now: Date,
+  timeZone: string,
 ): FieldProblem[] {
   const problems: FieldProblem[] = [];
-  const today = now.toISOString().slice(0, 10);
-  const lastDay = new Date(now.getTime() + RACE_VOTE_LIMITS.maxDaysAhead * DAY_MS).toISOString().slice(0, 10);
+  const today = dateIn(timeZone, now);
+  const lastDay = addCalendarDays(today, RACE_VOTE_LIMITS.maxDaysAhead);
   const goodDates: string[] = [];
   input.options.forEach((option, index) => {
     if (option.raceDate <= today) {
@@ -123,8 +124,11 @@ export function raceVoteTimingProblems(
     problems.push({ path: ["closesAt"], message: `Give owners at least ${RACE_VOTE_LIMITS.minHoursOpen} hours to vote` });
   } else if (hoursOpen > RACE_VOTE_LIMITS.maxDaysOpen * 24) {
     problems.push({ path: ["closesAt"], message: `Close the vote within ${RACE_VOTE_LIMITS.maxDaysOpen} days` });
-  } else if (firstRace && closesAt >= Date.parse(`${firstRace}T00:00:00Z`)) {
-    problems.push({ path: ["closesAt"], message: "Close the vote before the day of the first race on the list" });
+  } else if (firstRace && closesAt >= startOfDayIn(timeZone, firstRace).getTime()) {
+    problems.push({
+      path: ["closesAt"],
+      message: `Close the vote before the first race day begins: midnight, ${timeZoneLabel(timeZone)}`,
+    });
   }
   return problems;
 }

@@ -13,6 +13,7 @@ import {
   createTestApp,
   createVerifiedMember,
   createVerifiedStable,
+  daysFromToday,
   goLive,
   sampleListing,
   signIn,
@@ -30,7 +31,7 @@ let elsewhere: { id: string; slug: string };
 /** Races in Kentucky but its stable set no higher limit. */
 let noRaise: { id: string; slug: string };
 
-const later = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const later = daysFromToday;
 
 function reserve(agent: Agent, offeringId: string, units: number) {
   return agent.post(`/api/offerings/${offeringId}/reservations`).send({ units, acknowledgements });
@@ -44,6 +45,22 @@ async function idOf(memberEmail: string, authority: string): Promise<string> {
   );
   if (!found) throw new Error(`no ${authority} licence for ${memberEmail}`);
   return found.id;
+}
+
+/** The licence as staff see it in the queue: its id, and the number and expiry they are deciding on. */
+async function seenBy(memberEmail: string, authority: string) {
+  const queue = await admin.get("/api/admin/licences").expect(200);
+  const found = queue.body.licences.find(
+    (licence: { member: { email: string }; authority: string }) =>
+      licence.member.email === memberEmail && licence.authority === authority,
+  );
+  if (!found) throw new Error(`no ${authority} licence for ${memberEmail}`);
+  return { id: found.id as string, licenceNumber: found.licenceNumber as string | null, expiresOn: found.expiresOn as string | null };
+}
+
+async function decide(memberEmail: string, authority: string, body: { decision: string; note?: string }, status: number) {
+  const { id, ...seen } = await seenBy(memberEmail, authority);
+  return admin.post(`/api/admin/licences/${id}/decision`).send({ ...body, ...seen }).expect(status);
 }
 
 beforeAll(async () => {
@@ -134,13 +151,13 @@ describe("a higher limit for licensed owners", () => {
     await reserve(owner.agent, kentucky.id, 1).expect(409);
 
     // Kentucky alone is not enough for a Thoroughbred: HISA registration is needed too.
-    await admin.post(`/api/admin/licences/${await idOf("owner@example.test", "us-ky")}/decision`).send({ decision: "verify" }).expect(200);
+    await decide("owner@example.test", "us-ky", { decision: "verify" }, 200);
     let view = await owner.agent.get(`/api/offerings/${kentucky.slug}`).expect(200);
     expect(view.body.viewer).toMatchObject({ maxUnits: 20, hasLicences: false });
     await reserve(owner.agent, kentucky.id, 1).expect(409);
 
     await owner.agent.post("/api/licences/hisa/submit").send({ licenceNumber: "HISA-9001" }).expect(200);
-    await admin.post(`/api/admin/licences/${await idOf("owner@example.test", "hisa")}/decision`).send({ decision: "verify" }).expect(200);
+    await decide("owner@example.test", "hisa", { decision: "verify" }, 200);
 
     view = await owner.agent.get(`/api/offerings/${kentucky.slug}`).expect(200);
     expect(view.body.viewer).toMatchObject({ maxUnits: 120, hasLicences: true });
@@ -183,7 +200,7 @@ describe("a higher limit for licensed owners", () => {
     const view = await owner.agent.get(`/api/offerings/${kentucky.slug}`).expect(200);
     expect(view.body.viewer.maxUnits).toBe(20);
 
-    await admin.post(`/api/admin/licences/${await idOf("owner@example.test", "hisa")}/decision`).send({ decision: "verify" }).expect(200);
+    await decide("owner@example.test", "hisa", { decision: "verify" }, 200);
   });
 
   it("stops counting a licence once it expires", async () => {
@@ -199,17 +216,31 @@ describe("a higher limit for licensed owners", () => {
 });
 
 describe("checking licences", () => {
+  it("checks the number staff saw, not one the member sent after they opened it", async () => {
+    const member = await createVerifiedMember(test, admin, "switch@example.test", "Sasha Switch");
+    await member.agent.post("/api/licences/us-ny/submit").send({ licenceNumber: "NY-REAL-1", expiresOn: later(90) }).expect(200);
+    const opened = await seenBy("switch@example.test", "us-ny");
+    await member.agent.post("/api/licences/us-ny/submit").send({ licenceNumber: "FAKE-999", expiresOn: later(90) }).expect(200);
+
+    const { id, ...seen } = opened;
+    const stale = await admin.post(`/api/admin/licences/${id}/decision`).send({ decision: "verify", ...seen }).expect(409);
+    expect(stale.body.error.message).toMatch(/changed this licence/);
+    const mine = await member.agent.get("/api/licences").expect(200);
+    expect(mine.body.licences.find((licence: { authority: string }) => licence.authority === "us-ny")).toMatchObject({
+      status: "submitted",
+      licenceNumber: "FAKE-999",
+    });
+
+    await decide("switch@example.test", "us-ny", { decision: "reject", note: "This number is not on the board's list." }, 200);
+  });
+
   it("needs a note to turn one down, and tells the member why", async () => {
     const member = await createVerifiedMember(test, admin, "reject@example.test", "Rory Reject");
     await member.agent.post("/api/licences/us-ca/submit").send({ licenceNumber: "CA-1", expiresOn: later(90) }).expect(200);
-    const id = await idOf("reject@example.test", "us-ca");
 
-    await admin.post(`/api/admin/licences/${id}/decision`).send({ decision: "reject" }).expect(400);
-    await admin
-      .post(`/api/admin/licences/${id}/decision`)
-      .send({ decision: "reject", note: "The board's search shows a different name for this number." })
-      .expect(200);
-    await admin.post(`/api/admin/licences/${id}/decision`).send({ decision: "verify" }).expect(409);
+    await decide("reject@example.test", "us-ca", { decision: "reject" }, 400);
+    await decide("reject@example.test", "us-ca", { decision: "reject", note: "The board's search shows a different name for this number." }, 200);
+    await decide("reject@example.test", "us-ca", { decision: "verify" }, 409);
 
     const mine = await member.agent.get("/api/licences").expect(200);
     expect(mine.body.licences[0]).toMatchObject({ status: "rejected", reviewNote: expect.stringContaining("different name") });

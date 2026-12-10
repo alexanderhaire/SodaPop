@@ -11,10 +11,12 @@ import { ensureAdmin } from "../auth.ts";
 import { loadConfig, loadDotEnv } from "../config.ts";
 import { createDb } from "../db/index.ts";
 import { migrate } from "../db/migrate.ts";
+import { setCalendarTimeZone } from "../lib/dates.ts";
 import { DEMO_ACCOUNTS, seedDemo } from "../seed/demo.ts";
 
 loadDotEnv();
 const config = loadConfig();
+setCalendarTimeZone(config.timeZone);
 const db = await createDb({ databaseUrl: config.databaseUrl, dataDir: config.dataDir });
 try {
   await migrate(db);

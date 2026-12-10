@@ -370,8 +370,7 @@ export function ReservationsTab({ data, notify, goTo }: TabProps) {
   const { offering, subscriptions } = data;
   const { progress, terms } = offering;
   const { platform } = useSession();
-  // Identity checks are on unless the platform says otherwise.
-  const identityRequired = (platform as { requireKycToFund?: boolean }).requireKycToFund ?? true;
+  const identityRequired = platform.requireKycToFund;
   const blockFor = (subscription: SubscriptionDto) => (subscription.member ? fundingBlock(offering, subscription.member, identityRequired) : null);
   const [paying, setPaying] = useState<SubscriptionDto | null>(null);
   const [undoing, setUndoing] = useState<{ subscription: SubscriptionDto; kind: "refund" | "cancel" } | null>(null);

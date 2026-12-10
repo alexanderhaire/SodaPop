@@ -20,6 +20,7 @@ import { manageRoutes } from "./routes/manage.ts";
 import { memberRoutes } from "./routes/member.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { uploadRoutes } from "./routes/uploads.ts";
+import { setCalendarTimeZone } from "./lib/dates.ts";
 
 /**
  * Reject state-changing requests that a browser sent from another site. The
@@ -60,6 +61,8 @@ const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   if (error?.type === "entity.too.large") return send(413, "too_large", "That request is too large.");
   // Two people creating the same thing at the same moment.
   if (error?.code === "23505") return send(409, "conflict", "That already exists. Please try again.");
+  // A date or time Postgres cannot read. Inputs are checked before they reach it; this is the backstop.
+  if (error?.code === "22007" || error?.code === "22008") return send(400, "bad_request", "One of the dates given does not exist.");
 
   console.error(`[error] ${req.method} ${req.originalUrl}`, error);
   return send(500, "internal", "Something went wrong on our side. Please try again.");
@@ -67,6 +70,7 @@ const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
 
 export function createApp(ctx: AppContext): Express {
   const { config } = ctx;
+  setCalendarTimeZone(config.timeZone);
   const production = config.env === "production";
   const app = express();
   app.disable("x-powered-by");

@@ -102,6 +102,22 @@ function applies(throughPosition: number | null, finishPosition: number | null):
   return throughPosition === null || finishPosition <= throughPosition;
 }
 
+/**
+ * The most the percentage deductions can take from one start's purse money: the
+ * largest jockey share, the trainer and barn staff, the track's deductions and,
+ * when it is worked out on all purse money, the manager's fee. Flat fees are not
+ * counted; they can rightly come to more than a small purse.
+ */
+export function purseTakeBps(terms: Pick<
+  RaceTerms,
+  "jockeyBpsByPosition" | "trainerBps" | "barnStaffBps" | "bookkeeperDeductions" | "managementFeeBps" | "managementFeeBasis"
+>): Bps {
+  const jockey = Math.max(0, ...terms.jockeyBpsByPosition);
+  const track = terms.bookkeeperDeductions.reduce((sum, deduction) => sum + deduction.bps, 0);
+  const manager = terms.managementFeeBasis === "gross_purse" ? terms.managementFeeBps : 0;
+  return jockey + terms.trainerBps + terms.barnStaffBps + track + manager;
+}
+
 export function validateRaceTerms(terms: RaceTerms): void {
   const checkBps = (value: number, label: string) => {
     if (!Number.isInteger(value) || value < 0 || value > BPS_DENOMINATOR) {
@@ -113,6 +129,9 @@ export function validateRaceTerms(terms: RaceTerms): void {
   checkBps(terms.barnStaffBps, "barn staff bonus");
   checkBps(terms.managementFeeBps, "management fee");
   terms.bookkeeperDeductions.forEach((d) => checkBps(d.bps, d.label));
+  if (purseTakeBps(terms) > BPS_DENOMINATOR) {
+    throw new RangeError("the percentages taken from purse money add up to more than 100%");
+  }
   assertCents(terms.jockeyMountFeeCents, "jockey mount fee");
   if (terms.jockeyMountFeeCents < 0) throw new RangeError("jockey mount fee must not be negative");
   terms.perStartFees.forEach((f) => {
@@ -258,7 +277,7 @@ export function purseDollarBreakdown(terms: RaceTerms, finishPosition: number): 
   const manager =
     terms.managementFeeBasis === "gross_purse"
       ? terms.managementFeeBps
-      : Math.round(((BPS_DENOMINATOR - raceCostBps) * terms.managementFeeBps) / BPS_DENOMINATOR);
+      : Math.round((Math.max(BPS_DENOMINATOR - raceCostBps, 0) * terms.managementFeeBps) / BPS_DENOMINATOR);
   const owners = Math.max(BPS_DENOMINATOR - raceCostBps - manager, 0);
   return [
     { key: "owners", label: "Owners", bps: owners },

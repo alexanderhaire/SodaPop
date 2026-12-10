@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dollars } from "../src/money.ts";
-import { purseDollarBreakdown, settleRace, type RaceTerms } from "../src/settlement.ts";
+import { raceTermsSchema } from "../src/schemas.ts";
+import { purseDollarBreakdown, purseTakeBps, settleRace, validateRaceTerms, type RaceTerms } from "../src/settlement.ts";
 import { standardSchedule, terms } from "./fixtures.ts";
 
 const settle = (finishPosition: number | null, purse = 100_000, extra: Partial<Parameters<typeof settleRace>[0]> = {}) =>
@@ -118,6 +119,41 @@ describe("settleRace", () => {
         terms: { ...terms, trainerBps: 10_001 },
       }),
     ).toThrow(RangeError);
+  });
+});
+
+describe("percentages taken from the purse", () => {
+  const greedy: RaceTerms = {
+    ...terms,
+    jockeyBpsByPosition: [3_000, 1_000, 500],
+    trainerBps: 3_000,
+    barnStaffBps: 1_000,
+    bookkeeperDeductions: [
+      { key: "a", label: "Fund A", bps: 1_000 },
+      { key: "b", label: "Fund B", bps: 1_000 },
+      { key: "c", label: "Fund C", bps: 1_000 },
+      { key: "d", label: "Fund D", bps: 1_000 },
+    ],
+    managementFeeBps: 1_000,
+    managementFeeBasis: "net_of_race_costs",
+  };
+
+  it("adds up the most a start can lose to them", () => {
+    expect(purseTakeBps(terms)).toBe(1_000 + 1_000 + 100 + 150);
+    expect(purseTakeBps(greedy)).toBe(11_000);
+    expect(purseTakeBps({ ...terms, managementFeeBasis: "gross_purse", managementFeeBps: 500 })).toBe(2_750);
+  });
+
+  it("refuses terms that take more than all of the purse", () => {
+    expect(() => validateRaceTerms(greedy)).toThrow(/more than 100%/);
+    const parsed = raceTermsSchema.safeParse(greedy);
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]?.path).toEqual(["bookkeeperDeductions"]);
+    // Exactly all of it is allowed, if unwise.
+    const all = { ...greedy, bookkeeperDeductions: greedy.bookkeeperDeductions.slice(0, 3) };
+    expect(purseTakeBps(all)).toBe(10_000);
+    expect(() => validateRaceTerms(all)).not.toThrow();
+    expect(purseDollarBreakdown(all, 1).every((slice) => slice.bps >= 0)).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@
  */
 
 import type { Breed } from "./domain.ts";
-import { findJurisdictionPreset, JURISDICTION_PRESETS, type SourceRef } from "./presets.ts";
+import { presetForJurisdiction, type SourceRef } from "./presets.ts";
 
 export const LICENSING_AUTHORITY_IDS = ["us-ky", "us-ny", "us-ca", "us-fl", "hisa"] as const;
 export type LicensingAuthorityId = (typeof LICENSING_AUTHORITY_IDS)[number];
@@ -283,7 +283,7 @@ export function isLicensingAuthority(value: string): value is LicensingAuthority
  * stricter than some states (Florida's own line is 10%). Counsel may narrow it.
  */
 export function licencesNeededFor(jurisdiction: string, breed: Breed): LicensingAuthorityId[] | null {
-  const preset = findJurisdictionPreset(jurisdiction) ?? JURISDICTION_PRESETS.find((candidate) => candidate.label === jurisdiction);
+  const preset = presetForJurisdiction(jurisdiction);
   if (!preset || !isLicensingAuthority(preset.id) || preset.id === "hisa") return null;
   return breed === "thoroughbred" ? [preset.id, "hisa"] : [preset.id];
 }

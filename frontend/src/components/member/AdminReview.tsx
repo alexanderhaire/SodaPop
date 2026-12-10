@@ -14,12 +14,11 @@ import {
   DEAL_STRUCTURES,
   describeLicences,
   DOCUMENT_KINDS,
-  findJurisdictionPreset,
   INVESTOR_ELIGIBILITY,
-  JURISDICTION_PRESETS,
   licencesNeededFor,
   OFFERING_LIMITS,
   PATHS_WITHOUT_ADVERTISING,
+  presetForJurisdiction,
   reviewDecisionSchema,
   SECURITIES_PATHS,
   unitPrice,
@@ -77,9 +76,7 @@ const DECISIONS: { value: Decision; label: string }[] = [
 const isRegD = (path: SecuritiesPath) => path === "reg_d_506c" || path === "reg_d_506b";
 
 /** The listing stores the name of the place it races; presets are looked up by id or by that name. */
-function presetFor(jurisdiction: string): JurisdictionPreset | undefined {
-  return findJurisdictionPreset(jurisdiction) ?? JURISDICTION_PRESETS.find((preset) => preset.label === jurisdiction);
-}
+const presetFor = (jurisdiction: string): JurisdictionPreset | undefined => presetForJurisdiction(jurisdiction);
 
 function engineTerms(terms: OfferingDetailDto["terms"], placementFeeBps: number): OfferingTerms {
   return {
@@ -333,7 +330,11 @@ function ReviewBody({
         </span>
       );
     } else if (cap <= below) {
-      capNote = `The listing limits a member to ${plural(cap, "share")}, which stays below ${pct(thresholdBps)} (${plural(below, "share")} at most).`;
+      capNote = `The listing limits a member to ${plural(cap, "share")}, which stays below ${pct(thresholdBps)} (${plural(below, "share")} at most).${
+        preset && preset.licensingOwnersOver !== null
+          ? ` In ${preset.label} that spares members a licence only while the horse has more than ${count(preset.licensingOwnersOver)} owners.`
+          : ""
+      }`;
     } else {
       capNote = (
         <span className="font-medium text-cherry-deep">

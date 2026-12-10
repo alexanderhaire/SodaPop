@@ -66,16 +66,31 @@ describe("counting a race vote", () => {
 describe("when a vote can run", () => {
   const now = new Date("2026-12-09T15:00:00Z");
   const races = [{ raceDate: "2026-12-19" }, { raceDate: "2026-12-20" }];
+  const NEW_YORK = "America/New_York";
 
   it("accepts a vote that closes in good time before the first race", () => {
-    expect(raceVoteTimingProblems({ closesAt: "2026-12-12T22:00:00Z", options: races }, now)).toEqual([]);
+    expect(raceVoteTimingProblems({ closesAt: "2026-12-12T22:00:00Z", options: races }, now, NEW_YORK)).toEqual([]);
+  });
+
+  it("counts race days on SodaPop's calendar, not in UTC", () => {
+    // 9 pm Eastern on the 18th is already the 19th in UTC, but not in New York.
+    expect(raceVoteTimingProblems({ closesAt: "2026-12-19T02:00:00Z", options: races }, now, NEW_YORK)).toEqual([]);
+    expect(raceVoteTimingProblems({ closesAt: "2026-12-19T05:00:00Z", options: races }, now, NEW_YORK)[0]?.message).toBe(
+      "Close the vote before the first race day begins: midnight, New York time",
+    );
+    // On a calendar kept in Los Angeles the day begins three hours later.
+    expect(raceVoteTimingProblems({ closesAt: "2026-12-19T07:59:00Z", options: races }, now, "America/Los_Angeles")).toEqual([]);
+    // At 8 pm Eastern on the 9th it is still the 9th in New York, so a race on the 10th is after today.
+    const evening = new Date("2026-12-10T01:00:00Z");
+    const tomorrow = raceVoteTimingProblems({ closesAt: "2026-12-10T04:00:00Z", options: [{ raceDate: "2026-12-10" }] }, evening, NEW_YORK);
+    expect(tomorrow.filter((problem) => problem.path[0] === "options")).toEqual([]);
   });
 
   it("gives owners at least 12 hours, at most 14 days, and closes before the first race day", () => {
-    const problem = (closesAt: string, list = races) => raceVoteTimingProblems({ closesAt, options: list }, now)[0]?.message;
+    const problem = (closesAt: string, list = races) => raceVoteTimingProblems({ closesAt, options: list }, now, NEW_YORK)[0]?.message;
     expect(problem("2026-12-10T01:00:00Z")).toMatch(/at least 12 hours/);
     expect(problem("2026-12-24T16:00:00Z", [{ raceDate: "2027-01-10" }, { raceDate: "2027-01-11" }])).toMatch(/within 14 days/);
-    expect(problem("2026-12-19T00:00:00Z")).toMatch(/before the day of the first race/);
+    expect(problem("2026-12-19T05:00:00Z")).toMatch(/before the first race day begins/);
     expect(problem("not a time")).toMatch(/Pick when the vote closes/);
   });
 
@@ -83,6 +98,7 @@ describe("when a vote can run", () => {
     const problems = raceVoteTimingProblems(
       { closesAt: "2026-12-12T22:00:00Z", options: [{ raceDate: "2026-12-09" }, { raceDate: "2027-03-20" }] },
       now,
+      NEW_YORK,
     );
     expect(problems).toEqual([
       { path: ["options", 0, "raceDate"], message: "Pick a race after today" },

@@ -23,7 +23,7 @@ import type { AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
-import { today } from "../lib/dates.ts";
+import { calendarDate, today } from "../lib/dates.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
 import {
@@ -39,9 +39,9 @@ import {
 
 const BOOKS_CLOSED = "The books open when the offering closes and shut when the co-ownership is wound up.";
 
+/** The day the books opened, on SodaPop's calendar. */
 function closedOn(offering: Row): string {
-  const value = offering.closed_at instanceof Date ? offering.closed_at.toISOString() : String(offering.closed_at);
-  return value.slice(0, 10);
+  return calendarDate(offering.closed_at);
 }
 
 function assertBookDate(offering: Row, date: string, what: string): void {
@@ -149,7 +149,9 @@ function settleResult(offering: Row, input: RaceResultInput): RaceSettlement & {
 
   const deductions: SettlementLine[] = [];
   input.deductions.forEach((line, index) => {
-    if (ledgerCategoryInfo(line.category).direction !== "out") {
+    // An expense: money paid out to owners is a payout, with its own record and lines, never a deduction.
+    const info = ledgerCategoryInfo(line.category);
+    if (info.direction !== "out" || info.group === "capital") {
       throw badRequest("Deductions must use an expense category.", {
         [`deductions.${index}.category`]: "Choose an expense category",
       });
@@ -185,6 +187,8 @@ export async function recordRace(
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["active"], "Race results are recorded once the offering has closed.");
     assertBookDate(offering, input.raceDate, "The race date");
+    // What is wrong with the request itself comes first, then what clashes with the books.
+    const settlement = settleResult(offering, input);
     const duplicate = await one(
       tx,
       `SELECT 1 FROM races WHERE offering_id = $1 AND race_date = $2 AND voided_at IS NULL`,
@@ -193,8 +197,6 @@ export async function recordRace(
     if (duplicate) {
       throw conflict("A result is already recorded for that date. Void it first if it needs correcting.");
     }
-
-    const settlement = settleResult(offering, input);
     const raceId = newId();
     await tx.query(
       `INSERT INTO races
@@ -324,6 +326,12 @@ export async function declareDistribution(
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["active"], BOOKS_CLOSED);
     assertBookDate(offering, input.declaredOn, "The distribution date");
+    // One payout waiting at a time, like calls for money: a request sent twice
+    // (a double click, a retry) cannot pay owners twice.
+    const waiting = await one(tx, `SELECT 1 FROM distributions WHERE offering_id = $1 AND status = 'declared' LIMIT 1`, [offeringId]);
+    if (waiting) {
+      throw conflict("A payout to owners is still waiting to be paid. Mark it paid, or cancel it, before declaring another.");
+    }
 
     const balance = await balanceOf(tx, offeringId);
     if (input.totalCents > balance) {

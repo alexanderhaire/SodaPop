@@ -1,6 +1,9 @@
 import request from "supertest";
 import {
+  addCalendarDays,
   costProfileFromTier,
+  dateIn,
+  DEFAULT_TIME_ZONE,
   dollars,
   findJurisdictionPreset,
   purseScheduleFromPreset,
@@ -156,15 +159,24 @@ export function sampleListing(stableId: string, terms: Partial<ListingInput["ter
   };
 }
 
+/** Today on SodaPop's calendar (New York time unless TIME_ZONE says otherwise), as the server counts it. */
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return dateIn(DEFAULT_TIME_ZONE);
+}
+
+/** A date this many days from today on SodaPop's calendar. */
+export function daysFromToday(days: number): string {
+  return addCalendarDays(today(), days);
 }
 
 /** Stable owner with a verified stable, ready to list. */
 export async function createVerifiedStable(test: TestApp, admin: Agent, email: string, name: string) {
   const owner = await signUp(test.app, email, `${name} Owner`);
   const stable = await owner.agent.post("/api/my/stables").send({ name, location: "Testville", about: null, licenseInfo: null, silks }).expect(201);
-  await admin.patch(`/api/admin/stables/${stable.body.id}`).send({ verificationStatus: "verified" }).expect(200);
+  await admin
+    .patch(`/api/admin/stables/${stable.body.id}`)
+    .send({ verificationStatus: "verified", name, licenseInfo: null })
+    .expect(200);
   return { ...owner, stableId: stable.body.id as string };
 }
 

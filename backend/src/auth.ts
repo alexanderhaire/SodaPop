@@ -196,9 +196,19 @@ export async function ensureAdmin(ctx: AppContext): Promise<void> {
     await audit(ctx.db, { actorUserId: null, action: "admin.bootstrap", entity: "user", entityId: admin.id });
     console.log(`[auth] created administrator ${adminEmail}`);
   } else if (existing.role !== "admin") {
-    await ctx.db.query("UPDATE users SET role = 'admin', updated_at = now() WHERE id = $1", [existing.id]);
-    await audit(ctx.db, { actorUserId: null, action: "admin.promote", entity: "user", entityId: existing.id });
-    console.log(`[auth] promoted ${adminEmail} to administrator`);
+    // Anyone could have signed up with this address before it was set as the
+    // administrator's, and email addresses are not verified. So the account
+    // takes the configured password and every session on it ends.
+    const passwordHash = await hashPassword(adminPassword);
+    await ctx.db.tx(async (tx) => {
+      await tx.query("UPDATE users SET role = 'admin', password_hash = $2, updated_at = now() WHERE id = $1", [
+        existing.id,
+        passwordHash,
+      ]);
+      await tx.query("DELETE FROM sessions WHERE user_id = $1", [existing.id]);
+      await audit(tx, { actorUserId: null, action: "admin.promote", entity: "user", entityId: existing.id });
+    });
+    console.log(`[auth] promoted ${adminEmail} to administrator, with the configured password; its sessions were ended`);
   }
 }
 

@@ -3,6 +3,7 @@
  * at every step.
  */
 
+import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closingStatement, dollars, settleRace, unitPrice, runningCostBasis } from "@sodapop/shared";
 import {
@@ -51,6 +52,10 @@ describe("listing and review", () => {
     await admin.patch(`/api/admin/stables/${stableId}`).send({ verificationStatus: "unverified" }).expect(200);
 
     const listing = sampleListing(stableId);
+    // A date Postgres cannot store is refused with the form's message, not a server error.
+    const yearZero = sampleListing(stableId, { closesOn: "0000-01-01" });
+    const refused = await owner.post("/api/manage/listings").send(yearZero).expect(400);
+    expect(refused.body.error.fields["terms.closesOn"]).toMatch(/between 1900 and 2999/);
     const created = await owner.post("/api/manage/listings").send(listing).expect(201);
     offeringId = created.body.id;
     slug = created.body.slug;
@@ -112,7 +117,16 @@ describe("listing and review", () => {
     expect(unverified.body.error.message).toMatch(/verify the stable/i);
 
     await owner.post(`/api/admin/offerings/${offeringId}/review`).send(review).expect(403);
-    await admin.patch(`/api/admin/stables/${stableId}`).send({ verificationStatus: "verified" }).expect(200);
+    // Verifying applies only to what staff saw.
+    await admin
+      .patch(`/api/admin/stables/${stableId}`)
+      .send({ verificationStatus: "verified", name: "Lifecycle Stable", licenseInfo: "Changed since" })
+      .expect(409);
+    await admin.patch(`/api/admin/stables/${stableId}`).send({ verificationStatus: "verified" }).expect(400);
+    await admin
+      .patch(`/api/admin/stables/${stableId}`)
+      .send({ verificationStatus: "verified", name: "Lifecycle Stable", licenseInfo: null })
+      .expect(200);
     await admin.post(`/api/admin/offerings/${offeringId}/review`).send(review).expect(200);
 
     const page = await owner.get(`/api/offerings/${slug}`).expect(200);
@@ -379,6 +393,28 @@ describe("the books", () => {
       .send({ raceDate: today(), track: "X Downs", raceClass: "allowance", surface: null, purseCents: 0, fieldSize: 5, finishPosition: 6, deadHeatCount: 1 })
       .expect(400);
     expect(bad.body.error.fields.finishPosition).toBeDefined();
+
+    // Money paid to owners is a payout with its own lines, never a race deduction.
+    const asPayout = await owner
+      .post(`/api/manage/offerings/${offeringId}/races`)
+      .send({
+        raceDate: today(),
+        track: "Elsewhere Park",
+        raceName: null,
+        raceClass: "allowance",
+        surface: "dirt",
+        distance: null,
+        purseCents: dollars(50_000),
+        fieldSize: 8,
+        finishPosition: 2,
+        deadHeatCount: 1,
+        jockeyName: null,
+        grossPurseCents: dollars(10_000),
+        deductions: [{ key: "owners", category: "distribution", label: "To the owners", amountCents: dollars(5_000) }],
+        notes: null,
+      })
+      .expect(400);
+    expect(asPayout.body.error.fields["deductions.0.category"]).toBeDefined();
   });
 });
 
@@ -398,6 +434,13 @@ describe("distributions and capital calls", () => {
       .post(`/api/manage/offerings/${offeringId}/distributions`)
       .send({ declaredOn: today(), totalCents: total, memo: "After the win", kind: "earnings" })
       .expect(201);
+    expect(await balanceOf()).toBe(before - total);
+    // The same request again (a double click, a retry) does not pay owners twice.
+    const twice = await owner
+      .post(`/api/manage/offerings/${offeringId}/distributions`)
+      .send({ declaredOn: today(), totalCents: total, memo: "After the win", kind: "earnings" })
+      .expect(409);
+    expect(twice.body.error.message).toMatch(/still waiting to be paid/);
     expect(await balanceOf()).toBe(before - total);
 
     const view = await owner.get(`/api/manage/offerings/${offeringId}`).expect(200);
@@ -518,7 +561,12 @@ describe("wind-up", () => {
     const page = await alice.agent.get(`/api/offerings/${slug}`).expect(200);
     expect(page.body.status).toBe("wound_up");
     expect(page.body.horse.status).toBe("sold");
-    expect(page.body.windUp.reason).toBe("sold");
+    expect(page.body.windUp).toMatchObject({ reason: "sold", note: windUp.note });
+    // The note is written for the owners: the public sees why and when, not what was said.
+    const visitor = await request(test.app).get(`/api/offerings/${slug}`).expect(200);
+    expect(visitor.body.windUp).toEqual({ reason: "sold", effectiveOn: today(), note: null });
+    const data = await request(test.app).get(`/data/v1/horses/${slug}`).expect(200);
+    expect(JSON.stringify(data.body)).not.toContain("Sold privately");
     // The books are closed for good.
     await owner
       .post(`/api/manage/offerings/${offeringId}/ledger`)

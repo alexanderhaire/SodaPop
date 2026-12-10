@@ -3,13 +3,13 @@
  * the audit trail.
  */
 
-import type { AdminOverviewDto, AuditEntryDto } from "@sodapop/shared";
+import type { AdminOverviewDto, AuditEntryDto, StableVerificationInput } from "@sodapop/shared";
 import { toAuthUser, toUserDto, type AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { isoRequired } from "../lib/dates.ts";
-import { notFound } from "../lib/errors.ts";
+import { conflict, notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { listReviewQueue } from "../offerings/read.ts";
 import { countLicencesToCheck } from "./licences.ts";
@@ -93,11 +93,17 @@ export async function setStableVerification(
   ctx: AppContext,
   admin: AuthUser,
   stableId: string,
-  verificationStatus: string,
+  input: StableVerificationInput,
 ): Promise<void> {
+  const { verificationStatus } = input;
   await ctx.db.tx(async (tx) => {
-    const stable = await one(tx, `SELECT id, verification_status FROM stables WHERE id = $1 FOR UPDATE`, [stableId]);
+    const stable = await one(tx, `SELECT id, name, license_info, verification_status FROM stables WHERE id = $1 FOR UPDATE`, [
+      stableId,
+    ]);
     if (!stable) throw notFound("That stable");
+    if (verificationStatus === "verified" && (stable.name !== input.name || (stable.license_info ?? null) !== input.licenseInfo)) {
+      throw conflict("The stable has changed its name or licence details since you opened it. Reload and check them again.");
+    }
     await tx.query(`UPDATE stables SET verification_status = $2, updated_at = now() WHERE id = $1`, [
       stableId,
       verificationStatus,

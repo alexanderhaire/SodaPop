@@ -17,7 +17,7 @@ import { ShareTotals } from "../components/member/ShareTotals.tsx";
 import { Receipt, ReceiptLine, ReceiptRule, ReceiptTotal } from "../components/Receipt.tsx";
 import { Badge, Button, ErrorNotice, LinkButton, Notice, PageLoading } from "../components/ui.tsx";
 import { api, ApiError } from "../lib/api.ts";
-import { count, describeHorse, formatDate, percentOfHorse, plural, todayIso, usd2 } from "../lib/format.ts";
+import { calendarDateOf, count, describeHorse, formatDate, percentOfHorse, plural, todayIso, usd2 } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { NotFound } from "./NotFound.tsx";
 
@@ -269,7 +269,7 @@ export function Statement() {
             </span>
             <span className="text-ink-soft"> · {percentOfHorse(statement.percent)} of the horse</span>
           </Fact>
-          <Fact label="Account opened">{opened ? formatDate(offering.closedAt) : "Not yet"}</Fact>
+          <Fact label="Account opened">{opened && offering.closedAt ? formatDate(calendarDateOf(offering.closedAt)) : "Not yet"}</Fact>
           <Fact label="Statement as of">{formatDate(todayIso())}</Fact>
         </dl>
         <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">

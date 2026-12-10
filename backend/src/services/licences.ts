@@ -215,6 +215,9 @@ export async function decideLicence(
     const licence = await one(tx, `SELECT * FROM owner_licences WHERE id = $1 FOR UPDATE`, [licenceId]);
     if (!licence) throw notFound("That licence");
     if (licence.status !== "submitted") throw conflict("This licence is not waiting for a check.");
+    if ((licence.licence_number ?? null) !== input.licenceNumber || (licence.expires_on ?? null) !== input.expiresOn) {
+      throw conflict("The member has changed this licence since you opened it. Reload the list and check it again.");
+    }
     const verified = input.decision === "verify";
     await tx.query(
       `UPDATE owner_licences

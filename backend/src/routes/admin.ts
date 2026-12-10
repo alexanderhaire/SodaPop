@@ -31,8 +31,7 @@ export function adminRoutes(ctx: AppContext): Router {
 
   router.patch("/admin/stables/:id", async (req, res) => {
     const admin = requireAdmin(req);
-    const { verificationStatus } = parse(stableVerificationSchema, req.body);
-    await setStableVerification(ctx, admin, uuidParam(req, "id"), verificationStatus);
+    await setStableVerification(ctx, admin, uuidParam(req, "id"), parse(stableVerificationSchema, req.body));
     res.json(ok);
   });
 

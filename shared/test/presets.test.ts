@@ -8,6 +8,8 @@ import {
   JURISDICTION_PRESETS,
   PURSE_PRESETS,
   costProfileFromTier,
+  needsRacingLicence,
+  presetForJurisdiction,
   purseScheduleFromPreset,
   raceTermsFromPreset,
   unitsBelowThreshold,
@@ -148,6 +150,37 @@ describe("cost tiers and defaults", () => {
     const needed = breakEven(input);
     expect(needed).not.toBeNull();
     expect(needed!.grossPurseCents).toBeGreaterThan(year.expectedGrossPurseCents);
+  });
+
+  it("finds a preset by its id or by the name a listing stores", () => {
+    expect(presetForJurisdiction("us-ny")?.label).toBe("New York");
+    expect(presetForJurisdiction("New York")?.id).toBe("us-ny");
+    expect(presetForJurisdiction("Mars")).toBeUndefined();
+  });
+
+  it("knows New York's line spares owners only on horses with more than 35 of them", () => {
+    const newYork = presetForJurisdiction("us-ny")!;
+    expect(newYork.licensingOwnersOver).toBe(35);
+    const owner = (units: number, owners: number) =>
+      needsRacingLicence({
+        units,
+        unitsTotal: 1_000,
+        thresholdBps: newYork.licensingThresholdBps,
+        owners,
+        ownersOver: newYork.licensingOwnersOver,
+      });
+    expect(owner(10, 35)).toBe(true); // 1% of a horse with 35 owners
+    expect(owner(10, 36)).toBe(false); // 1% of a horse with 36
+    expect(owner(29, 36)).toBe(false);
+    expect(owner(30, 36)).toBe(true); // 3% or more always
+    expect(owner(0, 10)).toBe(false);
+    // Elsewhere the line is the line, however few the owners.
+    const kentucky = presetForJurisdiction("us-ky")!;
+    expect(kentucky.licensingOwnersOver).toBeNull();
+    expect(
+      needsRacingLicence({ units: 10, unitsTotal: 1_000, thresholdBps: kentucky.licensingThresholdBps, owners: 3, ownersOver: null }),
+    ).toBe(kentucky.licensingThresholdBps !== null && 10 * 10_000 >= kentucky.licensingThresholdBps * 1_000);
+    expect(needsRacingLicence({ units: 500, unitsTotal: 1_000, thresholdBps: null, owners: 3, ownersOver: 35 })).toBe(false);
   });
 
   it("cite a source for every benchmark", () => {

@@ -22,7 +22,7 @@ import { formatDate, usd2 } from "../../lib/format.ts";
 import { useSave } from "../../lib/session.tsx";
 import { LedgerTable } from "../books.tsx";
 import { UploadField } from "../Upload.tsx";
-import { Button, cx, Dialog, ErrorNotice, MoneyField, SelectField, Stat, TextField } from "../ui.tsx";
+import { Button, cx, Dialog, ErrorNotice, MoneyField, SelectField, Stat, TextField, useHoldDialogOpen } from "../ui.tsx";
 import {
   bookStart,
   bookToday,
@@ -72,6 +72,7 @@ function AddEntry({ offering, onClose, onDone }: { offering: OfferingDetailDto; 
   const [payee, setPayee] = useState("");
   const [documentUrl, setDocumentUrl] = useState<string | null>(null);
   const save = useSave((input: LedgerEntryInput) => api.post<{ id: string }>(`/manage/offerings/${offering.id}/ledger`, input));
+  useHoldDialogOpen(save.isPending);
   const { errors, setErrors, edit } = useFormErrors(save);
 
   const info = LEDGER_CATEGORIES[category];
@@ -191,7 +192,7 @@ function AddEntry({ offering, onClose, onDone }: { offering: OfferingDetailDto; 
       </p>
       <ErrorNotice error={save.error} className="mt-4" />
       <DialogActions>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
           Cancel
         </Button>
         <Button type="submit" busy={save.isPending}>

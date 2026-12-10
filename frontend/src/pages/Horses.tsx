@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { OfferingSummaryDto } from "@sodapop/shared";
 import { HorseCard } from "../components/horse.tsx";
 import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
-import { EmptyState, ErrorNotice, LinkButton, Segmented } from "../components/ui.tsx";
+import { Button, EmptyState, ErrorNotice, LinkButton, Segmented } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 
 type Filter = "all" | "live" | "active" | "wound_up";
@@ -55,9 +55,9 @@ export function Horses() {
               all.length === 0 ? (
                 <LinkButton to="/owners">List the first one</LinkButton>
               ) : (
-                <LinkButton to="/horses" variant="secondary">
+                <Button variant="secondary" onClick={() => setFilter("all")}>
                   Show all horses
-                </LinkButton>
+                </Button>
               )
             }
           >

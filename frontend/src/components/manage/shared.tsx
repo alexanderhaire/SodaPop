@@ -12,11 +12,10 @@ import {
   type HolderDto,
   type ManageOfferingDto,
   type OfferingDetailDto,
-  type OfferingTerms,
   type PaymentMethod,
   type PaymentReferenceInput,
 } from "@sodapop/shared";
-import { count, percentOfHorse, plural, todayIso, usd2 } from "../../lib/format.ts";
+import { calendarDateOf, count, percentOfHorse, plural, todayIso, usd2 } from "../../lib/format.ts";
 import { attempt } from "../economics.tsx";
 import { Button, cx, Dialog, ErrorNotice, Field, optionsFrom, SelectField, TableScroll, TD, TD_NUM, TextField, TH, TH_NUM } from "../ui.tsx";
 
@@ -65,47 +64,20 @@ export function useArrivalAction(name: string): boolean {
 
 // --- dates and terms ---------------------------------------------------------------
 
-/**
- * The latest date the books accept. The server keeps calendar dates in UTC, so
- * "today" is whichever of the two calendars is behind.
- */
+/** The latest date the books accept: today on SodaPop's calendar, as the server counts it. */
 export function bookToday(): string {
-  const local = todayIso();
-  const utc = new Date().toISOString().slice(0, 10);
-  return local < utc ? local : utc;
+  return todayIso();
 }
 
-/** The first date the books accept: the day the offering closed. */
+/** The first date the books accept: the day the offering closed, on SodaPop's calendar. */
 export function bookStart(offering: OfferingDetailDto): string | undefined {
-  return offering.closedAt ? offering.closedAt.slice(0, 10) : undefined;
+  return offering.closedAt ? calendarDateOf(offering.closedAt) : undefined;
 }
 
-export function addDays(dateOnly: string, days: number): string {
-  const date = new Date(`${dateOnly}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
+/** A date so many days after another, counted in calendar days. */
+export { addCalendarDays as addDays } from "@sodapop/shared";
 
-/** The offering's terms in the shape the pricing engine takes. */
-export function engineTerms(offering: OfferingDetailDto): OfferingTerms {
-  const { terms } = offering;
-  return {
-    structure: terms.structure,
-    valuationCents: terms.valuationCents,
-    unitsTotal: terms.unitsTotal,
-    unitsRetained: terms.unitsRetained,
-    reserveMonths: terms.reserveMonths,
-    monthlyCostCents: terms.monthlyCostCents,
-    setupCostsCents: terms.setupCostsCents,
-    placementFeeBps: terms.placementFeeBps,
-  };
-}
-
-/** What the horse spends in a month: the recent average once there is one, the listing's estimate until then. */
-export function monthlySpend(offering: OfferingDetailDto): { cents: number; measured: boolean } {
-  const recent = offering.books?.recentMonthlyBurnCents ?? null;
-  return recent !== null && recent > 0 ? { cents: recent, measured: true } : { cents: offering.terms.monthlyCostCents, measured: false };
-}
+export { engineTerms, monthlySpend } from "../../lib/offering.ts";
 
 // --- checking a form ---------------------------------------------------------------
 

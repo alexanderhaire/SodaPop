@@ -26,6 +26,7 @@ import { LEDGER_CATEGORY_KEYS, MANUAL_LEDGER_CATEGORIES, type LedgerCategory } f
 import { MAX_CENTS } from "./money.ts";
 import { OFFERING_LIMITS } from "./offering.ts";
 import { claimRule, RACE_VOTE_LIMITS } from "./raceVotes.ts";
+import { purseTakeBps } from "./settlement.ts";
 import { SILK_BODY_PATTERNS, SILK_CAP_PATTERNS, SILK_SLEEVE_PATTERNS } from "./silks.ts";
 
 const keysOf = <T extends Record<string, unknown>>(record: T) =>
@@ -50,7 +51,9 @@ const isoDate = z
   .refine((value) => {
     const date = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-  }, "That date does not exist");
+  }, "That date does not exist")
+  // JavaScript has a year 0 and Postgres does not; nothing on SodaPop is dated outside these years.
+  .refine((value) => value >= "1900-01-01" && value <= "2999-12-31", "Use a date between 1900 and 2999");
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Pick a colour");
 
@@ -177,6 +180,9 @@ export const raceTermsSchema = z.object({
     .readonly(),
   managementFeeBps: bps(2_500),
   managementFeeBasis: z.enum(["gross_purse", "net_of_race_costs"]),
+}).refine((terms) => purseTakeBps(terms) <= 10_000, {
+  message: "Together, the jockey, trainer, barn staff, track and management percentages take more than all of the purse",
+  path: ["bookkeeperDeductions"],
 });
 
 export const racingAssumptionsSchema = z
@@ -301,11 +307,18 @@ export const listingInputSchema = z
         message: "Wins, seconds and thirds add up to more than the number of starts",
       });
     }
-    if (listing.racingAssumptions.finishRatesBps.length > listing.racingAssumptions.fieldSize) {
+    const { finishRatesBps, fieldSize } = listing.racingAssumptions;
+    if (finishRatesBps.length > fieldSize) {
       ctx.addIssue({
         code: "custom",
         path: ["racingAssumptions", "fieldSize"],
         message: "Field size is smaller than the number of finish rates",
+      });
+    } else if (finishRatesBps.length === fieldSize && finishRatesBps.reduce((sum, rate) => sum + rate, 0) !== 10_000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["racingAssumptions", "finishRatesBps"],
+        message: "With a rate for every starter, the rates must add up to 100%",
       });
     }
   });
@@ -608,6 +621,10 @@ export const licenceDecisionSchema = z
   .object({
     decision: z.enum(["verify", "reject"]),
     note: optionalText(500),
+    // The number and expiry staff looked at. The decision stands only if the
+    // member has not changed them since.
+    licenceNumber: z.string().max(100).nullable(),
+    expiresOn: z.string().max(10).nullable(),
   })
   .superRefine((decision, ctx) => {
     if (decision.decision === "reject" && !decision.note) {
@@ -623,6 +640,17 @@ export const adminUserUpdateSchema = z.object({
   accreditationStatus: z.enum(keysOf(ACCREDITATION_STATUSES)).optional(),
 });
 
-export const stableVerificationSchema = z.object({
-  verificationStatus: z.enum(["unverified", "pending", "verified"]),
-});
+export const stableVerificationSchema = z
+  .object({
+    verificationStatus: z.enum(["unverified", "pending", "verified"]),
+    // What staff looked at. Verifying stands only if the stable has not changed
+    // its name or licence details since.
+    name: z.string().max(200).optional(),
+    licenseInfo: z.string().max(2000).nullable().optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.verificationStatus === "verified" && (input.name === undefined || input.licenseInfo === undefined)) {
+      ctx.addIssue({ code: "custom", path: ["name"], message: "Send the name and licence details you checked" });
+    }
+  });
+export type StableVerificationInput = z.infer<typeof stableVerificationSchema>;

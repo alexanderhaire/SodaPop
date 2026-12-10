@@ -105,7 +105,11 @@ export interface ClosingStatement {
   setupFromSellerCents: Cents;
   reserveFromBuyersCents: Cents;
   reserveFromSellerCents: Cents;
-  /** Opening balance of the horse's operating account. */
+  /**
+   * The reserve paid in at closing. The operating account opens with this and
+   * the setup costs (setupFromBuyersCents + setupFromSellerCents), which then
+   * pay the setup bills.
+   */
   reserveFundedCents: Cents;
   /**
    * Cash to the stable after funding its own share of the reserve and setup
@@ -177,12 +181,14 @@ export function closingStatement(terms: OfferingTerms, unitsSold: number): Closi
   const reserveFromBuyersCents = Math.max(netFromBuyers - horseEquitySoldCents - setupFromBuyersCents, 0);
 
   const setupFromSellerCents = terms.setupCostsCents - setupFromBuyersCents;
-  // The stable pays the same reserve per share as the buyers did, rounded up so the target is always met.
-  const reserveFromSellerCents = Math.max(
-    ceilDiv(target * unitsHeldBySeller, terms.unitsTotal),
-    target - reserveFromBuyersCents,
-    0,
-  );
+  // The stable pays the same reserve per share as the buyers did, the rounding of the price to
+  // the dollar included: every share then owns the same part of a reserve it paid the same for.
+  // Rounded up, and never less than the target needs.
+  const ceilShare = (amount: Cents, units: number, of: number): Cents =>
+    Number((BigInt(amount) * BigInt(units) + BigInt(of) - 1n) / BigInt(of));
+  const reservePerShareBasis =
+    unitsSold > 0 ? ceilShare(reserveFromBuyersCents, unitsHeldBySeller, unitsSold) : ceilShare(target, unitsHeldBySeller, terms.unitsTotal);
+  const reserveFromSellerCents = Math.max(reservePerShareBasis, target - reserveFromBuyersCents, 0);
   const reserveFundedCents = reserveFromBuyersCents + reserveFromSellerCents;
 
   return {

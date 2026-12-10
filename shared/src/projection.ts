@@ -62,6 +62,10 @@ export function validateRacingAssumptions(assumptions: RacingAssumptions): void 
   if (assumptions.finishRatesBps.length > assumptions.fieldSize) {
     throw new RangeError("more finish rates than starters");
   }
+  // With a rate for every place there is nowhere for the rest of the chance to go.
+  if (assumptions.finishRatesBps.length === assumptions.fieldSize && total !== BPS_DENOMINATOR) {
+    throw new RangeError("with a rate for every starter, the finish rates must add up to 100%");
+  }
 }
 
 function finishProbabilities(assumptions: RacingAssumptions): number[] {

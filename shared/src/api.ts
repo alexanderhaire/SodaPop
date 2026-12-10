@@ -69,6 +69,10 @@ export interface PlatformInfoDto {
   demoPassword: string | null;
   placementFeeBps: number;
   servicingFeeMonthlyCents: number;
+  /** Whether a member's identity must be verified before the stable may record their payment. */
+  requireKycToFund: boolean;
+  /** The time zone SodaPop's calendar days are in, such as America/New_York. */
+  timeZone: string;
 }
 
 export interface StableDto {
@@ -332,7 +336,8 @@ export interface OfferingDetailDto extends OfferingSummaryDto {
   /** The most recent votes on the horse's next race, newest first. */
   raceVotes: RaceVoteDto[];
   closingStatement: ClosingStatement | null;
-  windUp: { reason: WindUpReason; note: string; effectiveOn: string } | null;
+  /** The note is the stable's word to the owners: null for everyone else. */
+  windUp: { reason: WindUpReason; note: string | null; effectiveOn: string } | null;
   review: { notes: string | null; reviewedAt: string | null } | null;
   /** Books of the horse's operating account. Null unless the viewer owns shares or manages the offering. */
   books: OfferingBooksDto | null;

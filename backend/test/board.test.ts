@@ -105,6 +105,13 @@ describe("the board", () => {
     await request(test.app).get("/api/board?kind=gossip").expect(400);
     await request(test.app).get("/api/board?limit=0").expect(400);
     await request(test.app).get("/api/board?since=yesterday").expect(400);
+    // Dates that do not exist are refused, not passed to the database.
+    await request(test.app).get("/api/board?since=2026-02-30T10:00Z").expect(400);
+    await request(test.app).get("/api/board?since=2026-12-09T25:00:00Z").expect(400);
+    await request(test.app)
+      .get(`/api/board?before=${encodeURIComponent("2026-02-30T00:00:00.000000Z_00000000-0000-4000-8000-000000000000")}`)
+      .expect(400);
+    await request(test.app).get("/data/v1/news?since=2026-02-31T10:00:00Z").expect(400);
     await request(test.app).get("/api/board?before=not-a-cursor").expect(400);
     await request(test.app).get("/api/board?horse=Robert');DROP").expect(400);
   });

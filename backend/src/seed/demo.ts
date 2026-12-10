@@ -153,8 +153,13 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     licenseInfo: "Sample: licensed owner, New York",
     silks: rootBeerSilks,
   });
-  await setStableVerification(ctx, admin, cherryFizz.id, "verified");
-  await setStableVerification(ctx, admin, rootBeer.id, "verified");
+  for (const stable of [cherryFizz, rootBeer]) {
+    await setStableVerification(ctx, admin, stable.id, {
+      verificationStatus: "verified",
+      name: stable.name,
+      licenseInfo: stable.licenseInfo,
+    });
+  }
 
   const sampleDocument = (title: string, kind: "registration" | "vet_exam" | "operating_agreement" | "insurance") =>
     ({ kind, title, url: "/images/sample-document.pdf", visibility: kind === "registration" ? "public" : "owners" }) as const;

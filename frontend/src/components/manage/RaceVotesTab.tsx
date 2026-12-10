@@ -24,7 +24,7 @@ import {
   type Surface,
 } from "@sodapop/shared";
 import { api, fieldErrors } from "../../lib/api.ts";
-import { count, formatDateTime, plural, usd0 } from "../../lib/format.ts";
+import { calendarDayStart, calendarZoneLabel, calendarZoneName, count, formatDateTime, plural, usd0 } from "../../lib/format.ts";
 import { useSave } from "../../lib/session.tsx";
 import { CalledOff, RaceOptionDetails, raceName, RaceVoteResult, turnout, winnerOf } from "../raceVotes.tsx";
 import { Button, Checkbox, MoneyField, Notice, NumberField, optionsFrom, SelectField, TextAreaField, TextField } from "../ui.tsx";
@@ -279,7 +279,15 @@ function NewVote({
 
   const now = new Date();
   const earliest = localInput(new Date(now.getTime() + RACE_VOTE_LIMITS.minHoursOpen * 3_600_000));
-  const latest = localInput(new Date(now.getTime() + RACE_VOTE_LIMITS.maxDaysOpen * 86_400_000));
+  // The vote must close before the first race day begins on SodaPop's calendar.
+  const firstRaceDay = rows
+    .map((row) => row.raceDate)
+    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+    .sort()[0];
+  const cutoff = firstRaceDay ? calendarDayStart(firstRaceDay) : null;
+  const latest = localInput(
+    new Date(Math.min(now.getTime() + RACE_VOTE_LIMITS.maxDaysOpen * 86_400_000, cutoff ? cutoff.getTime() - 60_000 : Infinity)),
+  );
 
   function change<Key extends keyof RaceRow>(index: number, key: Key) {
     return (value: RaceRow[Key]) => {
@@ -299,7 +307,7 @@ function NewVote({
     const checked = check(raceVoteInputSchema, input);
     const fields: Record<string, string> = { ...(checked.fields ?? {}) };
     if (checked.value || !fields.closesAt) {
-      for (const problem of raceVoteTimingProblems({ closesAt: input.closesAt, options: input.options }, new Date())) {
+      for (const problem of raceVoteTimingProblems({ closesAt: input.closesAt, options: input.options }, new Date(), calendarZoneName())) {
         fields[problem.path.join(".")] ??= problem.message;
       }
     }
@@ -383,6 +391,8 @@ function NewVote({
                           setRows((current) => current.filter((_, at) => at !== index));
                           setTrainerPick((pick) => (pick === index ? 0 : pick > index ? pick - 1 : pick));
                           setErrors({});
+                          // The server's messages name rows by position: after a removal they would point at the wrong race.
+                          save.reset();
                         }}
                       >
                         <Trash2 className="size-4" aria-hidden /> Remove
@@ -454,7 +464,9 @@ function NewVote({
             min={earliest}
             max={latest}
             error={shown.closesAt}
-            hint={`In your time zone. Entries usually close two or three days before a race: close the vote before then. Owners get at least ${RACE_VOTE_LIMITS.minHoursOpen} hours.`}
+            hint={`In your time zone. It must close before the first race day begins: midnight, ${calendarZoneLabel()}${
+              cutoff ? `, which is ${formatDateTime(cutoff.toISOString())} your time` : ""
+            }. Entries usually close two or three days before a race, so close the vote before then. Owners get at least ${RACE_VOTE_LIMITS.minHoursOpen} hours.`}
           />
           <TextAreaField
             label="A note to owners"

@@ -116,8 +116,13 @@ function StableRow({ stable, onAsk }: { stable: AdminStable; onAsk: (to: StableV
 export function StablesPanel({ stables }: { stables: AdminStable[] }) {
   const [asking, setAsking] = useState<{ stable: AdminStable; to: StableVerification } | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const save = useSave((input: { id: string; verificationStatus: StableVerification }) =>
-    api.patch(`/admin/stables/${input.id}`, { verificationStatus: input.verificationStatus }),
+  const save = useSave((input: { stable: AdminStable; verificationStatus: StableVerification }) =>
+    api.patch(`/admin/stables/${input.stable.id}`, {
+      verificationStatus: input.verificationStatus,
+      // What was on screen: verifying applies only if the stable has not changed it since.
+      name: input.stable.name,
+      licenseInfo: input.stable.licenseInfo,
+    }),
   );
 
   const close = () => {
@@ -168,7 +173,7 @@ export function StablesPanel({ stables }: { stables: AdminStable[] }) {
         onConfirm={() => {
           if (!asking) return;
           save.mutate(
-            { id: asking.stable.id, verificationStatus: asking.to },
+            { stable: asking.stable, verificationStatus: asking.to },
             {
               onSuccess: () => {
                 setDone(`${asking.stable.name} now reads ${STABLE_VERIFICATION[asking.to]}.`);

@@ -5,6 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import { ensureAdmin } from "../src/auth.ts";
 import {
   ADMIN,
   PASSWORD,
@@ -253,5 +254,19 @@ describe("share supply", () => {
     await stable.agent.post(`/api/manage/listings/${created.body.id}/submit`).send({}).expect(200);
     const queue = await admin.get("/api/admin/overview").expect(200);
     expect(queue.body.reviewQueue.map((o: { horse: { name: string } }) => o.horse.name)).toContain("Works Now");
+  });
+});
+
+describe("the administrator's email", () => {
+  it("takes the configured password, and ends every session, when an existing account is promoted", async () => {
+    // Someone signs up with the address before the operator sets it as the administrator's.
+    const early = await signUp(test.app, "ops@example.test", "Early Bird");
+    await ensureAdmin({ ...test.ctx, config: { ...test.ctx.config, adminEmail: "ops@example.test", adminPassword: "the-operators-own-password" } });
+
+    await early.agent.get("/api/portfolio").expect(401);
+    await request(test.app).post("/api/auth/login").send({ email: "ops@example.test", password: PASSWORD }).expect(401);
+    const operator = await signIn(test.app, "ops@example.test", "the-operators-own-password");
+    const session = await operator.get("/api/session").expect(200);
+    expect(session.body.user.role).toBe("admin");
   });
 });
