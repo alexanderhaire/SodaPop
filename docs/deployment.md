@@ -149,9 +149,8 @@ where noted:
   every sample account, the sample administrator included, and see anyone who
   registers on the demonstration site.
 - The health check path is `/healthz`.
-- The service was pointed at the working branch, `claude/blissful-shannon-e8unvd`,
-  so the demonstration could go up before the merge. Once the work is merged,
-  point it back at `main` in the service's settings, under Source.
+- The service deploys from `main`. Until the work was merged, it followed the
+  working branch instead, so the demonstration could go up first.
 - Step 4 has not been done: the old variables are still on the service. Revoke
   those credentials at their providers first, then delete the variables.
 
