@@ -237,4 +237,30 @@ describe("the trading screen, on sample data", () => {
     expect(filled.body).toMatchObject({ unitsTraded: 1, order: { status: "filled", averagePriceCents: dollars(66) } });
     expect((await market()).bids).toEqual([{ priceCents: dollars(65), units: 1, orders: 1 }]);
   });
+
+  it("while trading is paused, refuses an order that would wait across the member's own", async () => {
+    const pause = await stable.agent.post(`/api/manage/offerings/${horse.id}/market/pause`).send({ note: "News on Friday." }).expect(201);
+    // Cal's bid at $70 waits ahead of Ben's at $65, but nothing trades while paused, so Ben's sale would wait below his own bid.
+    const cal70 = await order(cal.agent, { side: "buy", units: 2, limitPriceCents: dollars(70), insiderRole: null }).expect(201);
+    const refused = await order(ben.agent, { side: "sell", units: 1, limitPriceCents: dollars(60) }).expect(409);
+    expect(refused.body.error.message).toBe("This order would trade with your own buy order at $65.00. Cancel that one first.");
+    await stable.agent.post(`/api/market/pauses/${pause.body.id}/lift`).send({}).expect(200);
+    await cal.agent.post(`/api/orders/${cal70.body.order.id}/cancel`).send({}).expect(200);
+  });
+
+  it("shows a member every order they have waiting, however many they have finished", async () => {
+    const waiting = await order(cal.agent, { side: "buy", units: 1, limitPriceCents: dollars(50), insiderRole: null }).expect(201);
+    // A long history of finished orders after it.
+    for (let index = 0; index < 105; index += 1) {
+      await test.ctx.db.query(
+        `INSERT INTO market_orders (id, offering_id, user_id, side, type, limit_price_cents, units, units_filled, status, source, created_at, closed_at, cancel_reason)
+         VALUES (gen_random_uuid(), $1, $2, 'buy', 'limit', 100, 1, 0, 'cancelled', 'web', now() + make_interval(secs => $3), now(), 'Cancelled by you.')`,
+        [horse.id, cal.id, index + 1],
+      );
+    }
+    const orders = (await market(cal.agent)).viewer.orders;
+    expect(orders.filter((entry) => entry.status === "open").map((entry) => entry.id)).toEqual([waiting.body.order.id]);
+    expect(orders.filter((entry) => entry.status !== "open")).toHaveLength(10);
+    await cal.agent.post(`/api/orders/${waiting.body.order.id}/cancel`).send({}).expect(200);
+  });
 });

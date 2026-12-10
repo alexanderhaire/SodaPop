@@ -141,9 +141,10 @@ interface CandleChartProps {
 export function CandleChart({ candles, interval, bookPoints, lastPriceCents, horseName }: CandleChartProps) {
   const [ref, { width, height }] = useSize();
   const [slot, setSlot] = useState(16);
-  // Candles hidden past the right edge after panning back in time.
-  const [offset, setOffset] = useState(0);
-  const [focus, setFocus] = useState<number | null>(null);
+  // After panning back in time, the candle at the right edge, by its start, so new candles do not move the view.
+  const [anchor, setAnchor] = useState<string | null>(null);
+  // The candle described, by its start, so it stays the same candle as candles arrive or the span changes.
+  const [focusStart, setFocusStart] = useState<string | null>(null);
   const [pointerY, setPointerY] = useState<number | null>(null);
   const [keyboard, setKeyboard] = useState(false);
   const [table, setTable] = useState(false);
@@ -166,6 +167,14 @@ export function CandleChart({ candles, interval, bookPoints, lastPriceCents, hor
   const volumeTop = priceBottom + 14;
 
   const n = candles.length;
+  const indexOf = (start: string | null) => (start === null ? -1 : candles.findIndex((candle) => candle.start === start));
+  const anchorIndex = indexOf(anchor);
+  // Candles hidden past the right edge.
+  const offset = anchorIndex === -1 ? 0 : n - 1 - anchorIndex;
+  const setOffset = (hidden: number) => setAnchor(hidden <= 0 ? null : (candles[n - 1 - hidden]?.start ?? null));
+  const focusIndex = indexOf(focusStart);
+  const focus = focusIndex === -1 ? null : focusIndex;
+  const setFocus = (index: number | null) => setFocusStart(index === null ? null : (candles[index]?.start ?? null));
   const visible = Math.max(Math.floor(plotWidth / slot), 1);
   const maxOffset = Math.max(n - visible, 0);
   const shift = Math.min(offset, maxOffset);

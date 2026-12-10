@@ -39,6 +39,11 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
   const location = useLocation();
   const [tab, setTab] = useState<Tab>("open");
   const cancel = useSave((orderId: string) => api.post<MarketOrderDto>(`/orders/${orderId}/cancel`, {}));
+  // One at a time, so each is cancelled or the first refusal stops the rest and says why.
+  const cancelAll = useSave(async (orderIds: string[]) => {
+    for (const orderId of orderIds) await api.post<MarketOrderDto>(`/orders/${orderId}/cancel`, {});
+  });
+  const [confirming, setConfirming] = useState(false);
   const { viewer } = market;
   const open = viewer.orders.filter((order) => order.status === "open");
   const done = viewer.orders.filter((order) => order.status !== "open");
@@ -89,9 +94,46 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
               </button>
             ))}
           </div>
+          {viewer.signedIn && tab === "open" && open.length > 1 && (
+            <div className="flex items-center gap-2 py-1.5 text-xs">
+              {confirming ? (
+                <>
+                  <span className="text-ink-soft">Cancel all {open.length} waiting orders?</span>
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded px-2 py-0.5 font-semibold text-term-sell-text ring-1 ring-term-sell/60 hover:bg-cherry-soft disabled:opacity-50"
+                    disabled={cancelAll.isPending}
+                    onClick={() =>
+                      cancelAll.mutate(
+                        open.map((order) => order.id),
+                        { onSettled: () => setConfirming(false) },
+                      )
+                    }
+                  >
+                    {cancelAll.isPending ? "Cancelling…" : "Yes, cancel them"}
+                  </button>
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded px-2 py-0.5 font-semibold text-ink-soft ring-1 ring-rule hover:text-ink"
+                    onClick={() => setConfirming(false)}
+                  >
+                    Keep them
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="cursor-pointer rounded px-2 py-0.5 font-semibold text-ink-soft ring-1 ring-rule hover:text-ink hover:ring-ink-faint"
+                  onClick={() => setConfirming(true)}
+                >
+                  Cancel all
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div id="orders-panel" role="tabpanel" aria-labelledby={`orders-tab-${tab}`}>
-          <ErrorNotice error={cancel.error} className="mx-3 mt-3" />
+          <ErrorNotice error={cancel.error ?? cancelAll.error} className="mx-3 mt-3" />
           {!viewer.signedIn ? (
             <p className="px-3 py-4 text-sm text-ink-soft">
               <Link to={withNext("/login", location.pathname + location.search)} className="font-semibold text-turf hover:underline">

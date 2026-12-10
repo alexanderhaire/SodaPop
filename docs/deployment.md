@@ -294,7 +294,7 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9 and 10 December 2026, in the sandbox this version was built in:
 
-- The full test suite (292 tests) against the in-memory database, on
+- The full test suite (294 tests) against the in-memory database, on
   10 December. The 82 API tests written before the licence helper also passed
   against Postgres 16; the tests added since (licences, the news board, race
   votes, the fixes from the code review, shares in a stable, the value of a

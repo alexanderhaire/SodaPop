@@ -8,9 +8,18 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, CirclePause, CirclePlay } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, CirclePause, CirclePlay, X } from "lucide-react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
-import type { CandleInterval, MarketCandlesDto, MarketDto, MarketStatsDto, MarketSummaryDto, OfferingDetailDto } from "@sodapop/shared";
+import {
+  CANDLE_INTERVALS,
+  type CandleInterval,
+  type MarketCandlesDto,
+  type MarketDto,
+  type MarketOrderDto,
+  type MarketStatsDto,
+  type MarketSummaryDto,
+  type OfferingDetailDto,
+} from "@sodapop/shared";
 import { useTitle, Wordmark } from "../components/Layout.tsx";
 import { withNext } from "../components/member/next.ts";
 import { OrderBook, TradeFeed } from "../components/trade/Book.tsx";
@@ -19,11 +28,65 @@ import { CandleChart, DepthChart, INTERVALS } from "../components/trade/PriceCha
 import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ticket.tsx";
 import { cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
 import { api, ApiError } from "../lib/api.ts";
-import { count, usd2 } from "../lib/format.ts";
+import { count, plural, usd2 } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 
 /** How often the book and the trades are fetched again while the screen is open. */
 const POLL_MS = 3_000;
+
+/** A choice on this screen remembered in the browser, such as the span of each candle. */
+function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (value: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const stored = window.localStorage.getItem(`sodapop.trade.${key}`);
+      return allowed.includes(stored as T) ? (stored as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const remember = (next: T) => {
+    setValue(next);
+    try {
+      window.localStorage.setItem(`sodapop.trade.${key}`, next);
+    } catch {
+      // A browser that keeps nothing still works, without remembering.
+    }
+  };
+  return [value, remember];
+}
+
+/** One line for each waiting order that traded since the last look, while the screen is open. */
+function useFillNotes(orders: readonly MarketOrderDto[] | undefined) {
+  const seen = useRef<Map<string, number> | null>(null);
+  const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
+  useEffect(() => {
+    if (!orders) return;
+    const before = seen.current;
+    seen.current = new Map(orders.map((order) => [order.id, order.unitsFilled]));
+    // Orders placed from the ticket report there; only orders already seen waiting count here.
+    if (!before) return;
+    const fresh = orders.flatMap((order) => {
+      const was = before.get(order.id);
+      if (was === undefined || order.unitsFilled <= was) return [];
+      const what = `${order.side} ${plural(order.units, "share")} at ${usd2(order.limitPriceCents)}`;
+      const average = order.averagePriceCents === null ? "" : `, at ${usd2(order.averagePriceCents)} on average`;
+      const text =
+        order.status === "filled"
+          ? `Your order to ${what} has traded${average}.`
+          : `${order.unitsFilled} of your order to ${what} ${order.unitsFilled === 1 ? "has" : "have"} traded so far${average}.`;
+      return [{ key: `${order.id}:${order.unitsFilled}`, text }];
+    });
+    if (fresh.length > 0) setNotes((current) => [...current, ...fresh].slice(-3));
+  }, [orders]);
+  // Each note goes after a while, or when dismissed.
+  useEffect(() => {
+    if (notes.length === 0) return;
+    const timer = window.setTimeout(() => setNotes((current) => current.slice(1)), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [notes]);
+  const dismiss = (key: string) => setNotes((current) => current.filter((note) => note.key !== key));
+  return { notes, dismiss };
+}
 
 /** The page is dark to its edges, overscroll included, while it is open. */
 function useTerminalPage() {
@@ -280,7 +343,7 @@ function ChartPanel({
   interval: CandleInterval;
   onInterval: (interval: CandleInterval) => void;
 }) {
-  const [view, setView] = useState<View>("price");
+  const [view, setView] = useRemembered<View>("view", ["price", "depth"], "price");
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
@@ -386,7 +449,7 @@ export function Trade() {
   const market = marketQuery.data;
   const trading = market && market.state !== "off" ? market : null;
 
-  const [interval, setCandleInterval] = useState<CandleInterval>("1h");
+  const [interval, setCandleInterval] = useRemembered<CandleInterval>("interval", Object.keys(CANDLE_INTERVALS) as CandleInterval[], "1h");
   const candlesQuery = useQuery({
     queryKey: ["candles", slug, invite, interval],
     queryFn: () =>
@@ -395,10 +458,14 @@ export function Trade() {
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });
-  // A new trade redraws the last candle.
+  // A new trade redraws the last candle. The first price seen is already in the candles being loaded.
   const lastTradedAt = trading?.stats.lastTradedAt ?? null;
+  const seenTradeAt = useRef<string | null>(null);
   useEffect(() => {
-    if (lastTradedAt) void queryClient.invalidateQueries({ queryKey: ["candles", slug] });
+    if (lastTradedAt && seenTradeAt.current && lastTradedAt !== seenTradeAt.current) {
+      void queryClient.invalidateQueries({ queryKey: ["candles", slug] });
+    }
+    seenTradeAt.current = lastTradedAt;
   }, [lastTradedAt, queryClient, slug]);
 
   const marketsQuery = useQuery({
@@ -412,6 +479,8 @@ export function Trade() {
   // A different horse starts a fresh ticket.
   useEffect(() => setTicket({ side: "buy", type: "limit", priceCents: null, priceChosen: false }), [slug]);
   const updateTicket = (next: Partial<TicketState>) => setTicket((current) => ({ ...current, ...next }));
+
+  const fills = useFillNotes(trading?.viewer.signedIn ? trading.viewer.orders : undefined);
 
   const last = trading?.stats.lastPriceCents ?? null;
   useTitle(offering ? `${last === null ? "" : `${usd2(last)} `}${offering.horse.name} · Trade` : "Trade");
@@ -513,6 +582,29 @@ export function Trade() {
 
       <div className="mt-2 rounded-md bg-term-panel">
         <MyOrders market={trading} horseName={offering.horse.name} />
+      </div>
+
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed right-2 bottom-16 z-40 flex w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 lg:right-4 lg:bottom-4"
+      >
+        {fills.notes.map((note) => (
+          <div
+            key={note.key}
+            className="flex items-start gap-2 rounded-md border border-term-buy/50 bg-term-raised px-3 py-2.5 text-sm shadow-xl"
+          >
+            <p className="flex-1 leading-snug">{note.text}</p>
+            <button
+              type="button"
+              onClick={() => fills.dismiss(note.key)}
+              className="-m-1 cursor-pointer rounded p-1 text-ink-faint hover:text-ink"
+              aria-label="Dismiss"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          </div>
+        ))}
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-30 flex gap-2 border-t border-term-line bg-term-panel p-2 lg:hidden">

@@ -102,6 +102,13 @@ export function Ticket({
     api.post<{ order: MarketOrderDto; unitsTraded: number }>(`/offerings/${offering.id}/orders`, input),
   );
 
+  // A different side is a different order: the last one's result and error go.
+  useEffect(() => {
+    setPlaced(null);
+    place.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side]);
+
   // Until the member picks a price, follow the book.
   useEffect(() => {
     if (!state.priceChosen) onState({ priceCents: suggestedPrice(market, side) });
@@ -119,22 +126,23 @@ export function Ticket({
   const best = opposite[0]?.priceCents ?? null;
   const band = best === null ? null : marketOrderLimit(side, best);
   const reach = type === "market" ? band : priceCents;
-  const sweep = units !== null && units > 0 && reach !== null && reach > 0 ? sweepBook(side, opposite, units, reach) : null;
   // Whether the shares this order would take, best price first, come to one of the viewer's own orders. The
   // book does not say whose order comes first at a price, so a price the viewer also waits at counts as theirs.
+  // Nothing trades while trading is paused, so then any of theirs within reach is in the way.
+  const mine = new Set(
+    viewer.orders.filter((order) => order.status === "open" && order.side !== side).map((order) => order.limitPriceCents),
+  );
+  const firstMine = opposite.findIndex((level) => mine.has(level.priceCents));
   const ownInTheWay = ((): { priceCents: number; before: number } | null => {
-    if (reach === null || units === null || units <= 0) return null;
-    const mine = new Set(
-      viewer.orders.filter((order) => order.status === "open" && order.side !== side).map((order) => order.limitPriceCents),
-    );
-    let needed = units;
-    for (const level of opposite) {
-      if (needed <= 0 || (side === "buy" ? level.priceCents > reach : level.priceCents < reach)) return null;
-      if (mine.has(level.priceCents)) return { priceCents: level.priceCents, before: units - needed };
-      needed -= level.units;
-    }
-    return null;
+    if (reach === null || units === null || units <= 0 || firstMine === -1) return null;
+    const level = opposite[firstMine]!;
+    if (side === "buy" ? level.priceCents > reach : level.priceCents < reach) return null;
+    const before = paused ? 0 : opposite.slice(0, firstMine).reduce((sum, ahead) => sum + ahead.units, 0);
+    return before >= units ? null : { priceCents: level.priceCents, before };
   })();
+  // What the order would trade now: with other members only.
+  const others = firstMine === -1 ? opposite : opposite.slice(0, firstMine);
+  const sweep = units !== null && units > 0 && reach !== null && reach > 0 ? sweepBook(side, others, units, reach) : null;
 
   const marketRefused = type === "market" && (paused || best === null);
   const canSend =

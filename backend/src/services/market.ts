@@ -498,21 +498,30 @@ export async function placeOrder(
     // A market order takes the best prices on offer, going no further than its band past the best one.
     let limitPriceCents: number;
     if (type === "market") {
-      const best = await one(
-        tx,
-        input.side === "buy"
-          ? `SELECT MIN(limit_price_cents) AS price FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'sell'`
-          : `SELECT MAX(limit_price_cents) AS price FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'buy'`,
-        [row.id],
-      );
-      if (best?.price === null || best?.price === undefined) {
+      // The band starts from the best order that can still trade: one whose owner no longer can leaves the book first,
+      // as it would when matched.
+      let best: Row | null = null;
+      for (;;) {
+        best = await one(
+          tx,
+          input.side === "buy"
+            ? `SELECT * FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'sell' ORDER BY limit_price_cents, seq LIMIT 1`
+            : `SELECT * FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'buy' ORDER BY limit_price_cents DESC, seq LIMIT 1`,
+          [row.id],
+        );
+        if (!best || best.user_id === user.id) break;
+        const problem = await restingOrderProblem(tx, ctx.config, row, rule, best);
+        if (!problem) break;
+        await closeOrder(tx, best.id, problem);
+      }
+      if (!best) {
         throw conflict(
           input.side === "buy"
             ? "Nobody is selling right now, so a market order has nothing to buy. A limit order waits in the book for a seller."
             : "Nobody is bidding right now, so a market order has nobody to sell to. A limit order waits in the book for a buyer.",
         );
       }
-      limitPriceCents = marketOrderLimit(input.side, Number(best.price));
+      limitPriceCents = marketOrderLimit(input.side, Number(best.limit_price_cents));
     } else {
       if (input.limitPriceCents === undefined) throw new HttpError(400, "bad_request", "Enter a price.", { limitPriceCents: "Enter a price" });
       limitPriceCents = input.limitPriceCents;
@@ -529,6 +538,7 @@ export async function placeOrder(
             WHERE offering_id = $1 AND status = 'open' AND side = 'buy' AND limit_price_cents >= $2 ORDER BY limit_price_cents DESC, seq`,
       [row.id, limitPriceCents],
     );
+    // While trading is paused nothing trades, so the whole order would wait.
     let needed = input.units;
     for (const resting of reachable) {
       if (needed <= 0) break;
@@ -539,7 +549,7 @@ export async function placeOrder(
             `Cancel that one first${before > 0 ? `, or trade ${before} ${before === 1 ? "share" : "shares"} or fewer` : ""}.`,
         );
       }
-      needed -= Number(resting.units_left);
+      if (!pause) needed -= Number(resting.units_left);
     }
     // A market order never waits, so only limit orders count towards the most a member may have waiting.
     if (type === "limit") {
@@ -822,10 +832,10 @@ export async function marketStats(db: Queryable, offeringId: string, now: Date =
 
 /** Where each interval's spans start, on SodaPop's calendar. Fixed text: never from the request. */
 const CANDLE_BUCKETS: Record<CandleInterval, string> = {
-  "1h": `date_trunc('hour', traded_at AT TIME ZONE $2)`,
-  "4h": `date_trunc('day', traded_at AT TIME ZONE $2) + make_interval(hours => (floor(extract(hour FROM traded_at AT TIME ZONE $2) / 4) * 4)::int)`,
-  "1d": `date_trunc('day', traded_at AT TIME ZONE $2)`,
-  "1w": `date_trunc('week', traded_at AT TIME ZONE $2)`,
+  "1h": `date_trunc('hour', traded_at, $2)`,
+  "4h": `(date_trunc('day', traded_at AT TIME ZONE $2) + make_interval(hours => (floor(extract(hour FROM traded_at AT TIME ZONE $2) / 4) * 4)::int)) AT TIME ZONE $2`,
+  "1d": `date_trunc('day', traded_at, $2)`,
+  "1w": `date_trunc('week', traded_at, $2)`,
 };
 
 /** The most candles one answer holds: the latest ones. */
@@ -834,16 +844,16 @@ export const MAX_CANDLES = 300;
 /** The trades in each span of time, oldest first, for the price chart. A span with no trade has no candle. */
 export async function marketCandles(db: Queryable, offeringId: string, interval: CandleInterval): Promise<MarketCandleDto[]> {
   const rows = await db.query(
-    `SELECT start_local AT TIME ZONE $2 AS start,
+    `SELECT span_start AS start,
             (ARRAY_AGG(price_cents ORDER BY traded_at, seq))[1] AS open_cents,
             MAX(price_cents) AS high_cents,
             MIN(price_cents) AS low_cents,
             (ARRAY_AGG(price_cents ORDER BY traded_at DESC, seq DESC))[1] AS close_cents,
             SUM(units) AS units, SUM(units * price_cents) AS value_cents, COUNT(*) AS trades
-       FROM (SELECT ${CANDLE_BUCKETS[interval]} AS start_local, price_cents, units, traded_at, seq
+       FROM (SELECT ${CANDLE_BUCKETS[interval]} AS span_start, price_cents, units, traded_at, seq
                FROM market_trades WHERE offering_id = $1) spans
-      GROUP BY start_local
-      ORDER BY start_local DESC
+      GROUP BY span_start
+      ORDER BY span_start DESC
       LIMIT $3`,
     [offeringId, calendarTimeZone(), MAX_CANDLES],
   );
@@ -891,13 +901,20 @@ export async function listMarkets(ctx: AppContext): Promise<MarketSummaryDto[]> 
   return markets.sort((a, b) => b.stats.volume24hCents - a.stats.volume24hCents);
 }
 
-export async function listMyOrders(db: Queryable, userId: string, which: "open" | "all" = "open", offeringId?: string): Promise<MarketOrderDto[]> {
+export async function listMyOrders(
+  db: Queryable,
+  userId: string,
+  which: "open" | "all" | "finished" = "open",
+  offeringId?: string,
+  limit = 100,
+): Promise<MarketOrderDto[]> {
+  const status = which === "open" ? "AND mo.status = 'open'" : which === "finished" ? "AND mo.status <> 'open'" : "";
   const rows = await db.query(
     `${ORDER_SELECT}
-      WHERE mo.user_id = $1 ${which === "open" ? "AND mo.status = 'open'" : ""} ${offeringId ? "AND mo.offering_id = $2" : ""}
+      WHERE mo.user_id = $1 ${status} ${offeringId ? "AND mo.offering_id = $3" : ""}
       ORDER BY mo.created_at DESC, mo.seq DESC
-      LIMIT 100`,
-    offeringId ? [userId, offeringId] : [userId],
+      LIMIT $2`,
+    offeringId ? [userId, limit, offeringId] : [userId, limit],
   );
   return rows.map(toOrderDto);
 }
@@ -949,12 +966,14 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
 
   let viewer: MarketDto["viewer"] = viewerBase;
   if (user) {
-    const [units, insider, buyProblem, limit, orders] = await Promise.all([
+    // Every waiting order (a member has at most MAX_OPEN_ORDERS_PER_HORSE), and the latest finished ones.
+    const [units, insider, buyProblem, limit, open, finished] = await Promise.all([
       unitsOf(ctx.db, row.id, user.id),
       insiderKindOf(ctx.db, row, user.id),
       buyerProblem(ctx.db, ctx.config, row, rule, user.id),
       memberLimit(ctx.db, row, row.horse.breed, user.id),
-      listMyOrders(ctx.db, user.id, "all", row.id),
+      listMyOrders(ctx.db, user.id, "open", row.id),
+      listMyOrders(ctx.db, user.id, "finished", row.id, 10),
     ]);
     const insiderBlocked = insider ? await insiderBlock(ctx.db, row.id, pause) : null;
     const roomToBuy = limit.maxUnits === null ? null : Math.max(limit.maxUnits - units.owned - units.bid, 0);
@@ -979,7 +998,7 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
               ? "All your shares in this horse are already offered in sell orders."
               : null),
       insider,
-      orders: orders.filter((order) => order.status === "open").concat(orders.filter((order) => order.status !== "open").slice(0, 10)),
+      orders: open.concat(finished),
     };
   }
 
