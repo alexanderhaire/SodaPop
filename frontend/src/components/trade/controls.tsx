@@ -4,7 +4,16 @@
  * exchange's. Each works with a keyboard and a screen reader as well as a finger.
  */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { Check, ChevronDown, X } from "lucide-react";
 import { cx } from "../ui.tsx";
 
@@ -23,8 +32,10 @@ const PLACEMENT: Record<SheetPlacement, string> = {
 
 /**
  * A modal sheet on the browser's own <dialog>: focus stays inside it, Escape
- * or a tap outside closes it, and the page behind keeps still. Render it
- * inside the `.terminal` element so it takes the dark colours.
+ * or a tap outside closes it, and the page behind keeps still. It slides in
+ * (styles.css, .sheet), and on a phone a sheet from the bottom can be pulled
+ * down by its top bar to close. Render it inside the `.terminal` element so
+ * it takes the dark colours.
  */
 export function Sheet({
   open,
@@ -60,6 +71,36 @@ export function Sheet({
     };
   }, [open]);
 
+  // Pulling a bottom sheet down by its top bar closes it, as on a phone. The Close button, Escape and a tap outside do the same.
+  const pull = useRef<{ from: number; moved: number; at: number } | null>(null);
+  const letGo = () => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.style.transition = "";
+    dialog.style.translate = "";
+  };
+  const onGrab = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (placement !== "bottom" || event.pointerType === "mouse" || window.matchMedia("(min-width: 640px)").matches) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    pull.current = { from: event.clientY, moved: 0, at: event.timeStamp };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPull = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const dialog = ref.current;
+    if (!pull.current || !dialog) return;
+    pull.current.moved = Math.max(event.clientY - pull.current.from, 0);
+    dialog.style.transition = "none";
+    dialog.style.translate = `0 ${pull.current.moved}px`;
+  };
+  const onRelease = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const pulled = pull.current;
+    pull.current = null;
+    if (!pulled) return;
+    letGo();
+    const speed = pulled.moved / Math.max(event.timeStamp - pulled.at, 1);
+    if (pulled.moved > 96 || (pulled.moved > 24 && speed > 0.5)) onClose();
+  };
+
   return (
     <dialog
       ref={ref}
@@ -70,25 +111,36 @@ export function Sheet({
         if (event.target === ref.current) onClose();
       }}
       className={cx(
-        "overflow-hidden border border-term-line bg-term-panel p-0 text-ink shadow-2xl backdrop:bg-black/65",
+        "sheet overflow-hidden border border-term-line bg-term-panel p-0 text-ink shadow-2xl backdrop:bg-black/65",
+        `sheet-${placement}`,
         PLACEMENT[placement],
       )}
     >
       {open && (
         <div className={cx("flex flex-col", placement === "bottom" ? "max-h-[85dvh]" : "h-full")}>
           <div
+            onPointerDown={onGrab}
+            onPointerMove={onPull}
+            onPointerUp={onRelease}
+            onPointerCancel={() => {
+              pull.current = null;
+              letGo();
+            }}
             className={cx(
-              "flex shrink-0 items-center justify-between gap-3 border-b border-term-line px-4 py-2.5",
-              placement !== "bottom" && "pt-[max(0.625rem,env(safe-area-inset-top))]",
+              "relative flex shrink-0 items-center justify-between gap-3 border-b border-term-line px-4 py-2.5",
+              placement === "bottom" ? "touch-none pt-4 sm:pt-2.5" : "pt-[max(0.625rem,env(safe-area-inset-top))]",
             )}
           >
+            {placement === "bottom" && (
+              <span className="absolute top-1.5 left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-ink-faint/60 sm:hidden" aria-hidden />
+            )}
             <h2 id={titleId} className="font-sans text-base font-semibold tracking-normal">
               {title}
             </h2>
             <button
               type="button"
               onClick={onClose}
-              className="-mr-1.5 grid size-10 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-term-raised hover:text-ink"
+              className="press -mr-1.5 grid size-10 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-term-raised hover:text-ink"
               aria-label="Close"
             >
               <X className="size-5" aria-hidden />
@@ -197,7 +249,7 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
             setOpen(true);
           }
         }}
-        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-term-panel px-3 text-[0.9375rem] font-semibold whitespace-nowrap text-ink hover:bg-term-raised aria-expanded:bg-term-raised"
+        className="press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-term-panel px-3 text-[0.9375rem] font-semibold whitespace-nowrap text-ink select-none hover:bg-term-raised aria-expanded:bg-term-raised"
       >
         {props.label}
         <ChevronDown className={cx("size-4 text-ink-soft transition-transform", open && "rotate-180")} aria-hidden />
@@ -209,7 +261,7 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
           aria-label={props.name}
           onKeyDown={onMenuKey}
           className={cx(
-            "absolute top-full z-40 mt-1.5 max-h-[min(24rem,60dvh)] w-max max-w-[calc(100vw-1.5rem)] min-w-52 overflow-y-auto rounded-xl border border-term-line bg-term-raised py-1.5 shadow-2xl",
+            "menu-pop absolute top-full z-40 mt-1.5 max-h-[min(24rem,60dvh)] w-max max-w-[calc(100vw-1.5rem)] min-w-52 overflow-y-auto rounded-xl border border-term-line bg-term-raised py-1.5 shadow-2xl",
             props.align === "right" ? "right-0" : "left-0",
           )}
         >
@@ -249,9 +301,10 @@ export interface TabChoice<V extends string> {
 }
 
 /**
- * A row of tabs with a bar under the chosen one. Each tab's id is
- * `${idPrefix}-${value}`, for its panel's aria-labelledby; the panel's id is
- * `panelId`. The arrow keys, Home and End move between tabs.
+ * A row of tabs with a bar under the chosen one, which slides to the next
+ * choice. Each tab's id is `${idPrefix}-${value}`, for its panel's
+ * aria-labelledby; the panel's id is `panelId`. The arrow keys, Home and End
+ * move between tabs.
  */
 export function UnderlineTabs<V extends string>({
   label,
@@ -273,6 +326,28 @@ export function UnderlineTabs<V extends string>({
   fill?: boolean;
   className?: string;
 }) {
+  // Where the bar sits: under the chosen tab, measured, so it can slide between tabs of any width.
+  const row = useRef<HTMLDivElement>(null);
+  const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
+  const shape = tabs.map((tab) => `${tab.value}:${tab.label}:${tab.count ?? ""}`).join("|");
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (!element) return;
+    const measure = () => {
+      const chosen = element.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      setBar((current) => {
+        if (!chosen) return null;
+        const next = { left: chosen.offsetLeft, width: chosen.offsetWidth };
+        return current && current.left === next.left && current.width === next.width ? current : next;
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const tab of element.querySelectorAll('[role="tab"]')) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [value, shape]);
+
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = tabs.findIndex((tab) => tab.value === value);
     let next: number;
@@ -288,11 +363,12 @@ export function UnderlineTabs<V extends string>({
   };
   return (
     <div
+      ref={row}
       role="tablist"
       aria-label={label}
       onKeyDown={onKey}
       className={cx(
-        "flex border-b border-term-line px-4",
+        "relative flex border-b border-term-line px-4",
         fill ? "gap-4" : "gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         className,
       )}
@@ -317,10 +393,17 @@ export function UnderlineTabs<V extends string>({
           >
             {tab.label}
             {tab.count !== undefined && tab.count > 0 && <span className="figure ml-1.5 text-sm text-ink-soft">{tab.count}</span>}
-            {selected && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-ink" aria-hidden />}
+            {selected && !bar && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-ink" aria-hidden />}
           </button>
         );
       })}
+      {bar && (
+        <span
+          className="pointer-events-none absolute bottom-0 left-0 h-[3px] rounded-full bg-ink transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          style={{ translate: `${bar.left}px 0`, width: bar.width }}
+          aria-hidden
+        />
+      )}
     </div>
   );
 }

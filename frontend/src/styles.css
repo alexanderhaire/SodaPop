@@ -142,6 +142,77 @@
   color-scheme: dark;
 }
 
+/*
+ * How the dark trading screens move: sheets slide in, menus drop, buttons give
+ * a little under a finger, and taps leave no grey flash. Nothing slides or
+ * scales for a reader who asked for less motion.
+ */
+.terminal {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@utility press {
+  transition:
+    transform 120ms ease-out,
+    background-color 120ms ease-out,
+    opacity 120ms ease-out;
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .press:active {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sheet[open] {
+    transition:
+      translate 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 200ms ease-out;
+  }
+  dialog.sheet[open]::backdrop {
+    transition: background-color 240ms ease-out;
+  }
+  @starting-style {
+    dialog.sheet-bottom[open] {
+      translate: 0 100%;
+    }
+    dialog.sheet-left[open] {
+      translate: -100% 0;
+    }
+    dialog.sheet-full[open] {
+      translate: 0 2.5rem;
+      opacity: 0;
+    }
+    dialog.sheet[open]::backdrop {
+      background-color: transparent;
+    }
+  }
+  @media (min-width: 640px) {
+    @starting-style {
+      dialog.sheet-bottom[open],
+      dialog.sheet-full[open] {
+        translate: 0 1.5rem;
+        opacity: 0;
+      }
+    }
+  }
+  .menu-pop {
+    animation: menu-pop 140ms ease-out;
+  }
+}
+
+@keyframes menu-pop {
+  from {
+    opacity: 0;
+    translate: 0 -0.25rem;
+    scale: 0.98;
+  }
+}
+
 /* On the dark trading screens figures are set in the sans, with digits of even width, as exchanges set them. */
 .terminal .figure {
   font-family: var(--font-sans);
