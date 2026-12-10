@@ -259,7 +259,8 @@ export function Ticket({
                   <>
                     <MoneyField
                       className="mt-3"
-                      label={side === "buy" ? "Most you will pay a share" : "Least you will take a share"}
+                      label="Limit price (USD)"
+                      hint={side === "buy" ? "The most you will pay a share." : "The least you will take a share."}
                       value={priceCents}
                       onChange={(next) => choose({ priceCents: next, priceChosen: true })}
                     />
@@ -302,7 +303,7 @@ export function Ticket({
 
                 <NumberField
                   className="mt-3"
-                  label="Shares"
+                  label="Amount (shares)"
                   value={units}
                   onChange={(next) => {
                     setUnits(next);

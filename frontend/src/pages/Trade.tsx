@@ -31,6 +31,11 @@ import { api, ApiError } from "../lib/api.ts";
 import { count, plural, usd2 } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 
+/** A horse's market named like a trading pair: its name in capitals, priced in US dollars. */
+export function marketTicker(slug: string): string {
+  return `${slug.replace(/-/g, "").toUpperCase().slice(0, 14)}-USD`;
+}
+
 /** How often the book and the trades are fetched again while the screen is open. */
 const POLL_MS = 3_000;
 
@@ -144,8 +149,19 @@ function useFlash(value: number | null): { direction: "up" | "down"; key: number
 
 // --- the bar along the top ---------------------------------------------------------------------
 
-function MarketPicker({ slug, horseName, markets }: { slug: string; horseName: string; markets: MarketSummaryDto[] | undefined }) {
+function MarketPicker({
+  slug,
+  horseName,
+  stableName,
+  markets,
+}: {
+  slug: string;
+  horseName: string;
+  stableName: string;
+  markets: MarketSummaryDto[] | undefined;
+}) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -166,6 +182,10 @@ function MarketPicker({ slug, horseName, markets }: { slug: string; horseName: s
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+  const wanted = search.trim().toLowerCase();
+  const shown = (markets ?? []).filter(
+    (entry) => wanted === "" || `${entry.horseName} ${entry.stableName} ${marketTicker(entry.slug)}`.toLowerCase().includes(wanted),
+  );
 
   return (
     <div ref={box} className="relative">
@@ -175,46 +195,78 @@ function MarketPicker({ slug, horseName, markets }: { slug: string; horseName: s
         aria-expanded={open}
         aria-controls="market-list"
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold hover:bg-paper-deep"
+        className="-mx-2 flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 text-left hover:bg-paper-deep"
       >
-        <span className="sr-only">Markets. Now showing</span> {horseName}
-        <ChevronDown className={cx("size-4 text-ink-faint transition-transform", open && "rotate-180")} aria-hidden />
+        <span
+          className="grid size-8 shrink-0 place-items-center rounded-full bg-cherry-soft font-display text-sm font-semibold text-cherry"
+          aria-hidden
+        >
+          {horseName.slice(0, 1)}
+        </span>
+        <span className="min-w-0">
+          <span className="flex items-center gap-1 text-base leading-tight font-semibold">
+            <span className="sr-only">Markets. Now showing </span>
+            {marketTicker(slug)}
+            <ChevronDown className={cx("size-4 text-ink-faint transition-transform", open && "rotate-180")} aria-hidden />
+          </span>
+          <span className="block truncate text-xs text-ink-faint">
+            {horseName} · {stableName}
+          </span>
+        </span>
       </button>
       {open && (
         <div
           id="market-list"
-          className="absolute top-full left-0 z-40 mt-1 w-[22rem] max-w-[calc(100vw-1rem)] rounded-md border border-rule bg-term-panel py-2 shadow-xl"
+          className="absolute top-full left-0 z-40 mt-2 w-[26rem] max-w-[calc(100vw-1rem)] rounded-md border border-rule bg-term-panel shadow-2xl"
         >
-          <p className="px-3 pb-1.5 text-xs font-semibold tracking-wide text-ink-faint uppercase">Horses whose shares trade here</p>
+          <div className="border-b border-term-line p-2">
+            <label htmlFor="market-search" className="sr-only">
+              Search the markets
+            </label>
+            <input
+              id="market-search"
+              type="search"
+              autoFocus
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search horses"
+              className="w-full rounded-md border border-rule bg-term-bg px-3 py-1.5 text-sm placeholder:text-ink-faint focus:border-ink-faint focus:outline-none"
+            />
+          </div>
+          <div className="grid grid-cols-[1fr_6rem_6rem] px-3 pt-2 pb-1 text-[0.7rem] font-semibold text-ink-faint" aria-hidden>
+            <span>Market</span>
+            <span className="text-right">Price</span>
+            <span className="text-right">24h change</span>
+          </div>
           {!markets ? (
             <p className="px-3 py-2 text-sm text-ink-soft">Loading…</p>
-          ) : markets.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-ink-soft">None right now.</p>
+          ) : shown.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-ink-soft">{markets.length === 0 ? "None right now." : "No horse matches."}</p>
           ) : (
-            <ul>
-              {markets.map((entry) => (
+            <ul className="max-h-80 overflow-y-auto pb-1">
+              {shown.map((entry) => (
                 <li key={entry.offeringId}>
                   <Link
                     to={`/horses/${entry.slug}/trade`}
                     aria-current={entry.slug === slug ? "page" : undefined}
                     onClick={() => setOpen(false)}
                     className={cx(
-                      "flex items-center justify-between gap-3 px-3 py-2 hover:bg-paper-deep",
+                      "grid grid-cols-[1fr_6rem_6rem] items-center px-3 py-2 hover:bg-paper-deep",
                       entry.slug === slug && "bg-term-raised",
                     )}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold">{entry.horseName}</span>
+                      <span className="block truncate text-sm font-semibold">{marketTicker(entry.slug)}</span>
                       <span className="block truncate text-xs text-ink-faint">
-                        {entry.stableName}
+                        {entry.horseName}
                         {entry.state === "paused" && " · paused"}
                       </span>
                     </span>
-                    <span className="shrink-0 text-right">
-                      <span className="figure block text-sm">
-                        {entry.stats.lastPriceCents === null ? "–" : usd2(entry.stats.lastPriceCents)}
-                      </span>
-                      <Change stats={entry.stats} className="text-xs" />
+                    <span className="figure text-right text-sm">
+                      {entry.stats.lastPriceCents === null ? "–" : usd2(entry.stats.lastPriceCents)}
+                    </span>
+                    <span className="text-right">
+                      <ChangePercent stats={entry.stats} />
                     </span>
                   </Link>
                 </li>
@@ -227,7 +279,22 @@ function MarketPicker({ slug, horseName, markets }: { slug: string; horseName: s
   );
 }
 
-function TopBar({ children, horseLink }: { children?: ReactNode; horseLink: string | null }) {
+/** The 24-hour change as a percentage alone, as a list of markets shows it. */
+function ChangePercent({ stats }: { stats: MarketStatsDto }) {
+  const change = dayChange(stats);
+  if (!change) return <span className="text-sm text-ink-faint">–</span>;
+  const up = change.cents > 0;
+  const down = change.cents < 0;
+  return (
+    <span className={cx("figure text-sm", up && "text-term-buy-text", down && "text-term-sell-text", !up && !down && "text-ink-soft")}>
+      <span className="sr-only">{up ? "Up " : down ? "Down " : "No change, "}</span>
+      {up ? "+" : down ? "−" : ""}
+      {Math.abs(change.percent).toFixed(2)}%
+    </span>
+  );
+}
+
+function TopBar({ horseLink }: { horseLink: string | null }) {
   const { ready, user } = useSession();
   const location = useLocation();
   const linkClass = "rounded px-2 py-1.5 text-sm font-semibold text-ink-soft hover:bg-paper-deep hover:text-ink";
@@ -240,7 +307,6 @@ function TopBar({ children, horseLink }: { children?: ReactNode; horseLink: stri
         <span className="hidden rounded-full border border-gold/50 px-2 py-0.5 text-[0.7rem] font-semibold text-gold sm:inline">
           Practice market
         </span>
-        {children}
         <nav aria-label="Leave the trading screen" className="ml-auto flex items-center gap-1">
           {horseLink && (
             <Link to={horseLink} className={linkClass}>
@@ -274,40 +340,38 @@ function Figure({ label, children, className }: { label: string; children: React
   );
 }
 
-function MarketHeader({ offering, market }: { offering: OfferingDetailDto; market: MarketDto }) {
+function MarketHeader({ offering, market, picker }: { offering: OfferingDetailDto; market: MarketDto; picker: ReactNode }) {
   const { stats } = market;
   const flash = useFlash(stats.lastPriceCents);
   const change = dayChange(stats);
   return (
-    <div className="flex flex-wrap items-center gap-x-7 gap-y-3 rounded-md bg-term-panel px-3 py-2.5">
-      <div className="min-w-0">
-        <h1 className="font-display text-xl leading-tight font-semibold">{offering.horse.name}</h1>
-        <p className="text-xs text-ink-faint">Shares · {offering.stable.name}</p>
-      </div>
-      <div className="flex items-baseline gap-3">
-        <p
-          key={flash?.key ?? 0}
-          className={cx(
-            "figure -mx-1 rounded px-1 text-2xl font-semibold",
-            flash?.direction === "up" && "flash-up",
-            flash?.direction === "down" && "flash-down",
-            change && change.cents > 0 && "text-term-buy-text",
-            change && change.cents < 0 && "text-term-sell-text",
-          )}
-        >
-          <span className="sr-only">Last price </span>
-          {stats.lastPriceCents === null ? "–" : usd2(stats.lastPriceCents)}
-        </p>
-        <Change stats={stats} className="text-sm" />
-      </div>
-      <dl className="flex flex-wrap gap-x-6 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-term-line bg-term-panel px-4 py-2">
+      <h1 className="sr-only">
+        {offering.horse.name}: shares, priced in US dollars ({marketTicker(offering.horse.slug)})
+      </h1>
+      {picker}
+      <p
+        key={flash?.key ?? 0}
+        className={cx(
+          "figure -mx-1 rounded px-1 text-xl font-semibold",
+          flash?.direction === "up" && "flash-up",
+          flash?.direction === "down" && "flash-down",
+          change && change.cents > 0 && "text-term-buy-text",
+          change && change.cents < 0 && "text-term-sell-text",
+        )}
+      >
+        <span className="sr-only">Last price </span>
+        {stats.lastPriceCents === null ? "–" : usd2(stats.lastPriceCents)}
+      </p>
+      <dl className="flex flex-wrap gap-x-8 gap-y-2">
+        <Figure label="24h change">
+          <Change stats={stats} />
+        </Figure>
+        <Figure label="24h volume">{usd2(stats.volume24hCents)}</Figure>
+        <Figure label="24h shares">{count(stats.volume24hUnits)}</Figure>
         <Figure label="24h high">{stats.high24hCents === null ? "–" : usd2(stats.high24hCents)}</Figure>
         <Figure label="24h low">{stats.low24hCents === null ? "–" : usd2(stats.low24hCents)}</Figure>
-        <Figure label="24h shares traded">
-          {count(stats.volume24hUnits)}
-          {stats.volume24hCents > 0 && <span className="ml-1.5 text-ink-faint">{usd2(stats.volume24hCents)}</span>}
-        </Figure>
-        <Figure label="Book value a share">
+        <Figure label="Book value">
           <span className="text-term-book-text">{market.bookValuePerShareCents === null ? "–" : usd2(market.bookValuePerShareCents)}</span>
         </Figure>
       </dl>
@@ -352,7 +416,7 @@ function ChartPanel({
     document.getElementById(`chart-tab-${next}`)?.focus();
   };
   return (
-    <section aria-label="Charts" className="flex min-h-[26rem] flex-col rounded-md bg-term-panel lg:min-h-0">
+    <section aria-label="Charts" className="flex min-h-[26rem] flex-col bg-term-panel lg:min-h-0">
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-term-line px-3">
         <div role="tablist" aria-label="Chart" className="flex gap-4" onKeyDown={onTabKey}>
           {(
@@ -424,6 +488,56 @@ function ChartPanel({
   );
 }
 
+// --- the order book and the trades -------------------------------------------------------------------
+
+type BookView = "book" | "trades";
+
+function BookPanel({ market, onPrice }: { market: MarketDto; onPrice: (cents: number) => void }) {
+  const [view, setView] = useRemembered<BookView>("book", ["book", "trades"], "book");
+  const tabs = [
+    { value: "book", label: "Order book" },
+    { value: "trades", label: "Trades" },
+  ] as const;
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const next = view === "book" ? "trades" : "book";
+    setView(next);
+    document.getElementById(`book-tab-${next}`)?.focus();
+  };
+  return (
+    <div className="flex min-h-64 flex-col bg-term-panel lg:min-h-0">
+      <div role="tablist" aria-label="Order book and trades" className="flex gap-4 border-b border-term-line px-3" onKeyDown={onTabKey}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.value}
+            id={`book-tab-${tab.value}`}
+            type="button"
+            role="tab"
+            aria-selected={view === tab.value}
+            aria-controls="book-panel"
+            tabIndex={view === tab.value ? 0 : -1}
+            onClick={() => setView(tab.value)}
+            className={cx(
+              "-mb-px cursor-pointer border-b-2 py-2 text-sm font-semibold",
+              view === tab.value ? "border-ink text-ink" : "border-transparent text-ink-faint hover:text-ink",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <div id="book-panel" role="tabpanel" aria-labelledby={`book-tab-${view}`} className="flex min-h-0 flex-1 flex-col">
+        {view === "book" ? (
+          <OrderBook market={market} onPrice={onPrice} titled={false} />
+        ) : (
+          <TradeFeed trades={market.trades} titled={false} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 // --- the page -----------------------------------------------------------------------------------------
 
 export function Trade() {
@@ -483,11 +597,11 @@ export function Trade() {
   const fills = useFillNotes(trading?.viewer.signedIn ? trading.viewer.orders : undefined);
 
   const last = trading?.stats.lastPriceCents ?? null;
-  useTitle(offering ? `${last === null ? "" : `${usd2(last)} `}${offering.horse.name} · Trade` : "Trade");
+  useTitle(offering ? `${last === null ? "" : `${usd2(last)} `}${marketTicker(offering.horse.slug)} · ${offering.horse.name}` : "Trade");
 
   const horseLink = `/horses/${slug}${inviteQuery ? `?${inviteQuery}` : ""}`;
 
-  const shell = (content: ReactNode, picker?: ReactNode) => (
+  const shell = (content: ReactNode) => (
     <div className="terminal flex min-h-dvh flex-col bg-term-bg">
       <a
         href="#trade-main"
@@ -495,8 +609,8 @@ export function Trade() {
       >
         Skip to the market
       </a>
-      <TopBar horseLink={horseLink}>{picker}</TopBar>
-      <main id="trade-main" className="mx-auto w-full max-w-[120rem] flex-1 p-2 pb-20 lg:pb-2">
+      <TopBar horseLink={horseLink} />
+      <main id="trade-main" className="w-full flex-1 pb-16 lg:pb-0">
         {content}
       </main>
     </div>
@@ -512,7 +626,7 @@ export function Trade() {
   if (!offering) {
     const missing = offeringQuery.error instanceof ApiError && offeringQuery.error.status === 404;
     return shell(
-      <div className="mx-auto max-w-xl py-16 text-center">
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
         <h1 className="font-display text-2xl font-semibold">
           {missing ? "That horse could not be found" : "The market could not be loaded"}
         </h1>
@@ -525,7 +639,7 @@ export function Trade() {
   }
   if (!trading) {
     return shell(
-      <div className="mx-auto max-w-xl py-16 text-center">
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
         <h1 className="font-display text-2xl font-semibold">{offering.horse.name}&rsquo;s shares do not trade here</h1>
         <p className="mt-3 text-ink-soft">
           {market?.offReason ??
@@ -548,10 +662,14 @@ export function Trade() {
 
   return shell(
     <>
-      <MarketHeader offering={offering} market={trading} />
+      <MarketHeader
+        offering={offering}
+        market={trading}
+        picker={<MarketPicker slug={slug} horseName={offering.horse.name} stableName={offering.stable.name} markets={marketsQuery.data} />}
+      />
 
       {trading.state === "paused" && trading.pause && (
-        <Notice tone="warning" className="mt-2" title={trading.pause.kind === "race_day" ? "Paused for race day" : "Trading is paused"}>
+        <Notice tone="warning" className="m-2" title={trading.pause.kind === "race_day" ? "Paused for race day" : "Trading is paused"}>
           <p>{trading.pause.note}</p>
           <p className="mt-1">
             Orders can still be placed and cancelled. When trading reopens, every order that can trade does, at one price.
@@ -559,28 +677,21 @@ export function Trade() {
         </Notice>
       )}
       {trading.insiderWindowClosed && trading.state !== "paused" && (
-        <Notice tone="info" className="mt-2" title="People who work with the horse cannot trade for now">
+        <Notice tone="info" className="m-2" title="People who work with the horse cannot trade for now">
           The owners chose a race at {trading.insiderWindowClosed.track}. Until the result is posted, the stable, its staff, the trainer,
           the vet and the riders may not buy or sell.
         </Notice>
       )}
 
-      <div className="mt-2 grid grid-cols-1 gap-2 lg:h-[max(38rem,calc(100dvh-9.5rem))] lg:grid-cols-[minmax(0,1fr)_18rem_20rem] xl:grid-cols-[minmax(0,1fr)_19rem_21rem]">
+      <div className="grid grid-cols-1 gap-px border-b border-term-line bg-term-line lg:h-[max(38rem,calc(100dvh-7.25rem))] lg:grid-cols-[minmax(0,1fr)_19rem_21rem] xl:grid-cols-[minmax(0,1fr)_20rem_22rem]">
         <ChartPanel offering={offering} market={trading} candles={candlesQuery.data} interval={interval} onInterval={setCandleInterval} />
-        <div className="flex min-h-0 flex-col gap-2">
-          <div className="rounded-md bg-term-panel pb-2">
-            <OrderBook market={trading} onPrice={(cents) => updateTicket({ priceCents: cents, priceChosen: true, type: "limit" })} />
-          </div>
-          <div className="flex min-h-64 flex-1 flex-col rounded-md bg-term-panel lg:min-h-0">
-            <TradeFeed trades={trading.trades} />
-          </div>
-        </div>
-        <div id="ticket" className="relative scroll-mt-2 rounded-md bg-term-panel lg:min-h-0 lg:overflow-y-auto">
+        <BookPanel market={trading} onPrice={(cents) => updateTicket({ priceCents: cents, priceChosen: true, type: "limit" })} />
+        <div id="ticket" className="relative scroll-mt-2 bg-term-panel lg:min-h-0 lg:overflow-y-auto">
           <Ticket key={offering.id} offering={offering} market={trading} state={ticket} onState={updateTicket} />
         </div>
       </div>
 
-      <div className="mt-2 rounded-md bg-term-panel">
+      <div className="bg-term-panel">
         <MyOrders market={trading} horseName={offering.horse.name} />
       </div>
 
@@ -624,6 +735,5 @@ export function Trade() {
         </button>
       </div>
     </>,
-    <MarketPicker slug={slug} horseName={offering.horse.name} markets={marketsQuery.data} />,
   );
 }

@@ -34,10 +34,10 @@
   /* The trading screen is dark. Buy, sell and book value marks were checked
      together for colour blindness (every pair) and contrast on the panel
      colour; the -text shades are lighter, for figures written in text. */
-  --color-term-bg: #100f0c;
-  --color-term-panel: #171511;
-  --color-term-raised: #1f1c18;
-  --color-term-line: #2b2722;
+  --color-term-bg: #0a0b0d;
+  --color-term-panel: #141519;
+  --color-term-raised: #1e2026;
+  --color-term-line: #26282e;
   --color-term-buy: #2bb5a0;
   --color-term-buy-text: #5fd0bb;
   --color-term-sell: #c94a52;
@@ -122,14 +122,14 @@
  * to read as text.
  */
 .terminal {
-  --color-paper: #100f0c;
-  --color-paper-deep: #26221d;
-  --color-card: #171511;
-  --color-ink: #f3ede2;
-  --color-ink-soft: #c4bbab;
-  --color-ink-faint: #9a917f;
-  --color-rule: #3a352d;
-  --color-rule-soft: #2b2722;
+  --color-paper: #0a0b0d;
+  --color-paper-deep: #24262c;
+  --color-card: #141519;
+  --color-ink: #f5f7fa;
+  --color-ink-soft: #b1b7c1;
+  --color-ink-faint: #8a919e;
+  --color-rule: #32353d;
+  --color-rule-soft: #26282e;
   --color-turf: #2bb5a0;
   --color-turf-deep: #5fd0bb;
   --color-turf-soft: #12302a;
@@ -144,7 +144,7 @@
 
 @layer base {
   html.terminal-page {
-    background-color: #100f0c;
+    background-color: #0a0b0d;
     color-scheme: dark;
   }
   html.terminal-page body {

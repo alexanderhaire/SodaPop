@@ -155,13 +155,16 @@ No money moves: a trade moves sample shares between sample accounts. On a site
 without sample data the market stays off.
 
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
-laid out like an exchange's advanced view: the last price, its change over 24
-hours and the 24 hours' high, low and shares traded; a candle chart by the
-hour, four hours, day or week, with the shares traded under it and the value on
-the books across it; the depth of the book; the order book and the latest
-trades; an order box for limit and market orders that shows what an order would
-trade now; and the member's open and finished orders. It refreshes itself every
-few seconds. Rising candles are hollow and falling ones filled, so colour is
+laid out like an exchange's advanced view, with each horse's market named like
+a trading pair (Soda Pop's is SODAPOP-USD): a pair selector with search, the
+last price, its change over 24 hours and the 24 hours' volume, high and low; a
+candle chart by the hour, four hours, day or week, with the shares traded under
+it and the value on the books across it, and the depth of the book; the order
+book and the latest trades, side by side as tabs; an order box for limit and
+market orders that shows what an order would trade now; and the member's open
+orders (with Cancel all), order history and shares. It refreshes itself every
+few seconds, says when a waiting order trades, and remembers the chart's
+settings. Rising candles are hollow and falling ones filled, so colour is
 never the only cue, and a table, the arrow keys and descriptions for screen
 readers give every figure. Its figures come from the web app's own API
 (`/api/markets`, and `market` and `market/candles` under each horse), which is

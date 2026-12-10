@@ -12,7 +12,7 @@ import { useSave } from "../../lib/session.tsx";
 import { withNext } from "../member/next.ts";
 import { cx, ErrorNotice } from "../ui.tsx";
 
-type Tab = "open" | "done";
+type Tab = "open" | "done" | "shares";
 
 function placedAt(iso: string): string {
   return new Date(iso).toLocaleString("en-US", {
@@ -50,13 +50,15 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
   const rows = tab === "open" ? open : done;
   const tabs: { value: Tab; label: string; count?: number }[] = [
     { value: "open", label: "Open orders", count: open.length },
-    { value: "done", label: "Finished orders" },
+    { value: "done", label: "Order history" },
+    { value: "shares", label: "Shares" },
   ];
 
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
-    const next = tab === "open" ? "done" : "open";
+    const order: Tab[] = ["open", "done", "shares"];
+    const next = order[(order.indexOf(tab) + (event.key === "ArrowRight" ? 1 : 2)) % 3]!;
     setTab(next);
     document.getElementById(`orders-tab-${next}`)?.focus();
   };
@@ -67,7 +69,7 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
   const num = `${td} figure text-right whitespace-nowrap`;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div>
       <section aria-labelledby="orders-heading" className="min-w-0">
         <div className="flex flex-wrap items-end justify-between gap-x-4 border-b border-term-line px-3">
           <h2 id="orders-heading" className="sr-only">
@@ -139,16 +141,33 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
               <Link to={withNext("/login", location.pathname + location.search)} className="font-semibold text-turf hover:underline">
                 Sign in
               </Link>{" "}
-              to see your orders.
+              to see your {tab === "shares" ? "shares" : "orders"}.
             </p>
+          ) : tab === "shares" ? (
+            <dl className="grid grid-cols-2 gap-x-8 gap-y-3 px-3 py-3 text-[0.8rem] sm:grid-cols-3 lg:grid-cols-5">
+              {[
+                ["Owned", count(viewer.unitsOwned)],
+                ["Offered for sale", count(viewer.unitsOffered)],
+                ["Bidding for", count(viewer.unitsBid)],
+                ["At the last price", last === null ? "–" : usd2(viewer.unitsOwned * last)],
+                ["At book value", market.bookValuePerShareCents === null ? "–" : usd2(viewer.unitsOwned * market.bookValuePerShareCents)],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-ink-faint">{label}</dt>
+                  <dd className="figure mt-0.5">{value}</dd>
+                </div>
+              ))}
+            </dl>
           ) : rows.length === 0 ? (
-            <p className="px-3 py-4 text-sm text-ink-soft">{tab === "open" ? "No orders waiting." : "No finished orders yet."}</p>
+            <p className="px-3 py-4 text-sm text-ink-soft">
+              {tab === "open" ? "No orders waiting." : "No orders traded or cancelled yet."}
+            </p>
           ) : (
             <div
               className="relative overflow-x-auto"
               tabIndex={0}
               role="region"
-              aria-label={tab === "open" ? "Open orders" : "Finished orders"}
+              aria-label={tab === "open" ? "Open orders" : "Order history"}
             >
               <table className="w-full min-w-[44rem] border-collapse">
                 <thead>
@@ -223,30 +242,6 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
             </div>
           )}
         </div>
-      </section>
-
-      <section aria-labelledby="position-heading" className="border-t border-term-line px-3 py-2 lg:border-t-0 lg:border-l">
-        <h2 id="position-heading" className="font-sans text-sm font-semibold tracking-normal">
-          Your shares in {horseName}
-        </h2>
-        {viewer.signedIn ? (
-          <dl className="mt-2 space-y-1 text-[0.8rem]">
-            {[
-              ["Owned", count(viewer.unitsOwned)],
-              ["Offered for sale", count(viewer.unitsOffered)],
-              ["Bidding for", count(viewer.unitsBid)],
-              ["At the last price", last === null ? "–" : usd2(viewer.unitsOwned * last)],
-              ["At book value", market.bookValuePerShareCents === null ? "–" : usd2(viewer.unitsOwned * market.bookValuePerShareCents)],
-            ].map(([label, value]) => (
-              <div key={label} className="flex items-baseline justify-between gap-3">
-                <dt className="text-ink-soft">{label}</dt>
-                <dd className="figure">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <p className="mt-2 text-sm text-ink-soft">Sign in to see the shares you hold.</p>
-        )}
       </section>
     </div>
   );

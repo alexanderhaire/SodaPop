@@ -400,8 +400,10 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
     waited lower in the book, which traded with the better bid; and trying to
     sell twenty, which the order box warned would reach the member's own bid
     and the server refused, naming the eleven shares that could be sold; a
-    horse whose shares do not trade; and the links from a horse's page and the
-    portfolio;
+    horse whose shares do not trade; the links from a horse's page and the
+    portfolio; a waiting bid that another sample member sold into, which
+    raised a notice on the screen within one refresh; Cancel all with its
+    confirm step; and the chart's span kept across a reload;
   - connecting an assistant, on 10 December: the account page's keys and
     connected apps, a key made and shown once with the command for Claude
     Code, and the approval page on a desktop and on a phone.

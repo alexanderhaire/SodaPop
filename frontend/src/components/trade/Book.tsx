@@ -12,9 +12,16 @@ import { cx } from "../ui.tsx";
 const dollars = (cents: number) => (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Levels shown on each side of the ladder. */
-const LEVELS = 9;
+const LEVELS = 11;
 
-function PanelTitle({ id, children, aside }: { id: string; children: string; aside?: ReactNode }) {
+function PanelTitle({ id, children, aside, hidden }: { id: string; children: string; aside?: ReactNode; hidden?: boolean }) {
+  // Inside tabs, the tab names the panel and the heading is for screen readers.
+  if (hidden)
+    return (
+      <h2 id={id} className="sr-only">
+        {children}
+      </h2>
+    );
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-term-line px-3 py-2">
       <h2 id={id} className="font-sans text-sm font-semibold tracking-normal">
@@ -25,7 +32,7 @@ function PanelTitle({ id, children, aside }: { id: string; children: string; asi
   );
 }
 
-export function OrderBook({ market, onPrice }: { market: MarketDto; onPrice: (cents: number) => void }) {
+export function OrderBook({ market, onPrice, titled = true }: { market: MarketDto; onPrice: (cents: number) => void; titled?: boolean }) {
   const asks = market.asks.slice(0, LEVELS);
   const bids = market.bids.slice(0, LEVELS);
   const most = Math.max(...asks.map((level) => level.units), ...bids.map((level) => level.units), 1);
@@ -53,12 +60,13 @@ export function OrderBook({ market, onPrice }: { market: MarketDto; onPrice: (ce
         className="group"
         style={{ backgroundImage: `linear-gradient(to left, ${tint} ${share}%, transparent ${share}%)` }}
       >
-        <td className="py-0 pr-2 pl-3">
+        <td className="figure py-0 pr-2 pl-3 text-left text-[0.8rem]">{count(level.units)}</td>
+        <td className="px-2 py-0 text-right">
           <button
             type="button"
             onClick={() => onPrice(level.priceCents)}
             className={cx(
-              "figure -mx-1 cursor-pointer rounded px-1 py-[3px] text-left text-[0.8rem] font-medium hover:bg-paper-deep",
+              "figure -mx-1 cursor-pointer rounded px-1 py-[3px] text-right text-[0.8rem] font-medium hover:bg-paper-deep",
               side === "buy" ? "text-term-buy-text" : "text-term-sell-text",
             )}
             aria-label={`${usd2(level.priceCents)}, ${count(level.units)} shares ${side === "buy" ? "wanted" : "offered"}. Use this price for your order.`}
@@ -66,7 +74,6 @@ export function OrderBook({ market, onPrice }: { market: MarketDto; onPrice: (ce
             {dollars(level.priceCents)}
           </button>
         </td>
-        <td className="figure px-2 py-0 text-right text-[0.8rem]">{count(level.units)}</td>
         <td className="figure py-0 pr-3 pl-2 text-right text-[0.8rem] text-ink-soft">
           {yours > 0 ? count(yours) : <span aria-hidden>–</span>}
         </td>
@@ -76,20 +83,20 @@ export function OrderBook({ market, onPrice }: { market: MarketDto; onPrice: (ce
 
   return (
     <section aria-labelledby="book-heading" className="flex min-h-0 flex-col">
-      <PanelTitle id="book-heading" aside={<span className="text-xs text-ink-faint">Pick a price for your order</span>}>
+      <PanelTitle id="book-heading" hidden={!titled} aside={<span className="text-xs text-ink-faint">Pick a price for your order</span>}>
         Order book
       </PanelTitle>
       <table className="w-full border-collapse">
         <thead>
-          <tr className="text-[0.7rem] font-semibold tracking-wide text-ink-faint uppercase">
+          <tr className="text-[0.7rem] font-semibold text-ink-faint">
             <th scope="col" className="py-1.5 pr-2 pl-3 text-left font-semibold">
-              Price ($)
+              Market size
             </th>
             <th scope="col" className="px-2 py-1.5 text-right font-semibold">
-              Shares
+              Price (USD)
             </th>
             <th scope="col" className="py-1.5 pr-3 pl-2 text-right font-semibold">
-              Yours
+              My size
             </th>
           </tr>
         </thead>
@@ -185,7 +192,7 @@ function insiderNote(trade: MarketTradeDto): string | null {
   return notes.length > 0 ? notes.join(", ") : null;
 }
 
-export function TradeFeed({ trades }: { trades: readonly MarketTradeDto[] }) {
+export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTradeDto[]; titled?: boolean }) {
   // Trades that arrive while the screen is open glow once.
   const known = useRef<Set<string> | null>(null);
   const isNew = (id: string) => known.current !== null && !known.current.has(id);
@@ -196,7 +203,9 @@ export function TradeFeed({ trades }: { trades: readonly MarketTradeDto[] }) {
 
   return (
     <section aria-labelledby="trades-heading" className="flex min-h-0 flex-1 flex-col">
-      <PanelTitle id="trades-heading">Latest trades</PanelTitle>
+      <PanelTitle id="trades-heading" hidden={!titled}>
+        Latest trades
+      </PanelTitle>
       {shown.length === 0 ? (
         <p className="px-3 py-3 text-sm text-ink-soft">No trades yet.</p>
       ) : (
@@ -208,12 +217,12 @@ export function TradeFeed({ trades }: { trades: readonly MarketTradeDto[] }) {
         >
           <table className="w-full border-collapse">
             <thead className="sticky top-0 bg-card">
-              <tr className="text-[0.7rem] font-semibold tracking-wide text-ink-faint uppercase">
+              <tr className="text-[0.7rem] font-semibold text-ink-faint">
                 <th scope="col" className="py-1.5 pr-2 pl-3 text-left font-semibold">
-                  Price ($)
+                  Price (USD)
                 </th>
                 <th scope="col" className="px-2 py-1.5 text-right font-semibold">
-                  Shares
+                  Trade size
                 </th>
                 <th scope="col" className="py-1.5 pr-3 pl-2 text-right font-semibold">
                   Time
