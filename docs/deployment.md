@@ -135,20 +135,31 @@ docker run -d --name sodapop -p 4000:4000 \
 
 ## Railway
 
-There is an existing Railway project for SodaPop. This is what it looked like on
-9 December 2026, read from Railway without changing anything:
+There is an existing Railway project for SodaPop. Its one service has a public
+address that sends traffic to port 8080. On 10 December 2026 the rebuilt
+SodaPop went up there as a demonstration site, following the steps below except
+where noted:
 
-- One service, deploying from the `main` branch, with a public address that
-  sends traffic to port 8080.
-- The last deployment, in September 2025, failed.
-- No database.
-- Variables left over from the first version of the project.
+- A PostgreSQL database was added, and the service's `DATABASE_URL` points at
+  it.
+- A volume holds uploads at `/app/data`.
+- `PORT` is `8080`. `SEED_DEMO` is `true` and `DEMO_PASSWORD` is set, so the
+  site shows the sample horses under a "Sample data" banner, and there is no
+  administrator account of its own. Anyone given that password can sign in to
+  every sample account, the sample administrator included, and see anyone who
+  registers on the demonstration site.
+- The health check path is `/healthz`.
+- The service was pointed at the working branch, `claude/blissful-shannon-e8unvd`,
+  so the demonstration could go up before the merge. Once the work is merged,
+  point it back at `main` in the service's settings, under Source.
+- Step 4 has not been done: the old variables are still on the service. Revoke
+  those credentials at their providers first, then delete the variables.
 
-The new code has not been deployed there. To deploy it:
+To set it up from the start, or to turn it into the real site later:
 
-1. **Decide when `main` changes.** Railway deploys whatever is on `main`. The
-   work is on its own branch until you merge it, so nothing goes live by
-   accident.
+1. **Decide when `main` changes.** Railway deploys whatever is on the branch
+   the service follows, normally `main`. Work stays on its own branch until you
+   merge it, so nothing goes live by accident.
 2. **Add a database.** In the project, choose New, then Database, then
    PostgreSQL. On the SodaPop service, add a variable `DATABASE_URL` with the
    value `${{Postgres.DATABASE_URL}}`, which points at the new database over
@@ -172,6 +183,9 @@ The new code has not been deployed there. To deploy it:
      (Or change the address's target port instead. They only need to agree.)
    - Leave `SEED_DEMO` unset for the real site. For a demonstration site with
      the sample horses, set `SEED_DEMO=true` and a `DEMO_PASSWORD`.
+   - To turn the demonstration site into the real one, give it an empty
+     database and an empty volume. The sample records stay in the database
+     they were loaded into, and turning `SEED_DEMO` off does not remove them.
 6. **Set the health check.** In the service's settings, set the health check
    path to `/healthz`. Railway then waits for the new version to answer before
    it switches traffic over.
@@ -252,8 +266,9 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
   10 December. The 82 API tests written before the licence helper also passed
   against Postgres 16; the tests added since (licences, the news board, race
   votes, the fixes from the code review and shares in a stable) have run only
-  on the in-memory database so far. The same goes for the database migration
-  that adds shares in a stable: it has not yet run on Postgres.
+  on the in-memory database so far. Every database migration, the one for
+  shares in a stable included, has also run on PostgreSQL 18 on Railway
+  (below).
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - The Docker image, on 9 December, before shares in a stable were added: it
@@ -262,6 +277,13 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
   root, fails with a clear message when it cannot write to its volume, and
   shuts down cleanly. The password reset and sample data commands were run
   inside it.
+- The demonstration site on Railway, on 10 December, with shares in a stable:
+  the image built and started there, brought Railway's PostgreSQL 18 database
+  up to date and loaded the sample data. Its health check, home page, a page
+  opened directly by its address, the public list, the data API, signing in
+  (with a secure, HTTP-only cookie) and a member's portfolio all answered as
+  they should, and a wrong password was turned away. The home page and the
+  horses page showed no script errors.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
@@ -319,8 +341,10 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
 
 Not tested:
 
-- A deployment to Railway. Nothing was deployed or changed there. The steps
-  above follow Railway's documentation as it stood on 9 December 2026.
+- The real site on Railway, with an administrator account and without sample
+  data. The demonstration site is the only deployment so far.
+- The stable office, the review desk and the member pages on the deployed
+  site. They were clicked through only on a local copy (above).
 - Real payments, identity checks and email. None are connected.
 - Load. The server has rate limits and should be comfortable with a pilot's
   worth of traffic, but nobody has measured it.
