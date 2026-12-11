@@ -230,7 +230,7 @@ function OwnersBand() {
     <section className="bg-turf text-card">
       <div className="mx-auto grid max-w-6xl items-center gap-8 px-5 py-14 md:grid-cols-[1.3fr_auto]">
         <div>
-          <p className="eyebrow text-card/70">For stables and owners</p>
+          <p className="eyebrow text-card/85">For stables and owners</p>
           <h2 className="mt-2 text-3xl leading-tight font-semibold sm:text-4xl">Bring partners into your horse without the spreadsheet.</h2>
           <p className="mt-3 max-w-2xl text-lg leading-relaxed text-card/85">
             Set your terms, keep the share you want, and let SodaPop keep the list of owners, divide every purse and bill, and show

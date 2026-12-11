@@ -224,7 +224,14 @@ answers say `Cache-Control: no-store`, and nothing in front should keep them.
 It allows each key 1,200 requests in 15 minutes, wherever they come from. Its
 orders go to the practice market, which runs only while the database holds
 sample data (`PRACTICE_MARKET`, above): no money moves and no real shares
-change hands, and on the real site every order is refused.
+change hands, and on the real site every order is refused. The web app has
+pages of its own at `/trade` and under `/horses/`, so a rule in front of the
+server that treats the API differently should match `/trade/v1/` and not
+`/trade` alone.
+
+The site describes all of this to its visitors: the guide at `/developers`
+lists every call and tool, and a member's account settings, under API and
+assistants, give each address beside their keys.
 
 ## Docker
 
@@ -432,9 +439,9 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (474 tests, and one more that runs only on Postgres)
+- The full test suite (520 tests, and one more that runs only on Postgres)
   against the in-memory database, on 11 December, and the server's tests
-  against Postgres 16 the same day: 254 of them, that one included. The 13
+  against Postgres 16 the same day: 298 of them, that one included. The 13
   that follow the sample members over simulated hours and days always use the
   in-memory database, whose clock they move. Every database migration has also
   run on PostgreSQL 18 on Railway, the last two on 11 December (below).
@@ -557,6 +564,75 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   at 1,440 and 390 pixels wide with no script errors, no failed requests and
   none wider than the screen. These checks signed in to nothing and placed no
   order.
+- The trading API, the market data addresses and both MCP servers, on a
+  running local server with the sample data, on 11 December, by scripts that
+  signed in as the sample member, made one key that may trade and one that may
+  only read, and revoked both at the end. Every call the guide at
+  `/developers` lists answered as the guide says, and where the first run
+  showed the guide wrong, the guide was corrected. The trading API turned away
+  a request with no key and one with a made-up key, and told the read-only key
+  that it may not trade. With the other key it placed a limit order below the
+  best bid, which waited and came first among the member's waiting orders,
+  cancelled it, and refused to cancel it a second time. It refused to sell
+  more shares than the member owns, saying how many they own; named the
+  missing fields of an order sent without a price; and answered an address it
+  does not have, a method it does not take and a body that is not JSON in
+  JSON, each with its status. A limit buy at one cent was accepted and
+  waited: only a market order is refused for its price. The market data
+  addresses gave the list of markets, one market with its book and trades,
+  and its candles by the day and by the hour, and refused a span they do not
+  have, a horse that does not exist and a POST. The public MCP server listed
+  its six tools, read the markets and one market, and had no tool that places
+  an order. The member's server turned away a request without a key and named
+  the way to sign in, listed nine tools for the read-only key and eleven for
+  the other, placed an order that waited, recorded as an assistant's,
+  cancelled it, and turned a revoked key away. On the built web app's own
+  server `/trade` and `/markets` opened the web app and `/trade/v1` answered
+  as the API. Every order the scripts placed was cancelled.
+- The site as an exchange first, on a local copy with the sample data, on 11
+  December, in Chromium. As a member at 1,440 pixels wide: the front page
+  (its leading market, its chart and its table of markets), the trading
+  screen, the list of horses, a horse's page with its market first, My
+  shares, Order history, the account settings and the guide; the front page
+  and the trading screen again at 1,280 pixels, and those two with a horse's
+  page, Order history and the account settings at 1,024. On a phone 390
+  pixels wide: 16 public pages signed out, eight pages as a member with the
+  menu opened on two of them, four pages of the stable office as a stable and
+  the review desk as staff; then five pages at 768 pixels and four at 360.
+  The stable office and the review desk were also opened at 1,440. No page
+  showed a script error or was wider than its screen. Signing in through the
+  form, a member landed on the markets, a stable on its office and staff on
+  the review desk; `/markets` and `/trade` led where the README says; and
+  `/account#programs` opened the settings' part for programs, through sign-in
+  for a visitor. A member made a key there, was shown it once, and revoked
+  it. On a copy started with `PRACTICE_MARKET=off` the menu had no Markets or
+  Trade, the front page was the introduction, and `/orders` led to the
+  member's shares. The strip of prices under the header was seen only with a
+  second market made up in the browser, since the sample data has one. A
+  statement, the page on a purse's split and a horse's page were also looked
+  at as they would print: dark ink on white, with the charts in their colours
+  for paper.
+- The automated accessibility check (axe, with its WCAG 2.0, 2.1 and 2.2 A
+  and AA rules) on those pages, the same day, at 1,440 pixels wide and, for
+  most of them, at 390 as well: 15 public pages signed out; as a member, the
+  front page, My shares, the statements for a horse and for a stable, each
+  part of the account settings, Order history, the list of horses, a horse's
+  page, the trading screen and the guide, with a new key on show and with the
+  box that asks before a key is revoked; as a stable, the office, its listing
+  form, and a horse's and a stable's pages with every tab opened in turn; and
+  the review desk with every tab. The first run found three faults, all since
+  fixed. The percentages written on the bar that divides a purse were too
+  faint against three of its colours (white on them measured 3.0, 3.4 and 2.8
+  to 1), so each slice's figure now takes the ink that reads on it, 4.5 to 1
+  or better on the screen and on paper. One small heading on the page for
+  stables and owners measured 4.2 to 1 against its band, and now measures
+  5.7. Four links on the licences page were closer together than a finger
+  needs. After the fixes all 149 runs passed. What the check could not judge
+  for itself was worked out by hand: the figures along the charts' axes
+  measure 5.1 to 1 or better against each of the three dark surfaces. The
+  purse bar's colours were run through the palette check for people who see
+  colours differently, the screen's set against both dark surfaces and
+  paper's set against white, and passed.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
@@ -668,10 +744,17 @@ Not tested:
 
 - The real site on Railway, with an administrator account and without sample
   data. The demonstration site is the only deployment so far.
-- The trading API, the data API's market addresses and the assistants'
-  `list_markets` and public `get_market` tools, on a running server or on the
-  deployed site. They have been run only in the automated tests, against the
-  embedded database.
+- The site as an exchange first, the trading API, the data API's market
+  addresses and the assistants' `list_markets` and public `get_market` tools,
+  on the deployed site. All of it was tried on a local copy (above); the
+  demonstration site still runs the version before it.
+- A program that sends the same order twice. The trading API has no way to
+  tell a repeat from a second order, so a call that timed out and was sent
+  again can place two; the guide tells a program to read the member's orders
+  first.
+- The strip of prices and the front page's table with more than one real
+  market. The sample data has one market, so the strip was seen only with a
+  second one made up in the browser.
 - Working through the stable office, the review desk and the member pages on
   the deployed site. There they were only opened (above); they were clicked
   through on a local copy.

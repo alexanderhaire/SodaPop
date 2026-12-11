@@ -39,11 +39,19 @@
      contrast, and the slices keep a gap and a written figure because two
      that are not neighbours can touch when the ones between them are nil. */
   --color-slice-owners: #00b894;
-  --color-slice-jockey: #257de0;
+  --color-slice-jockey: #2274d0;
   --color-slice-trainer: #f2a600;
   --color-slice-barn: #ee7fac;
   --color-slice-track: #6a4ce2;
   --color-slice-manager: #ec4647;
+  /* The figure written on each slice: white or ink, whichever reads at
+     4.5:1 or better on that colour. */
+  --color-on-slice-owners: #1d1b18;
+  --color-on-slice-jockey: #ffffff;
+  --color-on-slice-trainer: #1d1b18;
+  --color-on-slice-barn: #1d1b18;
+  --color-on-slice-track: #ffffff;
+  --color-on-slice-manager: #1d1b18;
 
   /* The trading screen is dark. Buy, sell and book value marks were checked
      together for colour blindness (every pair) and contrast on the panel
@@ -163,6 +171,14 @@
   --color-slice-barn: #e24d8b;
   --color-slice-track: #9887ef;
   --color-slice-manager: #eb6263;
+  /* On these six a dark figure reads at 5.3:1 or better, and a white one at
+     3.7:1 at most, so every figure on the bar is dark. */
+  --color-on-slice-owners: #0a0b0d;
+  --color-on-slice-jockey: #0a0b0d;
+  --color-on-slice-trainer: #0a0b0d;
+  --color-on-slice-barn: #0a0b0d;
+  --color-on-slice-track: #0a0b0d;
+  --color-on-slice-manager: #0a0b0d;
   /* Headings are set in the sans, as an exchange sets them. */
   --font-display: var(--font-sans);
   color: var(--color-ink);
@@ -191,11 +207,17 @@
     --color-chart-value: #17754e;
     --color-chart-trade: #b7810f;
     --color-slice-owners: #00b894;
-    --color-slice-jockey: #257de0;
+    --color-slice-jockey: #2274d0;
     --color-slice-trainer: #f2a600;
     --color-slice-barn: #ee7fac;
     --color-slice-track: #6a4ce2;
     --color-slice-manager: #ec4647;
+    --color-on-slice-owners: #1d1b18;
+    --color-on-slice-jockey: #ffffff;
+    --color-on-slice-trainer: #1d1b18;
+    --color-on-slice-barn: #1d1b18;
+    --color-on-slice-track: #ffffff;
+    --color-on-slice-manager: #1d1b18;
     color-scheme: light;
   }
   html.terminal-page {

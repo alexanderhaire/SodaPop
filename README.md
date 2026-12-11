@@ -208,12 +208,39 @@ not stop them: their waiting offers can still be bought as fast as they are
 placed. They make no more than 1,500 trades a day, and `SAMPLE_TRADERS=off`
 stops them.
 
+**Where shares trade, the site opens on the markets.** The front page leads
+with the busiest market: its last price, the change over 24 hours, the best
+bid and ask, the 24 hours' high, low and volume, the value on the books, its
+chart, and Buy and Sell. Under it is every market, busiest first. On a screen
+at least 1,024 pixels wide that is a table with each market's last price, its
+change, its volume, the best bid and ask and a line through its last 30 daily
+closes (the 24 hours' low and high and the value on the books join it from
+1,280 pixels); on a narrower one it is the list with search and a watchlist of
+the horses starred. Then come the horses whose shares a stable is selling for
+the first time, and the way in for programs and assistants. Markets and Trade
+are first in the menu, and Trade opens the market last looked at. Once two
+markets trade, a strip of their prices runs under the header of the site's
+pages. The trading screen and Order history have their own list of markets and
+do without it, and so do the sign-in pages, the stable office and the review
+desk. A racing horse's page opens with its market, the same price, figures,
+chart and Buy and Sell, ahead of its portrait and breeding, and the list of
+horses shows each racing horse's price and change. On a site without sample
+data none of this shows: the menu has no Markets or Trade, the front page is
+the introduction to shared ownership, and `/orders` leads to the member's
+shares.
+
+**Every page has one dark look,** the trading screen's. A printed page, such
+as a statement, is dark ink on white. The bar that divides a purse and the
+chart of a share's value each have one set of colours for the screen and one
+for paper.
+
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
 with each horse's market named like a trading pair (Soda Pop's is
 SODAPOP-USD). On a screen at least 1,024 pixels wide, such as a desktop's, it
-shows a bar with links to the markets, the horse's page and the member's
-shares and orders; a market selector with search; the last price, its change
-over 24 hours, the 24 hours' volume, high and low, and the value on the books;
+shows a bar with the site's menu (Markets, Trade, Horses, News and API), the
+horse's page and the member's shares and orders; a market selector with
+search; the last price, its change over 24 hours, the 24 hours' volume, high
+and low, and the value on the books;
 a chart; the order book and the recent trades, as two tabs; an order box for
 limit and market orders that shows what an order would trade now; and the
 member's open orders (with Cancel all), order history and shares.
@@ -229,8 +256,8 @@ prices in the book under it; and a bar along the bottom to Markets, Trade,
 Portfolio and History. The bar along the top and the Charts and Trade tabs stay
 at the top as the page scrolls. On a screen 500 pixels tall or less, such as a
 phone on its side, only the bar stays there, Buy and Sell sit under the chart,
-and the chart shrinks to fit between the bars. `/markets` lists every market,
-with search and a watchlist of the horses starred, and `/orders` the member's
+and the chart shrinks to fit between the bars. Markets in that bar is the
+front page (`/markets` leads there too), and `/orders` lists the member's
 orders in every horse: Open orders lists every order still open, each with
 Cancel, and Order history the ones traded or cancelled among their latest 100
 orders.
@@ -281,6 +308,12 @@ by approving it there or by making a key. The assistant can then read
 their shares and orders and, if they allow it, place and cancel orders for them
 in the practice market. They can disconnect it at any time. A program the
 member writes themselves can do the same with a key, through the trading API.
+That part of the settings lists the member's keys and connected apps and gives
+the address of the trading API, the market data API and each MCP server, with
+a line to copy for each. The account settings show one part at a time, and
+`/account#programs` opens this one, through sign-in if need be. A guide anyone
+can read, at `/developers` (API in the menu), lists every call and tool, an
+order's fields, examples to copy and the limits.
 
 ## What is in the box
 
@@ -326,6 +359,10 @@ members never come through them, and neither can reserve, buy or sell shares.
 (While the practice market runs on sample data, a racing horse's value on the
 books is public, as on its page.) A member's own program places orders through
 the trading API, further down, with a key the member made.
+
+The site says all of this itself. The guide at `/developers` lists every call
+and tool with examples to copy, and a member's account settings, under API and
+assistants, give each address beside their keys.
 
 **Data API**, for code. Money is in integer cents and percentages in basis
 points (1% = 100). Any site may call it.
@@ -436,7 +473,9 @@ once at the best prices on offer and never waits. A buy also says whether the
 member works with the horse: `"insiderRole": null` if they do not, otherwise
 `trainer`, `stable_staff`, `vet`, `rider` or `other`. An order passes the same
 checks as one placed on the site, and the site shows it as placed by a
-program.
+program. The API cannot tell a request sent twice from two orders, so a
+program that gets no answer should read the member's orders before it sends
+the order again.
 
 This is a practice market on sample data: no money moves and no real shares
 change hands. On a site without sample data the API can still be read, and

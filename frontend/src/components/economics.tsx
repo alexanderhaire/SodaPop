@@ -125,8 +125,15 @@ const SLICE_COLORS: Record<PurseDollarSlice["key"], string> = {
   track_funds: "var(--color-slice-track)",
   manager: "var(--color-slice-manager)",
 };
-/** On paper this slice is light enough that the figure on it has to be dark to be readable. */
-const DARK_FIGURE_ON_PAPER = new Set<PurseDollarSlice["key"]>(["trainer"]);
+/** The figure written on each slice: white or ink, whichever reads best on that colour, set beside the colours. */
+const ON_SLICE: Record<PurseDollarSlice["key"], string> = {
+  owners: "var(--color-on-slice-owners)",
+  jockey: "var(--color-on-slice-jockey)",
+  trainer: "var(--color-on-slice-trainer)",
+  barn_staff: "var(--color-on-slice-barn)",
+  track_funds: "var(--color-on-slice-track)",
+  manager: "var(--color-on-slice-manager)",
+};
 
 /** Where each dollar of purse money goes, as one bar. */
 export function PurseDollarBar({ terms, finishPosition }: { terms: RaceTerms; finishPosition: number }) {
@@ -143,7 +150,7 @@ export function PurseDollarBar({ terms, finishPosition }: { terms: RaceTerms; fi
             title={`${slice.label}: ${pct(slice.bps)}`}
           >
             {slice.bps >= 700 && (
-              <span className={cx("figure px-1 text-sm font-semibold text-white", DARK_FIGURE_ON_PAPER.has(slice.key) && "print:text-ink")}>
+              <span className="figure px-1 text-sm font-semibold" style={{ color: ON_SLICE[slice.key] }}>
                 {pct(slice.bps)}
               </span>
             )}
@@ -339,7 +346,7 @@ export function SourceLink({ source, className }: { source: SourceRef; className
 export function SourceList({ sources, className }: { sources: readonly SourceRef[]; className?: string }) {
   if (sources.length === 0) return null;
   return (
-    <ul className={cx("space-y-1 text-sm text-ink-faint", className)}>
+    <ul className={cx("space-y-2 text-sm text-ink-faint", className)}>
       {sources.map((source) => (
         <li key={source.url}>
           <SourceLink source={source} />
