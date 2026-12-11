@@ -361,6 +361,40 @@ describe("a market order and one far-off price", () => {
   });
 });
 
+describe("the most orders a member may have waiting", () => {
+  it("does not stop a limit order the book fills at once, and says how many shares would", async () => {
+    const [ann, , cal] = members as [Member, Member, Member];
+    const horse = await newHorse([40]);
+    for (let bid = 0; bid < 20; bid += 1) {
+      await order(horse, cal, { side: "buy", units: 1, limitPriceCents: dollars(10 + bid), insiderRole: null }).expect(201);
+    }
+    // Nothing to meet it: the twenty-first would wait.
+    const waits = await order(horse, cal, { side: "buy", units: 1, limitPriceCents: dollars(30), insiderRole: null }).expect(409);
+    expect(waits.body.error.message).toBe("You already have 20 orders waiting in this horse. Cancel one first.");
+
+    // Three on offer at $70. An order for five would leave two waiting; one for three trades at once and is let in.
+    await order(horse, ann, { side: "sell", units: 3, limitPriceCents: dollars(70) }).expect(201);
+    const part = await order(horse, cal, { side: "buy", units: 5, limitPriceCents: dollars(70), insiderRole: null }).expect(409);
+    expect(part.body.error.message).toBe(
+      "You already have 20 orders waiting in this horse. Cancel one first, or trade 3 shares or fewer, which would trade at once.",
+    );
+    const whole = await order(horse, cal, { side: "buy", units: 3, limitPriceCents: dollars(70), insiderRole: null }).expect(201);
+    expect(whole.body).toMatchObject({ unitsTraded: 3, order: { status: "filled" } });
+    expect(await holding(horse, cal.id)).toBe(3);
+
+    // Ann offers two more and then, in the books, no longer has them: her order cannot trade when Cal's meets it.
+    // Cal's was let in to be filled at once, so what is left of it is not left waiting.
+    await order(horse, ann, { side: "sell", units: 2, limitPriceCents: dollars(70) }).expect(201);
+    await test.ctx.db.query(`UPDATE holdings SET units = 1 WHERE offering_id = $1 AND user_id = $2`, [horse.id, ann.id]);
+    const left = await order(horse, cal, { side: "buy", units: 2, limitPriceCents: dollars(70), insiderRole: null }).expect(201);
+    expect(left.body).toMatchObject({ unitsTraded: 0, order: { status: "cancelled" } });
+    expect(left.body.order.cancelReason).toBe(
+      "You already have 20 orders waiting in this horse, so the 2 shares that did not trade at once were not left waiting.",
+    );
+    expect((await ordersOf(horse, cal.id)).filter((mine) => mine.status === "open")).toHaveLength(20);
+  });
+});
+
 describe("a payout and a call for more money", () => {
   const balanceOf = async (horse: Horse) =>
     Number((await test.ctx.db.query(`SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM ledger_entries WHERE offering_id = $1`, [horse.id]))[0]!.cents);

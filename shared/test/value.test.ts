@@ -106,6 +106,17 @@ const base: ValueInputs = {
   through: "2026-06-30",
 };
 
+describe("one share's part of an amount", () => {
+  it("sends half a cent away from zero, for a cost as for a gain", () => {
+    expect(perShare(150, 100)).toBe(2);
+    expect(perShare(-150, 100)).toBe(-2);
+    expect(perShare(149, 100)).toBe(1);
+    expect(perShare(-149, 100)).toBe(-1);
+    expect(Object.is(perShare(-49, 100), 0)).toBe(true);
+    for (let cents = 0; cents <= 5_000; cents += 1) expect(perShare(-cents, 300)).toBe(-perShare(cents, 300) || 0);
+  });
+});
+
 describe("the value of a share on the books", () => {
   it("starts at the horse's value in the offering plus the account, split across every share", () => {
     const history = valueHistory(base);

@@ -489,8 +489,10 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
         if (type === "limit") {
           if (limit_price === undefined)
             return refusal("A limit order needs limit_price: the most to pay a share for a buy, the least to accept for a sell.");
+          // Whole cents exactly: a price of so many cents is the very number those cents make when divided by 100,
+          // so nothing a hair off a cent, such as 999,999.999999999, is taken for the cent beside it.
           cents = Math.round(limit_price * 100);
-          if (Math.abs(limit_price * 100 - cents) > 1e-6) return refusal("Prices are in whole cents, such as 92.50.");
+          if (cents / 100 !== limit_price) return refusal("Prices are in whole cents, such as 92.50.");
         } else if (limit_price !== undefined) {
           return refusal("A market order takes the best prices on offer, so it has no limit_price. Leave it out, or place a limit order.");
         }

@@ -703,14 +703,21 @@ export async function placeOrder(
       }
       if (!pause) needed -= Number(resting.units_left);
     }
-    // A market order never waits, so only limit orders count towards the most a member may have waiting.
+    // A market order never waits, and neither does a limit order the book fills at once. Only shares that would
+    // wait count towards the most orders a member may have waiting.
+    let noRoomToWait = false;
     if (type === "limit") {
       const open = await one(tx, `SELECT COUNT(*) AS n FROM market_orders WHERE offering_id = $1 AND user_id = $2 AND status = 'open'`, [
         row.id,
         user.id,
       ]);
-      if (Number(open?.n ?? 0) >= MAX_OPEN_ORDERS_PER_HORSE) {
-        throw conflict(`You already have ${MAX_OPEN_ORDERS_PER_HORSE} orders waiting in this horse. Cancel one first.`);
+      noRoomToWait = Number(open?.n ?? 0) >= MAX_OPEN_ORDERS_PER_HORSE;
+      if (noRoomToWait && needed > 0) {
+        const atOnce = input.units - needed;
+        throw conflict(
+          `You already have ${MAX_OPEN_ORDERS_PER_HORSE} orders waiting in this horse. Cancel one first` +
+            (atOnce > 0 ? `, or trade ${atOnce} ${atOnce === 1 ? "share" : "shares"} or fewer, which would trade at once.` : "."),
+        );
       }
     }
 
@@ -755,6 +762,17 @@ export async function placeOrder(
           : unitsTraded > 0
             ? `No buyer bid for the other ${rest} ${band}, so they were not sold.`
             : `No buyer was left bidding ${band}, so nothing was sold.`,
+        at,
+      );
+    }
+    // A limit order let in because the book could fill it at once, when an order it was to meet could no longer
+    // trade: what is left cannot wait either.
+    if (type === "limit" && noRoomToWait && unitsTraded < input.units) {
+      const rest = input.units - unitsTraded;
+      await closeOrder(
+        tx,
+        id,
+        `You already have ${MAX_OPEN_ORDERS_PER_HORSE} orders waiting in this horse, so the ${rest === 1 ? "share" : `${rest} shares`} that did not trade at once ${rest === 1 ? "was" : "were"} not left waiting.`,
         at,
       );
     }

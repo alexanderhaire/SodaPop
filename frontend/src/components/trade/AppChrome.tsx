@@ -425,7 +425,7 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
         <HelpTopic title="Limit orders">
           A limit order names your price: the most you will pay, or the least you will take. It trades at that price or better, and waits in
           the order book as an open order until it trades or you cancel it. You can have up to {MAX_OPEN_ORDERS_PER_HORSE} open orders in
-          one horse.
+          one horse. With that many open, a new order still goes through when all of it trades at once.
         </HelpTopic>
         <HelpTopic title="Bids and asks">
           A bid is a price a buyer is waiting to pay, and an ask, or offer, a price a seller is waiting to take. The best bid is the highest

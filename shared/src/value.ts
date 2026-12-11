@@ -66,9 +66,14 @@ export function isClaimingRace(raceClass: RaceClass): boolean {
   return (CLAIMING_RACE_CLASSES as readonly RaceClass[]).includes(raceClass);
 }
 
-/** A whole-horse amount as one share's part of it, to the cent. */
+/**
+ * A whole-horse amount as one share's part of it, to the nearest cent. Half a
+ * cent goes away from zero, the same for a cost as for a gain (as bpsOf
+ * rounds), so a bill and the money that pays it come to the same figure.
+ */
 export function perShare(totalCents: Cents, unitsTotal: number): Cents {
-  return Math.round(totalCents / unitsTotal);
+  const each = Math.round(Math.abs(totalCents) / unitsTotal);
+  return totalCents < 0 && each !== 0 ? -each : each;
 }
 
 export function valueHistory(input: ValueInputs): ValueHistory {

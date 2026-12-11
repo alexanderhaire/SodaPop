@@ -219,6 +219,14 @@ describe("trading through an assistant, on sample data", () => {
 
     const cents = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 1, limit_price: 70.005, works_with_horse: "no" });
     expect(text(cents)).toMatch(/whole cents/);
+    // A hair under a cent is not that cent: this was taken for $1,000,000.00.
+    const hair = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 1, limit_price: 999_999.999999999, works_with_horse: "no" });
+    expect(text(hair)).toMatch(/whole cents/);
+    // A price in whole cents passes that check however its decimals sit in binary: this one is stopped later, for not
+    // saying whether the buyer works with the horse.
+    const awkward = await tool(benKey, "place_order", { slug: horse.slug, side: "buy", shares: 1, limit_price: 64.35 });
+    expect(text(awkward)).not.toMatch(/whole cents/);
+    expect(awkward.isError).toBeTruthy();
     const unknown = await tool(benKey, "get_market", { slug: "no-such-horse" });
     expect(text(unknown)).toMatch(/no horse by that name that you can see/);
   });
