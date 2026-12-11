@@ -55,7 +55,7 @@ import { calendarDate, today } from "../lib/dates.ts";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId, newInviteCode } from "../lib/security.ts";
 import { assertCentAShare, insertOwnerLines, withEngineErrors } from "./common.ts";
-import { memberLimit } from "./licences.ts";
+import { currentLicences, limitFor, memberLimits } from "./licences.ts";
 import { postStableEntry, sharesIssuedOn, stableBalance } from "./stableAccount.ts";
 
 const FUND_SELECT = `
@@ -163,24 +163,32 @@ async function memberStableUnits(db: Queryable, fundId: string, userId: string):
  * While the horse's shares are on sale, that is what they have reserved or paid for. Once its offering has
  * closed, it is what they hold now, however they came by it, plus what their open orders to buy would add:
  * shares bought from another owner count, and shares sold no longer do. This is the count the market itself
- * uses when it checks an order to buy against the limit.
+ * uses when it checks an order to buy against the limit. Answers for each horse asked about, by its offering;
+ * a horse the member has nothing in is left out.
  */
-async function memberDirectUnits(db: Queryable, offeringId: string, userId: string, closed: boolean): Promise<number> {
-  const row = closed
-    ? await one(
-        db,
-        `SELECT COALESCE((SELECT SUM(units) FROM holdings WHERE offering_id = $1 AND user_id = $2), 0)
-              + COALESCE((SELECT SUM(units - units_filled) FROM market_orders
-                           WHERE offering_id = $1 AND user_id = $2 AND status = 'open' AND side = 'buy'), 0) AS units`,
-        [offeringId, userId],
-      )
-    : await one(
-        db,
-        `SELECT COALESCE(SUM(units), 0) AS units FROM subscriptions
-          WHERE offering_id = $1 AND user_id = $2 AND status IN ('reserved', 'funded')`,
-        [offeringId, userId],
-      );
-  return Number(row?.units ?? 0);
+async function memberDirectUnits(
+  db: Queryable,
+  horses: readonly Pick<StableHorsePart, "offeringId" | "settled">[],
+  userId: string,
+): Promise<Map<string, number>> {
+  if (horses.length === 0) return new Map();
+  const closed = horses.filter((horse) => horse.settled).map((horse) => horse.offeringId);
+  const onSale = horses.filter((horse) => !horse.settled).map((horse) => horse.offeringId);
+  // One statement for all of the stable's horses, however many there are.
+  const rows = await db.query(
+    `SELECT offering_id, SUM(units) AS units
+       FROM (SELECT offering_id, units FROM holdings
+              WHERE offering_id = ANY($1::uuid[]) AND user_id = $3
+             UNION ALL
+             SELECT offering_id, units - units_filled FROM market_orders
+              WHERE offering_id = ANY($1::uuid[]) AND user_id = $3 AND status = 'open' AND side = 'buy'
+             UNION ALL
+             SELECT offering_id, units FROM subscriptions
+              WHERE offering_id = ANY($2::uuid[]) AND user_id = $3 AND status IN ('reserved', 'funded')) AS counted
+      GROUP BY offering_id`,
+    [closed, onSale, userId],
+  );
+  return new Map(rows.map((row) => [row.offering_id as string, Number(row.units)]));
 }
 
 /**
@@ -223,11 +231,14 @@ export async function stableRoomFor(db: Queryable, fund: Row, userId: string): P
     const left = Math.max(terms.maxUnitsPerMember - mine, 0);
     if (left < room.units) room = { units: left, reason: `the stable's limit of ${terms.maxUnitsPerMember} shares per member` };
   }
-  for (const horse of await stableHorseParts(db, fund.stable_id)) {
-    const { maxUnits: cap } = await memberLimit(db, horse.row, horse.breed, userId);
+  // The member's licences and their own shares in every horse are each read once, not once a horse.
+  const horses = await stableHorseParts(db, fund.stable_id);
+  const [licences, direct] = await Promise.all([currentLicences(db, userId), memberDirectUnits(db, horses, userId)]);
+  for (const horse of horses) {
+    const { maxUnits: cap } = limitFor(horse.row, horse.breed, licences);
     if (cap === null) continue;
     const left = stableRoomUnderHorseLimit({
-      directUnits: await memberDirectUnits(db, horse.offeringId, userId, horse.settled),
+      directUnits: direct.get(horse.offeringId) ?? 0,
       memberStableUnits: mine,
       fundUnitsTotal: terms.unitsTotal,
       stableUnitsInHorse: horse.stableUnits,
@@ -294,12 +305,22 @@ export async function checkNewHorseAgainstStableOwners(db: Queryable, offering: 
       GROUP BY user_id`,
     [fund.id],
   );
+  // Every owner's licences in one statement, and every owner's reservations in the horse in another.
+  const ownerIds = owners.map((owner) => owner.user_id as string);
+  const limits = await memberLimits(db, offering, offering.horse_breed, ownerIds);
+  const reserved = await db.query(
+    `SELECT user_id, SUM(units) AS units FROM subscriptions
+      WHERE offering_id = $1 AND user_id = ANY($2::uuid[]) AND status IN ('reserved', 'funded')
+      GROUP BY user_id`,
+    [offering.id, ownerIds],
+  );
+  const direct = new Map(reserved.map((row) => [row.user_id as string, Number(row.units)]));
   let over = 0;
   for (const owner of owners) {
-    const { maxUnits: cap } = await memberLimit(db, offering, offering.horse_breed, owner.user_id);
+    const cap = limits.get(owner.user_id)?.maxUnits ?? null;
     if (cap === null) continue;
     const look = {
-      directUnits: await memberDirectUnits(db, offering.id, owner.user_id, false),
+      directUnits: direct.get(owner.user_id) ?? 0,
       memberStableUnits: Number(owner.units),
       fundUnitsTotal: Number(fund.units_total),
       stableUnitsInHorse: stableMostUnits,

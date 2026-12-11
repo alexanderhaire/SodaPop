@@ -16,6 +16,7 @@ import {
   goLive,
   sampleListing,
   signIn,
+  statementsDuring,
   type Agent,
   type TestApp,
 } from "./helpers.ts";
@@ -173,5 +174,32 @@ describe("a horse's limit after its shares have changed hands", () => {
     expect(await room(bidder)).toEqual({ units: 36, reason: limit });
     await reserve(bidder, 37).expect(409);
     await reserve(bidder, 36).expect(201);
+  });
+});
+
+describe("a member's room in a stable with several horses", () => {
+  it("is worked out in the same number of statements however many horses the stable has", async () => {
+    const stable = await createVerifiedStable(test, admin, "several@example.test", "Several Stable");
+    const shares = await openStableShares(stable);
+    const reserveOne = (member: Member) =>
+      member.agent.post(`/api/stable-shares/${shares.fundId}/reservations`).send({ units: 1, acknowledgements: [...STABLE_SHARE_ACKNOWLEDGEMENT_KEYS] });
+
+    await goLive(stable.agent, admin, sampleListing(stable.stableId, {}, "First Of Four"));
+    // The stable's shares are offered by invitation: a member is let in by opening the link.
+    const letIn = (member: Member) => member.agent.get(`/api/stables/${shares.slug}/shares?invite=${shares.inviteCode}`).expect(200);
+    const early = await createVerifiedMember(test, admin, "early@example.test", "Early Member");
+    await letIn(early);
+    const withOneHorse = await statementsDuring(test, () => reserveOne(early).expect(201));
+
+    for (const name of ["Second Of Four", "Third Of Four", "Fourth Of Four"]) {
+      await goLive(stable.agent, admin, sampleListing(stable.stableId, {}, name));
+    }
+    const late = await createVerifiedMember(test, admin, "late@example.test", "Late Member");
+    await letIn(late);
+    const withFourHorses = await statementsDuring(test, () => reserveOne(late).expect(201));
+
+    // The member's licences and their own shares in every horse are each read once, not once a horse.
+    expect(withFourHorses.length).toBe(withOneHorse.length);
+    expect(withFourHorses.filter((sql) => sql.includes("owner_licences")).length).toBe(1);
   });
 });

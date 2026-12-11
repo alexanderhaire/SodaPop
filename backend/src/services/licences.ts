@@ -263,11 +263,20 @@ export interface MemberLimit {
  * owners, if it set one.
  */
 export function limitFor(offering: Row, breed: Breed, held: ReadonlySet<LicensingAuthorityId>): MemberLimit {
+  const needed = licencesNeededFor(offering.jurisdiction, breed);
+  return limitGiven(offering, needed !== null && needed.every((authority) => held.has(authority)));
+}
+
+function limitGiven(offering: Row, hasLicences: boolean): MemberLimit {
   const base: number | null = offering.max_units_per_member ?? null;
   const raised: number | null = offering.licensed_max_units_per_member ?? null;
-  const needed = licencesNeededFor(offering.jurisdiction, breed);
-  const hasLicences = needed !== null && needed.every((authority) => held.has(authority));
   return { maxUnits: base !== null && raised !== null && hasLicences ? raised : base, hasLicences };
+}
+
+/** memberLimit for several members of one offering, with one statement for all their licences. */
+export async function memberLimits(db: Queryable, offering: Row, breed: Breed, userIds: readonly string[]): Promise<Map<string, MemberLimit>> {
+  const licensed = await licensedOwners(db, offering, breed, userIds);
+  return new Map(userIds.map((userId) => [userId, limitGiven(offering, licensed.has(userId))]));
 }
 
 export async function memberLimit(db: Queryable, offering: Row, breed: Breed, userId: string | null): Promise<MemberLimit> {
