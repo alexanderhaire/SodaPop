@@ -679,11 +679,19 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   start. Soda Pop's trades and waiting orders were as before, every share of
   the new horses had an owner, and each new book had 29 orders waiting. A
   second start logged nothing about sample data and left every count as it
-  was. The market data API then listed five open markets, each with a bid and
-  an ask. The front page was looked at with the five, at 1,440 pixels wide
-  and at 390: the strip of prices under the header, which scrolls inside
-  itself on a phone, the leading market with its chart, and the table of all
-  markets with a small chart in each row. The accessibility check passed on
+  was. Then the deploy itself was rehearsed there: the version the
+  demonstration site runs loaded its sample data into an empty database, a
+  visitor signed in as the sample member left an order waiting, made a trade
+  and made a key, and this version was started on that database. It added the
+  four horses and their histories in 12 seconds. The key made before the
+  change read the member's account and waiting orders through the trading
+  API. Of the 7,554 rows the database held before, one differed afterwards:
+  that key's own, with the time it was last used. The market data API listed
+  five open markets, each with a bid and an ask. The front page was looked at
+  with the five, at 1,440 pixels wide and at 390: the strip of prices under
+  the header, which scrolls inside itself on a phone, the leading market with
+  its chart, and the table of all markets with a small chart in each row. The
+  accessibility check passed on
   37 more runs, each a page or one tab of a page at one width, with no page
   wider than its screen and no script error: signed out, the front page, the
   list of horses, the news board, the four new horses' pages, both stables'
@@ -810,9 +818,9 @@ Not tested:
   local copy (above); the demonstration site still runs the version before
   it.
 - The demonstration site gaining the four later sample horses. Its database
-  holds sample data from before them, so the next deploy adds them as the run
-  on Postgres 16 did (above). That has not been run on Railway's PostgreSQL
-  18, and the four histories have not been timed there.
+  holds sample data from before them, so the next deploy adds them as the
+  rehearsal on Postgres 16 did (above). That has not been run on Railway's
+  PostgreSQL 18, and the four histories have not been timed there.
 - A program that sends the same order twice. The trading API has no way to
   tell a repeat from a second order, so a call that timed out and was sent
   again can place two; the guide tells a program to read the member's orders
