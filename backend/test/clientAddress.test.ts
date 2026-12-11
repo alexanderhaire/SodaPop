@@ -239,11 +239,34 @@ describe("the real app behind a proxy that names visitors in X-Real-IP", () => {
       for (const [index, spelling] of spellings.entries()) {
         expect(await left(`203.0.113.${10 + index}`, spelling)).toBe(first - 1 - index);
       }
+      // Another key of the same member, and another member's key, from the same address, count on their own.
+      const second: string = (await agent.post("/api/account/api-keys").send({ name: "Second", trade: false }).expect(201)).body.secret;
+      expect(await left("203.0.113.1", `Bearer ${second}`)).toBe(first);
+      const other = await signUp(test.app, "other@example.test", "Other Member");
+      const theirs: string = (await other.agent.post("/api/account/api-keys").send({ name: "Theirs", trade: false }).expect(201)).body.secret;
+      expect(await left("203.0.113.1", `Bearer ${theirs}`)).toBe(first);
 
-      // A connected app has a count of its own, which all its access tokens share.
+      // A body is read only after a request has signed in and been counted: one that is not JSON gets 401
+      // without a key, and 400, counted, with one.
+      const garbled = (authorization?: string) => {
+        const req = request(test.app).post("/mcp/member").set("X-Real-IP", "203.0.113.60").set("Content-Type", "application/json");
+        if (authorization !== undefined) req.set("Authorization", authorization);
+        return req.send("{not json");
+      };
+      const unsigned = await garbled();
+      expect(unsigned.status).toBe(401);
+      expect(unsigned.headers["www-authenticate"]).toMatch(/resource_metadata=/);
+      const signed = await garbled(`Bearer ${second}`);
+      expect(signed.status).toBe(400);
+      expect(remaining(signed, "600-in-15min")).toBe(first - 1);
+
+      // A connected app has a count of its own, which all its access tokens share; another app the member
+      // connected has another.
       const appFirst = await left("203.0.113.40", `Bearer ${app.live[0]}`);
       expect(appFirst).toBe(first);
       expect(await left("203.0.113.41", `bearer ${app.live[1]}`)).toBe(appFirst - 1);
+      const otherApp = await connectedApp(test, memberId);
+      expect(await left("203.0.113.40", `Bearer ${otherApp.live[0]}`)).toBe(appFirst);
 
       // Requests that do not sign in are turned away with directions to sign in and are not counted: those
       // without a key, with a made-up one, with a revoked key, or with a token of the app that no longer works.

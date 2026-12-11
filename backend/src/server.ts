@@ -72,7 +72,7 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
       `(${config.env}, ${db.kind}${hasWebApp ? "" : ", API only – run the web app with npm run dev"})`,
   );
   if (config.clientIpHeader) {
-    console.log(`[server] the rate limits count each visitor by the address in the ${config.clientIpHeader} header (CLIENT_IP_HEADER)`);
+    console.log(`[server] the rate limits that count by address take it from the ${config.clientIpHeader} header (CLIENT_IP_HEADER)`);
     const warning = clientIpHeaderWarning(config.clientIpHeader, Boolean(process.env.RAILWAY_ENVIRONMENT_ID));
     if (warning) console.warn(warning);
   }

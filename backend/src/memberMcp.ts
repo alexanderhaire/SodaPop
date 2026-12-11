@@ -616,8 +616,8 @@ export function memberMcpRoutes(ctx: AppContext): Router {
   // wherever it comes from, since assistants reach SodaPop from shared addresses. Signing in comes first, so a
   // request that does not sign in is turned away with directions to sign in and never counted: nobody else's
   // requests can keep an assistant from being told to sign in again, and a key or token that no longer works
-  // takes nothing from the one that replaced it. In return every request costs a lookup, even one turned
-  // away for being over its allowance.
+  // takes nothing from the one that replaced it. In return every request with a key or token costs a lookup,
+  // and one that signs in a note of its use at most once a minute, even when it is over its allowance.
   const allowance = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 600,

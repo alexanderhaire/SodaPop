@@ -144,9 +144,10 @@ The rate limits count visitors by their own address. A member's MCP server
 is the exception: it counts each key and each connected app on its own,
 however a request writes the key and wherever it comes from, so members
 whose assistants share an address do not share a count. A request that does
-not sign in, because it has no key or one that is wrong, revoked or expired,
-is turned away with directions to sign in and is not counted, so nobody
-else's requests can keep an assistant from being told to sign in again.
+not sign in, because it has no key or token, or one that is wrong, revoked
+or expired, is turned away with directions to sign in and is not counted, so
+nobody else's requests can keep an assistant from being told to sign in
+again.
 
 On Railway the app takes a visitor's address from the `X-Real-IP` header by
 itself (`CLIENT_IP_HEADER`), which Railway's documentation says its edge
