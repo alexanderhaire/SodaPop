@@ -150,6 +150,16 @@ into each lift, and over a season it passes shares to members and collects money
 shares, and the stable can top it up from the shares it keeps. A horse whose owners are billed as costs arise does
 not drain a reserve and needs no slide.
 
+The slide has to go in small steps. A step moves every price the pool shows at the same moment, so a member can
+sell to it just before a step down and buy back just after. Buying from a ladder costs more than the curve's own
+price and selling to one fetches less, each by at least the ladder's closest spacing, so the trip pays nothing
+while the step is no more than that spacing: the smaller of the half spread and the gap between rungs
+(`largestStepCents`). For Soda Pop that is 44 cents against 14 cents of bills a day, so one step a day is enough. A
+$10 share with the same bills could take 4 cents at a time, and would slide four times a day. The tests take
+nearly 4,000 such trips, more than 2,700 of them around the largest step allowed, with orders of up to 400 shares,
+and none pays. Around a step of $2 taken at once, selling one Soda Pop share and buying it back leaves the member
+$1.25 ahead.
+
 A payout is a step and not a slide. It belongs to the owners on the day it is declared, so a share bought
 afterwards is worth less by that amount at once, and a call for more money works the other way. The practice
 market now cancels the waiting orders such a step leaves out of date, the bids after a payout and the offers after
@@ -262,7 +272,9 @@ books, so that it is a floor and not a second market.
 
 | Attack | What stops it | What is left |
 |---|---|---|
-| Trading against out-of-date prices after news | The pool is out of the book during pauses and comes back at the auction's price | News that never causes a pause. Every result and every vet's report should |
+| Trading against out-of-date prices after news | The pool is out of the book during pauses, and its ladder takes part in the auction that ends one, every rung that fills at the auction's one price | News that never causes a pause. Every result and every vet's report should |
+| Setting the last price with one share between two accounts, for the pool to follow | The pool follows no price but its own: it moves with its own trades and with the budgeted slide, never with the last trade or an auction it took no part in | Nothing |
+| Selling to it just before the day's slide and buying back just after | The slide goes in steps no larger than the ladder's closest spacing (`largestStepCents`) | Nothing. Tested, and a larger step is shown to pay |
 | Trading on a result before the pause | People who work with the horse cannot trade from the day its race is chosen; the one-way limit caps anyone else | Up to the limit, each time. 15 shares in the model |
 | Buying and selling back to shift its price | Every round trip costs the member: the rounding and the spread go to the pool | Nothing. Tested |
 | Pushing an auction's price to trade with the pool there | The pool only sells above its own price and buys below it, so moving the price costs whoever moved it | Nothing, unless they also know something |
@@ -459,7 +471,8 @@ All of it belongs in the practice market first. None of it needs anything the pl
 
 1. **The pool in the practice market**, one for each horse that trades: an account that holds shares and a
    practice balance, the ladder from `shared/src/pool.ts` put back in the book after each of its trades, the daily
-   slide, out of the book during pauses, the one-way limit. It would replace the sample members as the thing a
+   slide in steps no larger than `largestStepCents`, out of the book during pauses, the one-way limit. Its price
+   follows its own trades and the slide and nothing else. It would replace the sample members as the thing a
    visitor trades against, and unlike them it could exist in a real market.
 2. **A practice balance** for every member, so that bids are backed.
 3. **The forecast league.**

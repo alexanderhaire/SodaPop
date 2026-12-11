@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { auctionPrice, marketOrderLimit, sweepBook } from "../src/market.ts";
-import { centrePool, movePool, poolBuys, poolLadder, poolPriceCents, poolSells, type Pool, type PoolLadderShape } from "../src/pool.ts";
+import { MAX_CENTS } from "../src/money.ts";
+import {
+  centrePool,
+  largestStepCents,
+  movePool,
+  poolBuys,
+  poolLadder,
+  poolPriceCents,
+  poolSells,
+  type Pool,
+  type PoolLadderShape,
+} from "../src/pool.ts";
 
 const SHAPE: PoolLadderShape = { halfSpreadBps: 50, stepBps: 100, rungs: 12, tickCents: 25 };
 /** A tenth of Soda Pop's 1,000 shares and the same again in money, at $90.50 a share. */
@@ -82,6 +93,20 @@ describe("a pool's ladder", () => {
     const shares = poolLadder(centrePool({ units: 100, cashCents: 0 }, 9_050, 5), SHAPE);
     expect(shares.bids).toEqual([]);
     expect(shares.asks.length).toBeGreaterThan(0);
+  });
+
+  it("never shows a rung it would refuse to fill", () => {
+    const shape: PoolLadderShape = { ...SHAPE, rungs: 40 };
+    // Ten shares short of the most a pool may hold, with money for millions more: its bids stop at the ten.
+    const full = centrePool({ units: 99_990, cashCents: 2_000_000_000_000 }, 9_050);
+    const bids = poolLadder(full, shape).bids;
+    expect(bids).toEqual([{ limitPriceCents: 9_000, units: 10 }]);
+    expect(bids.reduce((after, rung) => poolBuys(after, rung.units, rung.limitPriceCents), full).units).toBe(100_000);
+    // $10,000 short of the most money the books accept, with 50,000 shares to sell: its offers stop at that money.
+    const rich = centrePool({ units: 50_000, cashCents: MAX_CENTS - 1_000_000 }, 20_000);
+    const asks = poolLadder(rich, shape).asks;
+    expect(asks).toEqual([{ limitPriceCents: 20_100, units: 49 }]);
+    expect(asks.reduce((after, rung) => poolSells(after, rung.units, rung.limitPriceCents), rich).cashCents).toBe(MAX_CENTS - 15_100);
   });
 
   it("moves its price without trading when the change is one everyone can see coming", () => {
@@ -176,8 +201,12 @@ describe("a pool's trades", () => {
     expect(pool.curveUnits).toBe(2_500_000);
     const shape: PoolLadderShape = { halfSpreadBps: 10, stepBps: 25, rungs: 100, tickCents: 100 };
     const ladder = poolLadder(pool, shape);
-    // Fifty times its own depth, so its shares and its money are spoken for within a few rungs.
-    expect(ladder.asks.reduce((sum, rung) => sum + rung.units, 0)).toBe(50_000);
+    // Fifty times its own depth, so its shares and its money are spoken for within a few rungs. All 50,000 shares
+    // at these prices would bring in more money than the books accept, so it offers the 48,959 it can be paid for.
+    expect(ladder.asks.reduce((sum, rung) => sum + rung.units, 0)).toBe(48_959);
+    const soldOut = ladder.asks.reduce((sold, rung) => poolSells(sold, rung.units, rung.limitPriceCents), pool);
+    expect(soldOut.cashCents).toBeLessThanOrEqual(MAX_CENTS);
+    expect(MAX_CENTS - soldOut.cashCents).toBeLessThan(ladder.asks.at(-1)!.limitPriceCents);
     expect(ladder.bids.reduce((sum, rung) => sum + rung.units * rung.limitPriceCents, 0)).toBeLessThanOrEqual(2_500_000_000_000);
     let after = pool;
     for (const rung of ladder.asks.slice(0, 5)) after = poolSells(after, rung.units, rung.limitPriceCents);
@@ -207,5 +236,94 @@ describe("a pool's trades", () => {
     expect(() => poolLadder(pool, { ...SHAPE, mostToSell: -1 })).toThrow(/most shares/);
     expect(() => poolSells(pool, 0, 9_100)).toThrow(/one share or more/);
     expect(() => movePool(pool, 0)).toThrow(/a cent or more/);
+  });
+});
+
+describe("a step in a pool's price", () => {
+  /** One order against the ladder as it stands, best rung first: the shares it got and what the member paid or was paid. */
+  function sweep(pool: Pool, shape: PoolLadderShape, memberBuys: boolean, units: number): { pool: Pool; done: number; memberCash: number } {
+    const ladder = poolLadder(pool, shape);
+    let done = 0;
+    let memberCash = 0;
+    for (const rung of memberBuys ? ladder.asks : ladder.bids) {
+      if (done === units) break;
+      const take = Math.min(units - done, rung.units);
+      pool = memberBuys ? poolSells(pool, take, rung.limitPriceCents) : poolBuys(pool, take, rung.limitPriceCents);
+      memberCash += (memberBuys ? -1 : 1) * take * rung.limitPriceCents;
+      done += take;
+    }
+    return { pool, done, memberCash };
+  }
+
+  it("is held to the closest spacing of the ladder", () => {
+    const pool = centrePool(SODA_POP, 9_050, 5);
+    // The smaller of the half spread (0.5%) and the gap between rungs (1%): 9,050 × 0.5 ÷ 100.5, less half a cent.
+    expect(largestStepCents(pool, SHAPE)).toBe(44);
+    expect(largestStepCents(pool, { halfSpreadBps: 150, stepBps: 100 })).toBe(89);
+    // Soda Pop's bills are 14 cents a share a day, so its slide fits in one step. On a $10 share it would not.
+    expect(largestStepCents(centrePool({ units: 100, cashCents: 100_000 }, 1_000, 5), SHAPE)).toBe(4);
+    // A ladder with no spread has no room for a step at all.
+    expect(largestStepCents(pool, { halfSpreadBps: 0, stepBps: 100 })).toBe(0);
+    expect(() => largestStepCents(pool, { halfSpreadBps: 50, stepBps: 0 })).toThrow(/step/);
+  });
+
+  it("pays nobody who trades one way just before it and back just after", () => {
+    const random = seeded(20261211);
+    let trips = 0;
+    let atTheLimit = 0;
+    for (let trial = 0; trial < 4_000; trial++) {
+      const units = 1 + Math.floor(random() ** 2 * 20_000);
+      const priceCents = 50 + Math.floor(random() ** 2 * 400_000);
+      const cashCents = Math.floor(units * priceCents * (0.25 + random() * 1.5));
+      const shape: PoolLadderShape = {
+        halfSpreadBps: 1 + Math.floor(random() ** 2 * 800),
+        stepBps: 1 + Math.floor(random() ** 2 * 800),
+        rungs: 1 + Math.floor(random() * 60),
+        tickCents: [1, 1, 5, 25][Math.floor(random() * 4)]!,
+      };
+      const start = centrePool({ units, cashCents }, priceCents, 1 + Math.floor(random() * 20));
+      // A step down is traded by selling first, a step up by buying first.
+      const down = random() < 0.5;
+      // One order, or two with the ladder laid again between them.
+      const first = sweep(start, shape, !down, 1 + Math.floor(random() ** 2 * 400));
+      const second = random() < 0.3 ? sweep(first.pool, shape, !down, 1 + Math.floor(random() * 50)) : { pool: first.pool, done: 0, memberCash: 0 };
+      const traded = first.done + second.done;
+      if (traded === 0) continue;
+      const most = largestStepCents(second.pool, shape);
+      const step = random() < 0.7 ? most : Math.floor(random() * (most + 1));
+      const target = Math.round(poolPriceCents(second.pool)) + (down ? -step : step);
+      if (target < 1 || target > MAX_CENTS) continue;
+      let pool = movePool(second.pool, target);
+      // The same shares back, in as many orders as it takes.
+      let back = 0;
+      let memberCash = first.memberCash + second.memberCash;
+      for (let order = 0; order < 400 && back < traded; order++) {
+        const leg = sweep(pool, shape, down, traded - back);
+        if (leg.done === 0) break;
+        pool = leg.pool;
+        back += leg.done;
+        memberCash += leg.memberCash;
+      }
+      if (back !== traded) continue;
+      trips++;
+      if (step === most && most > 0) atTheLimit++;
+      expect(memberCash).toBeLessThanOrEqual(0);
+    }
+    // The design note quotes these two figures.
+    expect(trips).toBeGreaterThan(3_900);
+    expect(atTheLimit).toBeGreaterThan(2_700);
+  });
+
+  it("pays them when it is larger, which is why a slide goes in small steps", () => {
+    const pool = centrePool(SODA_POP, 9_050, 5);
+    // A member sells one share to the best bid, at $90.00.
+    const sold = sweep(pool, SHAPE, false, 1);
+    expect(sold.memberCash).toBe(9_000);
+    expect(largestStepCents(sold.pool, SHAPE)).toBe(44);
+    const price = Math.round(poolPriceCents(sold.pool));
+    // The largest step allowed: the share costs $90.25 to buy back, so the trip cost the member 25 cents.
+    expect(sweep(movePool(sold.pool, price - 44), SHAPE, true, 1).memberCash).toBe(-9_025);
+    // A step of $2 at once: it comes back for $88.75, and the member is $1.25 ahead for nothing.
+    expect(sweep(movePool(sold.pool, price - 200), SHAPE, true, 1).memberCash).toBe(-8_875);
   });
 });

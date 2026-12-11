@@ -23,6 +23,12 @@
  * of 1 never runs out. See docs/market-design.md for the sums, what the pool
  * costs whoever funds it, and how it can be gamed.
  *
+ * Two things keep it whole that are easy to get wrong when it is wired in.
+ * Its price follows nothing but its own trades and the steps movePool takes:
+ * never the last trade, which one share between two accounts can set. And a
+ * change that comes a little every day is taken in steps no larger than
+ * largestStepCents allows, or a member can trade around each step.
+ *
  * Nothing in the practice market uses this yet.
  */
 
@@ -112,6 +118,11 @@ export function centrePool(holdings: { units: number; cashCents: Cents }, priceC
   return { ...start, curveUnits, anchorUnits: curveUnits };
 }
 
+function assertSpacing(halfSpreadBps: Bps, stepBps: Bps): void {
+  if (!Number.isInteger(halfSpreadBps) || halfSpreadBps < 0 || halfSpreadBps >= 10_000) throw new RangeError("the half spread must be under 100%");
+  if (!Number.isInteger(stepBps) || stepBps < 1 || stepBps > 10_000) throw new RangeError("the step must be between 0.01% and 100%");
+}
+
 /** The pool's own price: between its best bid and its best offer. A fraction of a cent is kept, for charts. */
 export function poolPriceCents(pool: Pool): number {
   assertPool(pool);
@@ -125,6 +136,12 @@ export function poolPriceCents(pool: Pool): number {
  * everyone can see coming and nobody needs to trade on: a horse sold with its
  * running costs paid up front loses its budgeted bills a share each day.
  * Without this the pool would buy all the way down.
+ *
+ * Its ladder is taken out of the book before the move and laid again after
+ * it: a rung laid for the old price is not safe at the new one. A change that
+ * comes a little every day goes in steps no larger than largestStepCents. A
+ * payout or a call for more money is one step of any size, taken on the day
+ * it is declared, when the market cancels the orders it leaves out of date.
  */
 export function movePool(pool: Pool, priceCents: Cents): Pool {
   assertPool(pool);
@@ -132,12 +149,38 @@ export function movePool(pool: Pool, priceCents: Cents): Pool {
   return { ...pool, anchorUnits: pool.curveUnits, anchorCents: priceCents };
 }
 
+/**
+ * The largest step, in whole cents, that a change coming a little every day
+ * may take at once where the pool stands, up or down.
+ *
+ * A step moves every price the pool quotes at the same moment, so a member
+ * can sell to it just before a step down and buy back just after. Whatever is
+ * bought from a ladder costs more than the curve's own price for it, and
+ * whatever is sold to one fetches less, each by at least the square root of
+ * one plus the ladder's closest spacing: the smaller of its half spread and
+ * the gap between its rungs. So the trip pays nothing while the step, as a
+ * part of the pool's price, is no more than that spacing over one plus it.
+ * Half a cent is kept back, because a step is taken from the price rounded to
+ * the cent. A change larger than this goes in several steps through the day.
+ */
+export function largestStepCents(pool: Pool, shape: Pick<PoolLadderShape, "halfSpreadBps" | "stepBps">): Cents {
+  assertPool(pool);
+  assertSpacing(shape.halfSpreadBps, shape.stepBps);
+  const spacing = BigInt(Math.min(shape.halfSpreadBps, shape.stepBps));
+  const square = BigInt(pool.curveUnits) * BigInt(pool.curveUnits);
+  const over = 10_000n + spacing;
+  // price × spacing ÷ (1 + spacing) − ½, rounded down, in whole numbers.
+  const twice = 2n * product(pool) * spacing - square * over;
+  if (twice <= 0n) return 0;
+  const step = twice / (2n * square * over);
+  return step > BigInt(MAX_CENTS) ? MAX_CENTS : Number(step);
+}
+
 /** The orders a pool rests in the book as it stands: bids from the highest down, offers from the lowest up. */
 export function poolLadder(pool: Pool, shape: PoolLadderShape): PoolLadder {
   assertPool(pool);
   const { halfSpreadBps, stepBps, rungs, tickCents } = shape;
-  if (!Number.isInteger(halfSpreadBps) || halfSpreadBps < 0 || halfSpreadBps >= 10_000) throw new RangeError("the half spread must be under 100%");
-  if (!Number.isInteger(stepBps) || stepBps < 1 || stepBps > 10_000) throw new RangeError("the step must be between 0.01% and 100%");
+  assertSpacing(halfSpreadBps, stepBps);
   if (!Number.isInteger(rungs) || rungs < 1 || rungs > POOL_LIMITS.maxRungs) throw new RangeError(`a ladder has 1 to ${POOL_LIMITS.maxRungs} rungs a side`);
   if (!Number.isSafeInteger(tickCents) || tickCents < 1) throw new RangeError("the tick must be a cent or more");
   const most = (value: number | undefined): bigint | null => {
@@ -159,6 +202,7 @@ export function poolLadder(pool: Pool, shape: PoolLadderShape): PoolLadder {
   // The lowest offer: the pool's price plus the half spread, up to the next tick.
   let ask = ceilDivBig(ceilDivBig(k * (base + BigInt(halfSpreadBps)), square * base), tick) * tick;
   let offered = 0n;
+  let takings = 0n;
   for (let rung = 0; rung < rungs && ask <= dearest; rung++) {
     // Where the curve stands once its price has risen to this rung: never past it, so rounded up.
     const standsAt = ((): bigint => {
@@ -170,9 +214,13 @@ export function poolLadder(pool: Pool, shape: PoolLadderShape): PoolLadder {
     const left = BigInt(pool.units) - offered;
     if (size > left) size = left;
     if (mostToSell !== null && size > mostToSell - offered) size = mostToSell - offered;
+    // Never more money than the books accept, so poolSells takes every rung it is shown.
+    const roomForMoney = (dearest - BigInt(pool.cashCents) - takings) / ask;
+    if (size > roomForMoney) size = roomForMoney;
     if (size > 0n) {
       asks.push({ limitPriceCents: Number(ask), units: Number(size) });
       offered += size;
+      takings += size * ask;
     }
     const next = ceilDivBig(ceilDivBig(ask * (base + BigInt(stepBps)), base), tick) * tick;
     ask = next > ask ? next : ask + tick;
@@ -189,6 +237,9 @@ export function poolLadder(pool: Pool, shape: PoolLadderShape): PoolLadder {
     const affordable = (BigInt(pool.cashCents) - committed) / bid;
     if (size > affordable) size = affordable;
     if (mostToBuy !== null && size > mostToBuy - wanted) size = mostToBuy - wanted;
+    // Never more shares than a pool may hold, so poolBuys takes every rung it is shown.
+    const roomForShares = BigInt(POOL_LIMITS.maxUnits) - BigInt(pool.units) - wanted;
+    if (size > roomForShares) size = roomForShares;
     if (size > 0n && bid <= dearest) {
       bids.push({ limitPriceCents: Number(bid), units: Number(size) });
       wanted += size;
