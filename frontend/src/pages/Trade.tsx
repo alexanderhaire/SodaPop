@@ -1266,8 +1266,13 @@ export function Trade() {
   }, [tradable, slug]);
 
   const [ticket, setTicket] = useState<TicketState>(FRESH_TICKET);
-  // A different horse starts a fresh ticket.
-  useEffect(() => setTicket(FRESH_TICKET), [slug]);
+  // A different horse starts a fresh ticket, as the page draws and before the ticket does: the ticket takes its price
+  // from the book in an effect, and a reset in an effect of this page would run after it and wipe that price for good.
+  const [ticketFor, setTicketFor] = useState(slug);
+  if (ticketFor !== slug) {
+    setTicketFor(slug);
+    setTicket(FRESH_TICKET);
+  }
   // The same from one render to the next, so the parts it is handed need not draw again.
   const updateTicket = useCallback(
     (change: TicketChange) => setTicket((current) => ({ ...current, ...(typeof change === "function" ? change(current) : change) })),
