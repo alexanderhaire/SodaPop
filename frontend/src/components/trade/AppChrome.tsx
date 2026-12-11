@@ -412,7 +412,12 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
         </HelpTopic>
         <HelpTopic title="Limit orders">
           A limit order names your price: the most you will pay, or the least you will take. It trades at that price or better, and waits in
-          the order book until it trades or you cancel it. You can have up to {MAX_OPEN_ORDERS_PER_HORSE} orders waiting in one horse.
+          the order book as an open order until it trades or you cancel it. You can have up to {MAX_OPEN_ORDERS_PER_HORSE} open orders in
+          one horse.
+        </HelpTopic>
+        <HelpTopic title="Bids and asks">
+          A bid is a price a buyer is waiting to pay, and an ask, or offer, a price a seller is waiting to take. The best bid is the highest
+          and the best ask the lowest; the gap between them is the spread.
         </HelpTopic>
         <HelpTopic title="Market orders">
           A market order takes the best prices on offer at once, going no more than {MARKET_ORDER_BAND_BPS / 100}% past the best one.
@@ -423,10 +428,10 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
           You cannot trade with yourself. An order that would meet one of your own waiting orders is refused, so cancel that one first.
         </HelpTopic>
         <HelpTopic title="Pauses">
-          Trading pauses on race day for a race the owners chose, until the result is posted, and when the stable says news is coming, until
-          the news is posted. SodaPop can pause trading too. While it is paused only limit orders can be placed. They wait, and trading
-          reopens with an auction: every order that can trade does, at one price. People who work with the horse cannot trade while a race
-          the owners chose is pending or trading is paused.
+          Trading pauses on race day for a race the owners chose, until the result is posted or, at the latest, the end of the next day, and
+          when the stable says news is coming, until the news is posted. SodaPop can pause trading too. While it is paused only limit orders
+          can be placed. They wait, and trading reopens with an auction: every order that can trade does, at one price. People who work with
+          the horse cannot trade while a race the owners chose is pending or trading is paused.
         </HelpTopic>
         <HelpTopic title="Who may buy">
           That depends on how the shares were first sold. Shares sold under Regulation Crowdfunding, for example, can be resold in their
@@ -461,6 +466,16 @@ export function useMyOrders(enabled: boolean) {
   return useQuery({
     queryKey: ["my-orders", "all"],
     queryFn: () => api.get<MarketOrderDto[]>("/orders?which=all"),
+    enabled,
+    refetchInterval: 15_000,
+  });
+}
+
+/** The signed-in member's open orders, in every horse, however long ago they were placed. */
+export function useMyOpenOrders(enabled: boolean) {
+  return useQuery({
+    queryKey: ["my-orders", "open"],
+    queryFn: () => api.get<MarketOrderDto[]>("/orders"),
     enabled,
     refetchInterval: 15_000,
   });
@@ -581,8 +596,74 @@ function alertWords(order: MarketOrderDto): string {
   return `${buy ? "Bought" : "Sold"} ${count(order.unitsFilled)} of ${plural(order.units, "share")} of ${order.horseName}${at}; the rest of the order was cancelled`;
 }
 
-function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => void; alerts: OrderAlerts }) {
+/**
+ * The orders that traded, newest first, each linking to its horse's market.
+ * The sheet builds this only while it is open or sliding out, so the list is
+ * not made again on every poll while nobody can see it.
+ */
+function AlertsList({ alerts, fresh, onClose }: { alerts: OrderAlerts; fresh: ReadonlySet<string>; onClose: () => void }) {
   const location = useLocation();
+  if (!alerts.ready || (alerts.signedIn && alerts.isPending)) {
+    return (
+      <p className="px-4 py-6">
+        <Spinner label="Loading your orders" />
+      </p>
+    );
+  }
+  if (!alerts.signedIn) {
+    return (
+      <p className="px-4 py-5 text-[0.9375rem] text-ink-soft">
+        <Link
+          to={withNext("/login", location.pathname + location.search)}
+          onClick={onClose}
+          className="font-semibold text-ink underline underline-offset-2 active:opacity-70"
+        >
+          Sign in
+        </Link>{" "}
+        to see when your orders trade.
+      </p>
+    );
+  }
+  if (alerts.error && alerts.orders.length === 0) return <ErrorNotice error={alerts.error} className="m-4" />;
+  if (alerts.orders.length === 0) return <p className="px-4 py-5 text-[0.9375rem] text-ink-soft">None of your orders has traded yet.</p>;
+  return (
+    <ul className="py-1">
+      {alerts.orders.map((order) => {
+        const at = tradedAt(order);
+        return (
+          <li key={order.id}>
+            <Link
+              to={`/horses/${order.horseSlug}/trade`}
+              onClick={onClose}
+              className={cx("flex items-start gap-3 px-4 py-3 -outline-offset-2 hover:bg-term-raised/40", ROW_PRESS)}
+            >
+              <Initial name={order.horseName} className="mt-0.5" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[0.9375rem] leading-snug text-ink">
+                  {fresh.has(fillKey(order)) && (
+                    <>
+                      <span className="inline-block rounded bg-ink px-1 align-[0.0625rem] text-[0.75rem] leading-4 font-semibold text-term-bg">
+                        New
+                      </span>{" "}
+                    </>
+                  )}
+                  {alertWords(order)}
+                </span>
+                <span className="mt-0.5 block text-[0.8125rem] text-ink-faint">
+                  {order.status === "open" && "Placed "}
+                  <time dateTime={at}>{placedAt(at)}</time> · {marketTicker(order.horseSlug)}
+                </span>
+              </span>
+              <ChevronRight className="mt-2.5 size-4 shrink-0 text-ink-faint" aria-hidden />
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => void; alerts: OrderAlerts }) {
   // The trades that were news when the sheet opened, or that arrived while it is open, marked "New" until it closes.
   const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
   const { unseenKeys, markSeen } = alerts;
@@ -597,68 +678,6 @@ function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => 
     markSeen();
     // Runs when the sheet opens, and again when more trades arrive while it is open.
   }, [open, unseen]);
-
-  let body: ReactNode;
-  if (!alerts.ready || (alerts.signedIn && alerts.isPending)) {
-    body = (
-      <p className="px-4 py-6">
-        <Spinner label="Loading your orders" />
-      </p>
-    );
-  } else if (!alerts.signedIn) {
-    body = (
-      <p className="px-4 py-5 text-[0.9375rem] text-ink-soft">
-        <Link
-          to={withNext("/login", location.pathname + location.search)}
-          onClick={onClose}
-          className="font-semibold text-ink underline underline-offset-2 active:opacity-70"
-        >
-          Sign in
-        </Link>{" "}
-        to see when your orders trade.
-      </p>
-    );
-  } else if (alerts.error && alerts.orders.length === 0) {
-    body = <ErrorNotice error={alerts.error} className="m-4" />;
-  } else if (alerts.orders.length === 0) {
-    body = <p className="px-4 py-5 text-[0.9375rem] text-ink-soft">None of your orders has traded yet.</p>;
-  } else {
-    body = (
-      <ul className="py-1">
-        {alerts.orders.map((order) => {
-          const at = tradedAt(order);
-          return (
-            <li key={order.id}>
-              <Link
-                to={`/horses/${order.horseSlug}/trade`}
-                onClick={onClose}
-                className={cx("flex items-start gap-3 px-4 py-3 -outline-offset-2 hover:bg-term-raised/40", ROW_PRESS)}
-              >
-                <Initial name={order.horseName} className="mt-0.5" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[0.9375rem] leading-snug text-ink">
-                    {fresh.has(fillKey(order)) && (
-                      <>
-                        <span className="inline-block rounded bg-ink px-1 align-[0.0625rem] text-[0.75rem] leading-4 font-semibold text-term-bg">
-                          New
-                        </span>{" "}
-                      </>
-                    )}
-                    {alertWords(order)}
-                  </span>
-                  <span className="mt-0.5 block text-[0.8125rem] text-ink-faint">
-                    {order.status === "open" && "Placed "}
-                    <time dateTime={at}>{placedAt(at)}</time> · {marketTicker(order.horseSlug)}
-                  </span>
-                </span>
-                <ChevronRight className="mt-2.5 size-4 shrink-0 text-ink-faint" aria-hidden />
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }
 
   return (
     <Sheet
@@ -681,7 +700,7 @@ function AlertsSheet({ open, onClose, alerts }: { open: boolean; onClose: () => 
         ) : undefined
       }
     >
-      {body}
+      <AlertsList alerts={alerts} fresh={fresh} onClose={onClose} />
     </Sheet>
   );
 }
@@ -732,10 +751,11 @@ export function PhoneTopBar({
               {/* The name comes from the text inside and starts with what the button shows: the ticker (14px, as on the
                   reference, where its capitals stand 10px tall), then the change in words (the pill reads it so; its
                   figures are 10px here, as on the reference, and 12px in the list of markets), then the horse and where
-                  the button leads. */}
+                  the button leads. Under 360px the pill is left to screen readers, so the whole ticker fits: the price
+                  just below shows the same change. */}
               <span className="truncate text-sm font-semibold text-ink">{ticker}</span>
               <span className="sr-only">, </span>
-              <ChangePill stats={market.stats} className="text-[0.625rem]!" />
+              <ChangePill stats={market.stats} className="text-[0.625rem]! max-[360px]:sr-only" />
               <span className="sr-only">, {market.horseName}. Markets</span>
               <ChevronDown className="size-4 shrink-0 text-ink" strokeWidth={2.5} aria-hidden />
             </button>

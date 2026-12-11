@@ -1,16 +1,17 @@
 /**
- * The member's orders in every horse on the practice market: the ones still
- * waiting, which can be cancelled here, and the ones that traded or were
- * cancelled.
+ * The member's orders in every horse on the practice market: the open ones,
+ * still waiting in a book, which can be cancelled here, and the ones that
+ * traded or were cancelled.
  */
 
 import { useId, useState } from "react";
 import { Link } from "react-router";
+import type { MarketOrderDto } from "@sodapop/shared";
 import { useTitle } from "../components/Layout.tsx";
 import { withNext } from "../components/member/next.ts";
-import { TradeAppFrame, useMyOrders } from "../components/trade/AppChrome.tsx";
+import { TradeAppFrame, useMyOpenOrders, useMyOrders } from "../components/trade/AppChrome.tsx";
 import { UnderlineTabs } from "../components/trade/controls.tsx";
-import { OrderCard, useCancelOrders } from "../components/trade/Orders.tsx";
+import { CancelRefusals, OrderCard, useCancelOrders } from "../components/trade/Orders.tsx";
 import { ErrorNotice, Spinner } from "../components/ui.tsx";
 import { useSession } from "../lib/session.tsx";
 
@@ -19,17 +20,20 @@ const LATEST = 100;
 
 type Tab = "open" | "done";
 
+const newestFirst = (orders: readonly MarketOrderDto[]) => [...orders].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
 function OrderLists() {
   const baseId = useId();
   const tabPrefix = `${baseId}-tab`;
   const panelId = `${baseId}-panel`;
   const [tab, setTab] = useState<Tab>("open");
-  const query = useMyOrders(true);
+  // The open orders come on their own, every one of them, as the latest hundred orders can leave out an older one still open.
+  const openQuery = useMyOpenOrders(true);
+  const allQuery = useMyOrders(true);
   const cancels = useCancelOrders();
-  const orders = query.data ?? [];
-  const newest = [...orders].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  const open = newest.filter((order) => order.status === "open");
-  const done = newest.filter((order) => order.status !== "open");
+  const open = newestFirst(openQuery.data ?? []);
+  const done = newestFirst((allQuery.data ?? []).filter((order) => order.status !== "open"));
+  const query = tab === "open" ? openQuery : allQuery;
   const shown = tab === "open" ? open : done;
 
   return (
@@ -49,7 +53,7 @@ function OrderLists() {
         />
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={`${tabPrefix}-${tab}`} className="px-4">
-        <ErrorNotice error={cancels.error} className="mt-3" />
+        <CancelRefusals cancels={cancels} withHorse className="mt-3" />
         {query.isPending ? (
           <p className="py-6">
             <Spinner label="Loading your orders" />
@@ -57,9 +61,7 @@ function OrderLists() {
         ) : query.error && !query.data ? (
           <ErrorNotice error={query.error} className="my-4" />
         ) : shown.length === 0 ? (
-          <p className="py-5 text-[0.9375rem] text-ink-soft">
-            {tab === "open" ? "No orders waiting." : "No orders traded or cancelled yet."}
-          </p>
+          <p className="py-5 text-[0.9375rem] text-ink-soft">{tab === "open" ? "No open orders." : "No orders traded or cancelled yet."}</p>
         ) : (
           <ul className="divide-y divide-term-line">
             {shown.map((order) => (
@@ -67,15 +69,15 @@ function OrderLists() {
                 <OrderCard
                   order={order}
                   showHorse
-                  onCancel={order.status === "open" ? () => cancels.cancel(order.id) : undefined}
+                  onCancel={order.status === "open" ? () => cancels.cancel(order) : undefined}
                   cancelling={cancels.isCancelling(order.id)}
                 />
               </li>
             ))}
           </ul>
         )}
-        {orders.length >= LATEST && (
-          <p className="border-t border-term-line py-3 text-[0.8125rem] text-ink-faint">Your latest {LATEST} orders.</p>
+        {tab === "done" && !query.isPending && (allQuery.data?.length ?? 0) >= LATEST && (
+          <p className="border-t border-term-line py-3 text-[0.8125rem] text-ink-faint">From your latest {LATEST} orders.</p>
         )}
       </div>
     </div>

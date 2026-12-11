@@ -18,6 +18,28 @@ export function marketTicker(slug: string): string {
 /** How often the book and the trades are fetched again while a market is open on screen. */
 export const POLL_MS = 3_000;
 
+const zonedFormats = new WeakMap<Intl.DateTimeFormatOptions, Map<string, Intl.DateTimeFormat>>();
+
+/**
+ * A US English date formatter for a time zone, made once for each set of
+ * options and zone: making one costs far more than using it, and the lists
+ * on these screens format a date on every row. Pass options kept in a
+ * constant, as they are looked up by the object itself.
+ */
+export function zonedFormat(options: Intl.DateTimeFormatOptions, timeZone: string): Intl.DateTimeFormat {
+  let byZone = zonedFormats.get(options);
+  if (!byZone) {
+    byZone = new Map();
+    zonedFormats.set(options, byZone);
+  }
+  let format = byZone.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+    byZone.set(timeZone, format);
+  }
+  return format;
+}
+
 /** A choice on the trading screens remembered in the browser, such as the span of each candle. */
 export function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (value: T) => void] {
   const [value, setValue] = useState<T>(() => {

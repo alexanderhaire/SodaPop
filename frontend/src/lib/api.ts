@@ -15,7 +15,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export interface RequestOptions {
+  /** Stops the request, as react-query does with a query it no longer needs. */
+  signal?: AbortSignal;
+  /** Gives up after this long, so a connection that hangs fails instead of waiting for ever. */
+  timeoutMs?: number;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const init: RequestInit = { method, headers, credentials: "same-origin" };
   if (body instanceof FormData) {
@@ -25,14 +32,37 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     init.body = JSON.stringify(body);
   }
 
+  // One signal stops the request, whether the caller stops it or it runs out of time.
+  const { signal, timeoutMs } = options;
+  const controller = signal || timeoutMs !== undefined ? new AbortController() : null;
+  const stop = () => controller?.abort();
+  let timedOut = false;
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true;
+          stop();
+        }, timeoutMs);
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
+  if (controller) init.signal = controller.signal;
+
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`/api${path}`, init);
-  } catch {
+    // The answer can stall part way through too.
+    text = await response.text();
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
+    if (timedOut) throw new ApiError(0, "timeout", "SodaPop is taking too long to answer. Check your connection and try again.");
     throw new ApiError(0, "network", "Could not reach SodaPop. Check your connection and try again.");
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
 
-  const text = await response.text();
   let data: unknown = null;
   if (text) {
     try {
@@ -43,12 +73,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (!response.ok) {
     const error = (data as ApiErrorBody | null)?.error;
-    throw new ApiError(
-      response.status,
-      error?.code ?? "error",
-      error?.message ?? "Something went wrong. Please try again.",
-      error?.fields,
-    );
+    throw new ApiError(response.status, error?.code ?? "error", error?.message ?? "Something went wrong. Please try again.", error?.fields);
   }
   return data as T;
 }
@@ -60,7 +85,7 @@ export interface UploadResult {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
+  get: <T>(path: string, options?: RequestOptions) => request<T>("GET", path, undefined, options),
   post: <T = { ok: true }>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   put: <T = { ok: true }>(path: string, body: unknown) => request<T>("PUT", path, body),
   patch: <T = { ok: true }>(path: string, body: unknown) => request<T>("PATCH", path, body),

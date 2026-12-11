@@ -255,6 +255,13 @@
     background-color: #0a0b0d;
     color-scheme: dark;
   }
+  /* Narrower than the desktop layout (useWideScreen in components/trade/common.tsx), where the sheets are, the
+     scrollbar's room is kept while a sheet stops the page scrolling, so the page behind does not shift sideways. */
+  @media (width < 1024px) {
+    html.terminal-page {
+      scrollbar-gutter: stable;
+    }
+  }
   html.terminal-page body {
     background-image: none;
   }

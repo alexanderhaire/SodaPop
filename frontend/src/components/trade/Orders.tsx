@@ -5,30 +5,27 @@
  * under the book.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { ORDER_SOURCES, ORDER_TYPES, type MarketDto, type MarketOrderDto } from "@sodapop/shared";
-import { api } from "../../lib/api.ts";
+import { api, errorMessage } from "../../lib/api.ts";
 import { calendarZoneName, count, plural, usd2 } from "../../lib/format.ts";
 import { useSave } from "../../lib/session.tsx";
 import { withNext } from "../member/next.ts";
-import { cx, ErrorNotice } from "../ui.tsx";
-import { marketTicker } from "./common.tsx";
+import { cx, ErrorNotice, Notice } from "../ui.tsx";
+import { marketTicker, zonedFormat } from "./common.tsx";
 
 type Tab = "open" | "done" | "shares";
 
 // --- an order in words ---------------------------------------------------------------------------
 
+const PLACED: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+
 /** When an order was placed, on SodaPop's calendar: "Dec 10, 3:49 PM". */
 export function placedAt(iso: string): string {
-  return new Date(iso).toLocaleString("en-US", {
-    timeZone: calendarZoneName(),
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return zonedFormat(PLACED, calendarZoneName()).format(new Date(iso));
 }
 
 /** The price an order names: its limit, or for a market order the furthest it could go. */
@@ -58,37 +55,97 @@ function cancelNote(order: MarketOrderDto): string | null {
   return order.cancelReason;
 }
 
+/** "the order to buy 2 shares at $80.00", and with `withHorse` " in Soda Pop" after it. */
+function orderWords(order: MarketOrderDto, withHorse: boolean): string {
+  return `the order to ${order.side} ${plural(order.units, "share")} at ${priceWords(order)}${withHorse ? ` in ${order.horseName}` : ""}`;
+}
+
 function cancelLabel(order: MarketOrderDto, withHorse: boolean): string {
-  return `Cancel the order to ${order.side} ${plural(order.units, "share")} at ${priceWords(order)}${withHorse ? ` in ${order.horseName}` : ""}`;
+  return `Cancel ${orderWords(order, withHorse)}`;
 }
 
 // --- cancelling ----------------------------------------------------------------------------------
 
+/** A cancel the server refused, with the order it was for. */
+interface Refusal {
+  order: MarketOrderDto;
+  error: unknown;
+}
+
+const without = (ids: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set([...ids].filter((entry) => entry !== id));
+
 /**
- * Cancelling the viewer's orders: one at a time, or every waiting one after
- * a question, for any list of them. Each list keeps its own.
+ * Cancelling the viewer's orders: one at a time, or every open one after a
+ * question, for any list of them. Each list keeps its own. Each order's cancel
+ * is followed on its own, so cancelling a second order before the first is
+ * done never hides that the first is still on its way, or why it was refused.
  */
 export function useCancelOrders() {
-  const one = useSave((orderId: string) => api.post<MarketOrderDto>(`/orders/${orderId}/cancel`, {}));
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const [refusals, setRefusals] = useState<readonly Refusal[]>([]);
   // One at a time, so each is cancelled or the first refusal stops the rest and says why.
   const all = useSave(async (orderIds: readonly string[]) => {
     for (const orderId of orderIds) await api.post<MarketOrderDto>(`/orders/${orderId}/cancel`, {});
   });
   const [confirming, setConfirming] = useState(false);
+  const cancel = async (order: MarketOrderDto) => {
+    // A new cancel clears what the ones before it were told; a refusal still on its way shows when it comes.
+    setRefusals([]);
+    setPending((current) => new Set(current).add(order.id));
+    try {
+      await api.post<MarketOrderDto>(`/orders/${order.id}/cancel`, {});
+      // "Cancelling…" lasts until the lists show the order gone.
+      await queryClient.invalidateQueries();
+    } catch (error) {
+      setRefusals((current) => [...current.filter((entry) => entry.order.id !== order.id), { order, error }]);
+    } finally {
+      setPending((current) => without(current, order.id));
+    }
+  };
   return {
-    cancel: (orderId: string) => one.mutate(orderId),
+    cancel: (order: MarketOrderDto) => void cancel(order),
     /** True while this order's cancel is on its way. */
-    isCancelling: (orderId: string) => one.isPending && one.variables === orderId,
+    isCancelling: (orderId: string) => pending.has(orderId),
     /** True while "Cancel all" waits for a yes or a no. */
     confirming,
     setConfirming,
-    cancelAll: (orderIds: readonly string[]) => all.mutate(orderIds, { onSettled: () => setConfirming(false) }),
+    cancelAll: (orderIds: readonly string[]) => {
+      setRefusals([]);
+      all.mutate(orderIds, { onSettled: () => setConfirming(false) });
+    },
     cancellingAll: all.isPending,
-    error: one.error ?? all.error,
+    /** The cancels refused since the last one started, each with its order. */
+    refusals,
+    /** Why "Cancel all" stopped, if it did. */
+    allError: all.error,
   };
 }
 
 export type OrderCancels = ReturnType<typeof useCancelOrders>;
+
+/** Why cancels were refused, each naming its order, as the order may be gone from the list by the time the answer comes. */
+export function CancelRefusals({
+  cancels,
+  withHorse = false,
+  className,
+}: {
+  cancels: OrderCancels;
+  withHorse?: boolean;
+  className?: string;
+}) {
+  if (cancels.refusals.length === 0 && !cancels.allError) return null;
+  return (
+    <div className={cx("space-y-2", className)}>
+      {cancels.refusals.map(({ order, error }) => (
+        <Notice key={order.id} tone="danger">
+          Could not cancel {orderWords(order, withHorse)}. {errorMessage(error)}
+        </Notice>
+      ))}
+      <ErrorNotice error={cancels.allError} />
+    </div>
+  );
+}
 
 /**
  * "Cancel all", then a question with two answers, so no order goes by one
@@ -130,7 +187,7 @@ function CancelAll({ orderIds, cancels, size }: { orderIds: readonly string[]; c
   return (
     <div role="group" aria-labelledby={questionId} className="flex flex-wrap items-center gap-2">
       <span id={questionId} className={cx("text-ink-soft", size === "large" && "w-full text-[0.9375rem]")}>
-        Cancel all {orderIds.length} waiting orders?
+        Cancel all {orderIds.length} open orders?
       </span>
       <button
         type="button"
@@ -272,7 +329,7 @@ export function OrderCard({
   );
 }
 
-/** The phone's "Open orders" tab: the viewer's waiting orders in this horse, each with Cancel. */
+/** The phone's "Open orders" tab: the viewer's orders waiting in this horse's book, each with Cancel. */
 export function OpenOrdersPanel({ market, horseName }: { market: MarketDto; horseName: string }) {
   const cancels = useCancelOrders();
   const headingId = useId();
@@ -282,23 +339,23 @@ export function OpenOrdersPanel({ market, horseName }: { market: MarketDto; hors
   return (
     <section aria-labelledby={headingId} className="px-4">
       <h2 id={headingId} className="sr-only">
-        Your orders waiting in {horseName}
+        Your open orders in {horseName}
       </h2>
-      <ErrorNotice error={cancels.error} className="mt-3" />
+      <CancelRefusals cancels={cancels} className="mt-3" />
       {open.length === 0 ? (
-        <p className="py-4 text-[0.9375rem] text-ink-soft">No orders waiting.</p>
+        <p className="py-4 text-[0.9375rem] text-ink-soft">No open orders.</p>
       ) : (
         <>
           {open.length > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-term-line py-3">
-              {!cancels.confirming && <p className="text-[0.9375rem] text-ink-soft">{plural(open.length, "order")} waiting</p>}
+              {!cancels.confirming && <p className="text-[0.9375rem] text-ink-soft">{plural(open.length, "open order")}</p>}
               <CancelAll orderIds={open.map((order) => order.id)} cancels={cancels} size="large" />
             </div>
           )}
           <ul className="divide-y divide-term-line">
             {open.map((order) => (
               <li key={order.id}>
-                <OrderCard order={order} onCancel={() => cancels.cancel(order.id)} cancelling={cancels.isCancelling(order.id)} />
+                <OrderCard order={order} onCancel={() => cancels.cancel(order)} cancelling={cancels.isCancelling(order.id)} />
               </li>
             ))}
           </ul>
@@ -398,7 +455,7 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
           )}
         </div>
         <div id={panelId} role="tabpanel" aria-labelledby={tabId(tab)}>
-          <ErrorNotice error={cancels.error} className="mx-3 mt-3" />
+          <CancelRefusals cancels={cancels} className="mx-3 mt-3" />
           {!viewer.signedIn ? (
             <SignInLine what={tab === "shares" ? "shares" : "orders"} className="px-3 py-4 text-sm" />
           ) : tab === "shares" ? (
@@ -411,9 +468,7 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
               ))}
             </dl>
           ) : rows.length === 0 ? (
-            <p className="px-3 py-4 text-sm text-ink-soft">
-              {tab === "open" ? "No orders waiting." : "No orders traded or cancelled yet."}
-            </p>
+            <p className="px-3 py-4 text-sm text-ink-soft">{tab === "open" ? "No open orders." : "No orders traded or cancelled yet."}</p>
           ) : (
             <div
               className="relative overflow-x-auto"
@@ -479,7 +534,7 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
                               type="button"
                               className="min-h-6 cursor-pointer rounded px-2 text-xs font-semibold text-ink-soft ring-1 ring-rule hover:text-ink hover:ring-ink-faint disabled:opacity-50"
                               disabled={cancels.isCancelling(order.id)}
-                              onClick={() => cancels.cancel(order.id)}
+                              onClick={() => cancels.cancel(order)}
                               aria-label={cancelLabel(order, false)}
                             >
                               Cancel

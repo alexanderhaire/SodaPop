@@ -5,6 +5,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -120,6 +121,10 @@ export function Sheet({
     };
   }, [visible]);
 
+  // A tap outside lands on the dialog element itself, under the backdrop. It closes the sheet only if the press began and
+  // ended there: a press that began in the sheet and slid off, as when selecting text, is also sent to the dialog element.
+  const backdropPress = useRef({ began: false, ended: false });
+
   // Pulling a sheet down by its top bar closes it, as on a phone. The Close button, Escape and a tap outside do the same.
   const pull = useRef<{ from: number; moved: number; at: number } | null>(null);
   const letGo = () => {
@@ -170,9 +175,16 @@ export function Sheet({
         event.preventDefault();
         onClose();
       }}
+      onPointerDown={(event) => {
+        backdropPress.current = { began: event.target === ref.current, ended: false };
+      }}
+      onPointerUp={(event) => {
+        backdropPress.current.ended = event.target === ref.current;
+      }}
       onClick={(event) => {
-        // A tap on the backdrop lands on the dialog element itself.
-        if (event.target === ref.current) onClose();
+        const press = backdropPress.current;
+        backdropPress.current = { began: false, ended: false };
+        if (event.target === ref.current && press.began && press.ended) onClose();
       }}
       className={cx(
         "slide-sheet overflow-hidden border border-term-line bg-term-panel p-0 text-ink shadow-2xl backdrop:bg-black/65",
@@ -391,10 +403,16 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
 
 // --- tabs underlined like an exchange's ----------------------------------------------------------------
 
+/** Where a tab sits in its row, from the row's left edge. */
+interface TabPlace {
+  left: number;
+  width: number;
+}
+
 export interface TabChoice<V extends string> {
   value: V;
   label: string;
-  /** A number after the label, such as the orders waiting; left out when zero. */
+  /** A number after the label, such as the open orders; left out when zero. */
   count?: number;
 }
 
@@ -426,27 +444,71 @@ export function UnderlineTabs<V extends string>({
   fill?: boolean;
   className?: string;
 }) {
-  // Where the bar sits: under the chosen tab, measured, so it can slide between tabs of any width.
+  // Where each tab sits in the row, and how wide the row is and what it holds, as the browser last laid them out.
+  // They are measured in a ResizeObserver, which reports just after the browser lays out the page, so changing tabs
+  // never makes it lay out the page again at once: the bar slides to where the chosen tab was measured.
   const row = useRef<HTMLDivElement>(null);
-  const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
+  const measured = useRef<{ places: ReadonlyMap<string, TabPlace>; clientWidth: number; scrollWidth: number } | null>(null);
+  const chosenId = `${idPrefix}-${value}`;
+  const chosen = useRef(chosenId);
+  const [bar, setBar] = useState<TabPlace | null>(null);
   const shape = tabs.map((tab) => `${tab.value}:${tab.label}:${tab.count ?? ""}`).join("|");
+  const placeBar = useCallback(() => {
+    const spot = measured.current?.places.get(chosen.current) ?? null;
+    setBar((current) => (current && spot && current.left === spot.left && current.width === spot.width ? current : spot));
+  }, []);
+  // The chosen tab, by a tap, a key or on arrival, comes whole into view in a row that scrolls, clear of the fade.
+  const reveal = useCallback(
+    (behavior: ScrollBehavior) => {
+      const element = row.current;
+      const layout = measured.current;
+      const spot = layout?.places.get(chosen.current);
+      if (!element || !layout || !spot || fill || layout.scrollWidth <= layout.clientWidth + 1) return;
+      const margin = 12;
+      const left = spot.left - margin;
+      const right = spot.left + spot.width + margin - layout.clientWidth;
+      if (element.scrollLeft > left) element.scrollTo({ left, behavior });
+      else if (element.scrollLeft < right) element.scrollTo({ left: right, behavior });
+    },
+    [fill],
+  );
+  // The tabs as last brought into view: on arrival, once the row is on screen, the chosen tab is in view from the start,
+  // and when the tabs change, as when a count appears and widens one, it is brought back into view.
+  const revealedFor = useRef<string | null>(null);
+  const revealKey = `${fill}|${shape}`;
   useLayoutEffect(() => {
     const element = row.current;
     if (!element) return;
-    const measure = () => {
-      const chosen = element.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-      setBar((current) => {
-        if (!chosen) return null;
-        const next = { left: chosen.offsetLeft, width: chosen.offsetWidth };
-        return current && current.left === next.left && current.width === next.width ? current : next;
-      });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
+    const tabElements = [...element.querySelectorAll<HTMLElement>('[role="tab"]')];
+    const observer = new ResizeObserver(() => {
+      measured.current = {
+        places: new Map(tabElements.map((tab) => [tab.id, { left: tab.offsetLeft, width: tab.offsetWidth }])),
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+      };
+      placeBar();
+      if (revealedFor.current !== revealKey && element.clientWidth > 0) {
+        const arriving = revealedFor.current === null;
+        revealedFor.current = revealKey;
+        reveal(arriving || lessMotion() ? "instant" : "smooth");
+      }
+    });
     observer.observe(element);
-    for (const tab of element.querySelectorAll('[role="tab"]')) observer.observe(tab);
+    for (const tab of tabElements) observer.observe(tab);
     return () => observer.disconnect();
-  }, [value, shape]);
+  }, [revealKey, placeBar, reveal]);
+  // A new choice: the bar slides under it at once, and in a row that scrolls the tab comes into view when the page is next drawn.
+  const firstChoice = useRef(true);
+  useLayoutEffect(() => {
+    chosen.current = chosenId;
+    placeBar();
+    if (firstChoice.current) {
+      firstChoice.current = false;
+      return;
+    }
+    const frame = requestAnimationFrame(() => reveal(lessMotion() ? "instant" : "smooth"));
+    return () => cancelAnimationFrame(frame);
+  }, [chosenId, placeBar, reveal]);
 
   // Whether tabs are hidden past the right edge of a row that scrolls, as the figures row above the chart shows it.
   const [more, setMore] = useState(false);
@@ -464,18 +526,6 @@ export function UnderlineTabs<V extends string>({
       element.removeEventListener("scroll", measure);
     };
   }, [fill, shape]);
-  // The chosen tab, by a tap, a key or on arrival, comes whole into view in a row that scrolls, clear of the fade.
-  useEffect(() => {
-    const element = row.current;
-    const chosen = element?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (!element || !chosen || fill || element.scrollWidth <= element.clientWidth + 1) return;
-    const margin = 12;
-    const left = chosen.offsetLeft - margin;
-    const right = chosen.offsetLeft + chosen.offsetWidth + margin - element.clientWidth;
-    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
-    if (element.scrollLeft > left) element.scrollTo({ left, behavior });
-    else if (element.scrollLeft < right) element.scrollTo({ left: right, behavior });
-  }, [value, fill, shape]);
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = tabs.findIndex((tab) => tab.value === value);

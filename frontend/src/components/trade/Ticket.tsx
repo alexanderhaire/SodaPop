@@ -30,7 +30,7 @@ export interface TicketState {
   side: OrderSide;
   type: OrderType;
   priceCents: number | null;
-  /** Set once the member types or picks a price, so the book stops suggesting one. */
+  /** Set once the member types or picks a price, so the book no longer suggests one when they change side. */
   priceChosen: boolean;
 }
 
@@ -59,12 +59,15 @@ function Line({ label, children, strong }: { label: string; children: ReactNode;
 
 function outcome(order: MarketOrderDto, unitsTraded: number, paused: boolean): string {
   const verb = order.side === "buy" ? "Bought" : "Sold";
-  const average = order.averagePriceCents === null ? "" : ` at ${usd2(order.averagePriceCents)} on average`;
+  // One share has a price, not an average.
+  const average = order.averagePriceCents === null ? "" : ` at ${usd2(order.averagePriceCents)}${unitsTraded === 1 ? "" : " on average"}`;
   if (unitsTraded > 0 && order.status === "filled") return `${verb} ${plural(unitsTraded, "share")}${average}.`;
   if (unitsTraded > 0 && order.status === "cancelled")
     return `${verb} ${plural(unitsTraded, "share")}${average}. ${order.cancelReason ?? ""}`.trim();
-  if (unitsTraded > 0)
-    return `${unitsTraded} of ${plural(order.units, "share")} traded${average}. The other ${order.units - order.unitsFilled} wait in the book.`;
+  if (unitsTraded > 0) {
+    const rest = order.units - order.unitsFilled;
+    return `${unitsTraded} of ${plural(order.units, "share")} traded${average}. ${rest === 1 ? "The other share waits" : `The other ${rest} wait`} in the book.`;
+  }
   if (order.status === "cancelled") return order.cancelReason ?? "Nothing traded, and the order was cancelled.";
   return paused ? "Your order is waiting for trading to reopen." : "Your order is waiting in the book until someone matches it.";
 }
@@ -109,16 +112,19 @@ export function Ticket({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [side]);
 
-  // Until the member picks a price, follow the book.
+  // The price is taken from the book once, when the ticket opens with none (and again when the member changes side or
+  // taps a price in the book), and never changes by itself after that, so it stays put while the member fills in the rest.
+  const missingPrice = !state.priceChosen && priceCents === null && suggestedPrice(market, side) !== null;
   useEffect(() => {
-    if (!state.priceChosen) onState({ priceCents: suggestedPrice(market, side) });
+    if (missingPrice) onState({ priceCents: suggestedPrice(market, side) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [side, bestBid, bestAsk, state.priceChosen]);
+  }, [missingPrice]);
 
   const blocked = side === "buy" ? viewer.buyBlocked : viewer.sellBlocked;
   const free = Math.max(viewer.unitsOwned - viewer.unitsOffered, 0);
   const maxUnits = side === "sell" ? free : viewer.roomToBuy;
   const tooMany = units !== null && maxUnits !== null && units > maxUnits;
+  const noRoom = side === "sell" ? "All your shares are already in waiting orders." : "You cannot buy more shares in this horse now.";
   const needsAnswer = side === "buy" && askInsider && insider === "";
 
   // What the order would meet now. The book can change before it arrives.
@@ -157,6 +163,8 @@ export function Ticket({
   const submit = () => {
     if (!canSend || units === null) return;
     const wasPaused = paused;
+    // The box shows what this order did, or why it was refused, not the last one's result as well.
+    setPlaced(null);
     place.mutate(
       {
         side,
@@ -182,7 +190,10 @@ export function Ticket({
         type="button"
         role="radio"
         aria-checked={active}
-        onClick={() => choose({ side: value })}
+        // The other side's price from the book, unless the member chose a price.
+        onClick={() =>
+          choose({ side: value, ...(state.priceChosen || value === side ? {} : { priceCents: suggestedPrice(market, value) }) })
+        }
         className={cx(
           "flex-1 cursor-pointer rounded-md py-2 text-sm font-semibold transition-colors",
           active && value === "buy" && "bg-term-buy text-term-panel",
@@ -246,7 +257,11 @@ export function Ticket({
             <p className="text-xs leading-relaxed text-ink-soft">
               You own {plural(viewer.unitsOwned, "share")}
               {viewer.unitsOffered > 0 && `, ${viewer.unitsOffered} offered`}
-              {side === "buy" && viewer.roomToBuy !== null && !viewer.buyBlocked && `. You may buy ${plural(viewer.roomToBuy, "more")}`}.
+              {side === "buy" &&
+                viewer.roomToBuy !== null &&
+                !viewer.buyBlocked &&
+                `. You may buy up to ${plural(viewer.roomToBuy, "more share")}`}
+              .
             </p>
 
             {blocked ? (
@@ -267,8 +282,8 @@ export function Ticket({
                     <div className="mt-1.5 flex gap-1.5" role="group" aria-label="Use a price from the book">
                       {[
                         { label: "Bid", cents: bestBid, words: "the best bid" },
-                        { label: "Mid", cents: mid, words: "halfway between the best bid and the best offer" },
-                        { label: "Ask", cents: bestAsk, words: "the best offer" },
+                        { label: "Mid", cents: mid, words: "the price halfway between the best bid and the best ask" },
+                        { label: "Ask", cents: bestAsk, words: "the best ask" },
                       ].map((choice) => (
                         <button
                           key={choice.label}
@@ -276,7 +291,10 @@ export function Ticket({
                           disabled={choice.cents === null}
                           onClick={() => choice.cents !== null && choose({ priceCents: choice.cents, priceChosen: true })}
                           className="flex-1 cursor-pointer rounded border border-rule px-2 py-1 text-xs font-semibold text-ink-soft hover:border-ink-faint hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                          aria-label={choice.cents === null ? `${choice.label}: none` : `Use ${choice.words}, ${usd2(choice.cents)}`}
+                          // The name starts with the word on the button.
+                          aria-label={
+                            choice.cents === null ? `${choice.label}: none` : `${choice.label}: use ${choice.words}, ${usd2(choice.cents)}`
+                          }
                         >
                           {choice.label}
                         </button>
@@ -309,7 +327,7 @@ export function Ticket({
                     setUnits(next);
                     setPlaced(null);
                   }}
-                  error={tooMany ? `Up to ${maxUnits}` : undefined}
+                  error={!tooMany ? undefined : maxUnits === 0 ? noRoom : `Up to ${maxUnits}`}
                 />
                 {maxUnits !== null && maxUnits > 0 && (
                   <div
@@ -326,7 +344,7 @@ export function Ticket({
                           setPlaced(null);
                         }}
                         className="flex-1 cursor-pointer rounded border border-rule px-2 py-1 text-xs font-semibold text-ink-soft hover:border-ink-faint hover:text-ink"
-                        aria-label={`${part === 100 ? "All" : `${part}%`} of ${side === "sell" ? `your ${plural(maxUnits, "free share")}` : `the ${plural(maxUnits, "share")} you may buy`}`}
+                        aria-label={`${part === 100 ? "Max: all" : `${part}%`} of ${side === "sell" ? `your ${plural(maxUnits, "free share")}` : `the ${plural(maxUnits, "share")} you may buy`}`}
                       >
                         {part === 100 ? "Max" : `${part}%`}
                       </button>
@@ -385,8 +403,9 @@ export function Ticket({
                 )}
                 {type === "market" && sweep && units !== null && sweep.units < units && !marketRefused && (
                   <p className="mt-2 text-xs leading-snug text-gold">
-                    Only {plural(sweep.units, "share")} {side === "buy" ? "are offered" : "are wanted"} within {BAND} of the best price. The
-                    other {units - sweep.units} would be cancelled.
+                    Only {plural(sweep.units, "share")} {sweep.units === 1 ? "is" : "are"} {side === "buy" ? "offered" : "wanted"} within{" "}
+                    {BAND} of the best price. {units - sweep.units === 1 ? "The other share" : `The other ${units - sweep.units}`} would be
+                    cancelled.
                   </p>
                 )}
                 {ownInTheWay && (

@@ -11,9 +11,33 @@
  * Like the practice market it shows, it runs only on sample data.
  */
 
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowDownRight, ArrowUpRight, BookOpen, ChevronDown, CirclePause, CirclePlay, Star, X } from "lucide-react";
+import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  BookOpen,
+  ChevronDown,
+  CirclePause,
+  CirclePlay,
+  LoaderCircle,
+  Star,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
   CANDLE_INTERVALS,
@@ -23,6 +47,8 @@ import {
   type MarketOrderDto,
   type MarketSummaryDto,
   type OfferingDetailDto,
+  type OrderSide,
+  type ValuePoint,
 } from "@sodapop/shared";
 import { useTitle } from "../components/Layout.tsx";
 import { BottomNav, DesktopTopBar, NAV_CLEARANCE, NAV_TOP, PhoneTopBar } from "../components/trade/AppChrome.tsx";
@@ -55,33 +81,68 @@ import {
   type Indicator,
 } from "../components/trade/PriceChart.tsx";
 import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ticket.tsx";
-import { cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
-import { api, ApiError } from "../lib/api.ts";
+import { Button, cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
+import { api, ApiError, errorMessage } from "../lib/api.ts";
 import { count, plural, usd2 } from "../lib/format.ts";
 
-/** One line for each waiting order that traded since the last look, while the screen is open. */
-function useFillNotes(orders: readonly MarketOrderDto[] | undefined) {
-  const seen = useRef<Map<string, number> | null>(null);
+/** How long a request for the market may take before it is given up, so one that hangs cannot stop the polls. */
+const REQUEST_TIMEOUT_MS = 10_000;
+
+/** How long the market on screen may go without a fresh answer before the screen says it may be out of date. */
+const STALE_MS = 10_000;
+
+/** What a note says about an order that traded since the last look. One share has a price, not an average. */
+function fillText(order: MarketOrderDto): string {
+  const average =
+    order.averagePriceCents === null ? "" : `, at ${usd2(order.averagePriceCents)}${order.unitsFilled === 1 ? "" : " on average"}`;
+  const what = `${order.side} ${plural(order.units, "share")} at ${usd2(order.limitPriceCents)}`;
+  if (order.status === "filled") return `Your order to ${what} has traded${average}.`;
+  if (order.status === "cancelled") return `Your order to ${what} was cancelled after ${order.unitsFilled} traded${average}.`;
+  const has = order.unitsFilled === 1 ? "has" : "have";
+  return `${order.unitsFilled} of the ${order.units} shares in your order to ${order.side} at ${usd2(order.limitPriceCents)} ${has} traded so far${average}.`;
+}
+
+/** Every order of the member's, as the notifications fetch them. */
+const MY_ORDERS_KEY = ["my-orders", "all"] as const;
+
+/**
+ * One line for each waiting order that traded since the last look, while the screen is open. The market lists the
+ * member's waiting orders but only their ten latest finished ones, so a waiting order that drops off the list is
+ * looked up among all their orders.
+ */
+function useFillNotes(orders: readonly MarketOrderDto[] | undefined, horse: string) {
+  const queryClient = useQueryClient();
+  // For each order last seen, in this horse: the shares traded, and whether it was waiting.
+  const seen = useRef<{ horse: string; orders: Map<string, { unitsFilled: number; open: boolean }> } | null>(null);
   const [notes, setNotes] = useState<{ key: string; text: string }[]>([]);
   useEffect(() => {
-    if (!orders) return;
-    const before = seen.current;
-    seen.current = new Map(orders.map((order) => [order.id, order.unitsFilled]));
+    if (!orders) {
+      seen.current = null;
+      return;
+    }
+    const before = seen.current?.horse === horse ? seen.current.orders : null;
+    const now = new Map(orders.map((order) => [order.id, { unitsFilled: order.unitsFilled, open: order.status === "open" }]));
+    seen.current = { horse, orders: now };
     // Orders placed from the ticket report there; only orders already seen waiting count here.
     if (!before) return;
-    const fresh = orders.flatMap((order) => {
-      const was = before.get(order.id);
-      if (was === undefined || order.unitsFilled <= was) return [];
-      const what = `${order.side} ${plural(order.units, "share")} at ${usd2(order.limitPriceCents)}`;
-      const average = order.averagePriceCents === null ? "" : `, at ${usd2(order.averagePriceCents)} on average`;
-      const text =
-        order.status === "filled"
-          ? `Your order to ${what} has traded${average}.`
-          : `${order.unitsFilled} of your order to ${what} ${order.unitsFilled === 1 ? "has" : "have"} traded so far${average}.`;
-      return [{ key: `${order.id}:${order.unitsFilled}`, text }];
-    });
-    if (fresh.length > 0) setNotes((current) => [...current, ...fresh].slice(-3));
-  }, [orders]);
+    const note = (traded: readonly MarketOrderDto[], filledBefore: (id: string) => number | undefined) => {
+      const fresh = traded.flatMap((order) => {
+        const was = filledBefore(order.id);
+        return was === undefined || order.unitsFilled <= was ? [] : [{ key: `${order.id}:${order.unitsFilled}`, text: fillText(order) }];
+      });
+      if (fresh.length > 0) {
+        setNotes((current) => [...current, ...fresh.filter((next) => !current.some((shown) => shown.key === next.key))].slice(-3));
+      }
+    };
+    note(orders, (id) => before.get(id)?.unitsFilled);
+    const gone = new Map([...before].filter(([id, order]) => order.open && !now.has(id)).map(([id, order]) => [id, order.unitsFilled]));
+    if (gone.size > 0) {
+      queryClient
+        .fetchQuery({ queryKey: MY_ORDERS_KEY, queryFn: () => api.get<MarketOrderDto[]>("/orders?which=all"), staleTime: 0 })
+        .then((all) => note(all, (id) => gone.get(id)))
+        .catch(() => {});
+    }
+  }, [orders, horse, queryClient]);
   // Each note goes after a while, or when dismissed.
   useEffect(() => {
     if (notes.length === 0) return;
@@ -131,6 +192,94 @@ function useFlash(value: number | null): { direction: "up" | "down"; key: number
   return flash;
 }
 
+// --- when the market cannot be reached -------------------------------------------------------------
+
+/**
+ * Whether the market on screen may be out of date: its last poll failed, or no fresh answer has come for a while (a
+ * request that hangs fails only when it times out, and a phone without signal may not even ask). Time the page spends
+ * out of sight does not count, so coming back to it does not flash the warning while the next poll is on its way. It
+ * looks at the query once a second, so the screen draws again only when the answer changes, not on every poll.
+ */
+function useStale(queryKey: QueryKey): boolean {
+  const queryClient = useQueryClient();
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    let visibleSince = Date.now();
+    const check = () => {
+      const state = queryClient.getQueryState(queryKey);
+      if (!state || state.dataUpdatedAt === 0) return setStale(false);
+      const late = document.visibilityState === "visible" && Date.now() - Math.max(state.dataUpdatedAt, visibleSince) > STALE_MS;
+      setStale(state.status === "error" || late);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") visibleSince = Date.now();
+      check();
+    };
+    check();
+    const timer = window.setInterval(check, 1_000);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [queryClient, queryKey]);
+  return stale;
+}
+
+/**
+ * Figures that may be out of date, and a chart still loading a new span, are greyed out. They lose their colour but
+ * not their contrast, so every word stays as easy to read (fading them back would take the faintest below 4.5:1).
+ */
+const FADE = "transition-[filter] duration-300 motion-reduce:transition-none";
+const FADED = "grayscale";
+
+/** Says so while the market on screen may be out of date. The status area stays on the page, so the words are read out as they appear. */
+function StaleNotice({ stale, className }: { stale: boolean; className?: string }) {
+  return (
+    <div role="status">
+      {stale && (
+        <p className={cx("flex items-center gap-2 bg-gold-soft leading-snug text-ink", className)}>
+          <TriangleAlert className="size-4 shrink-0 text-gold" aria-hidden />
+          These prices may be out of date. Trying to reach SodaPop again.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A query's error, kept on screen while the query asks again: asking again after a failure starts a query that never
+ * loaded afresh, which clears its error until the next answer. It goes once an answer comes, or for another page.
+ */
+function useKeptError(error: unknown, answered: boolean, page: string): unknown {
+  const [kept, setKept] = useState<{ page: string; error: unknown }>({ page, error: null });
+  const shown = answered ? null : (error ?? (kept.page === page ? kept.error : null));
+  if (shown !== kept.error || kept.page !== page) setKept({ page, error: shown });
+  return shown;
+}
+
+/** Asks again for something that could not be loaded, turning while the answer is on its way. */
+function TryAgain({ retry, size, className }: { retry: () => Promise<unknown>; size?: "sm" | "md"; className?: string }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <Button
+      variant="secondary"
+      size={size}
+      className={className}
+      // Not disabled while it turns, so keyboard focus stays on it.
+      aria-busy={trying || undefined}
+      onClick={() => {
+        if (trying) return;
+        setTrying(true);
+        void retry().finally(() => setTrying(false));
+      }}
+    >
+      {trying && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
+      Try again
+    </Button>
+  );
+}
+
 // --- what the chart shows, remembered in the browser ------------------------------------------------
 
 const VIEW_VALUES = CHART_VIEWS.map((choice) => choice.value);
@@ -176,31 +325,60 @@ function Controls({ settings }: { settings: ChartSettings }) {
   );
 }
 
+/** The candles for the chosen span, as their query stands. */
+interface ChartData {
+  candles: MarketCandlesDto | undefined;
+  /** The candles shown are the last span's, while the new span's load. */
+  loading: boolean;
+  error: unknown;
+  retry: () => Promise<unknown>;
+}
+
+/** Kept once, so a horse without book values hands the chart the same empty list each time. */
+const NO_POINTS: readonly ValuePoint[] = [];
+
 /** The chart the member chose: candles or a line, the depth of the book, or the candles as a table. */
 function ChartArea({
   settings,
   offering,
   market,
-  candles,
+  chart,
 }: {
   settings: ChartSettings;
   offering: OfferingDetailDto;
   market: MarketDto;
-  candles: MarketCandlesDto | undefined;
+  chart: ChartData;
 }) {
   const { view } = settings;
+  const { candles } = chart;
   if (view === "depth") return <DepthChart bids={market.bids} asks={market.asks} horseName={offering.horse.name} />;
   if (!candles) {
+    if (chart.error) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 px-4 py-6">
+          <Notice tone="danger" title="The chart could not be loaded" className="w-full max-w-sm">
+            {errorMessage(chart.error)}
+          </Notice>
+          <TryAgain retry={chart.retry} size="sm" />
+        </div>
+      );
+    }
     return (
       <div className="flex h-full items-center justify-center">
         <Spinner label="Loading the chart" />
       </div>
     );
   }
-  const bookPoints = offering.value?.points ?? [];
+  const bookPoints = offering.value?.points ?? NO_POINTS;
   if (view === "table") {
     return (
-      <CandleTableView candles={candles.candles} interval={candles.interval} bookPoints={bookPoints} horseName={offering.horse.name} />
+      <CandleTableView
+        candles={candles.candles}
+        interval={candles.interval}
+        bookPoints={bookPoints}
+        horseName={offering.horse.name}
+        indicators={settings.indicators}
+      />
     );
   }
   return (
@@ -224,14 +402,15 @@ function MarketNotices({ market, className }: { market: MarketDto; className?: s
         <Notice tone="warning" className={className} title={market.pause.kind === "race_day" ? "Paused for race day" : "Trading is paused"}>
           <p>{market.pause.note}</p>
           <p className="mt-1">
-            Orders can still be placed and cancelled. When trading reopens, every order that can trade does, at one price.
+            Limit orders can still be placed, and any order cancelled. When trading reopens, every order that can trade does, at one price.
           </p>
         </Notice>
       )}
       {market.insiderWindowClosed && market.state !== "paused" && (
         <Notice tone="info" className={className} title="People who work with the horse cannot trade for now">
-          The owners chose a race at {market.insiderWindowClosed.track}. Until the result is posted, the stable, its staff, the trainer, the
-          vet and the riders may not buy or sell.
+          The owners chose a race at {market.insiderWindowClosed.track}. Until the result is posted, or the end of the day after the race at
+          the latest, nobody who works with the horse may buy or sell: the stable and its staff, the trainer, the vet, the riders, SodaPop
+          staff or anyone else who works with it.
         </Notice>
       )}
     </>
@@ -295,15 +474,16 @@ function MarketPicker({
         >
           {horseName.slice(0, 1)}
         </span>
+        {/* The name starts with what the button shows, the market and the horse, then says where it leads. */}
         <span className="min-w-0">
           <span className="flex items-center gap-1 text-base leading-tight font-semibold">
-            <span className="sr-only">Markets. Now showing </span>
             {marketTicker(slug)}
             <ChevronDown className={cx("size-4 text-ink-faint transition-transform", open && "rotate-180")} aria-hidden />
-          </span>
+          </span>{" "}
           <span className="block truncate text-xs text-ink-faint">
             {horseName} · {stableName}
           </span>
+          <span className="sr-only">. Markets</span>
         </span>
       </button>
       {open && (
@@ -380,7 +560,17 @@ function Figure({ label, children, className }: { label: string; children: React
   );
 }
 
-function MarketHeader({ offering, market, picker }: { offering: OfferingDetailDto; market: MarketDto; picker: ReactNode }) {
+function MarketHeader({
+  offering,
+  market,
+  picker,
+  stale,
+}: {
+  offering: OfferingDetailDto;
+  market: MarketDto;
+  picker: ReactNode;
+  stale: boolean;
+}) {
   const { stats } = market;
   const flash = useFlash(stats.lastPriceCents);
   const change = dayChange(stats);
@@ -394,6 +584,8 @@ function MarketHeader({ offering, market, picker }: { offering: OfferingDetailDt
         key={flash?.key ?? 0}
         className={cx(
           "figure -mx-1 rounded px-1 text-xl font-semibold",
+          FADE,
+          stale && FADED,
           flash?.direction === "up" && "flash-up",
           flash?.direction === "down" && "flash-down",
           change && change.cents > 0 && "text-term-buy-text",
@@ -403,7 +595,7 @@ function MarketHeader({ offering, market, picker }: { offering: OfferingDetailDt
         <span className="sr-only">Last price </span>
         {stats.lastPriceCents === null ? "–" : usd2(stats.lastPriceCents)}
       </p>
-      <dl className="flex flex-wrap gap-x-8 gap-y-2">
+      <dl className={cx("flex flex-wrap gap-x-8 gap-y-2", FADE, stale && FADED)}>
         <Figure label="24h change">
           <Change stats={stats} />
         </Figure>
@@ -430,24 +622,32 @@ function MarketHeader({ offering, market, picker }: { offering: OfferingDetailDt
   );
 }
 
+/** Whether the chart fades back: its figures may be out of date, or it shows the last span's candles while the new span's load. */
+const chartFaded = (settings: ChartSettings, chart: ChartData, stale: boolean) => stale || (settings.view !== "depth" && chart.loading);
+
 function ChartPanel({
   settings,
   offering,
   market,
-  candles,
+  chart,
+  stale,
 }: {
   settings: ChartSettings;
   offering: OfferingDetailDto;
   market: MarketDto;
-  candles: MarketCandlesDto | undefined;
+  chart: ChartData;
+  stale: boolean;
 }) {
   return (
     <section aria-label="Charts" className="flex min-h-0 flex-col bg-term-panel [--chart-surface:var(--color-term-panel)]">
       <div className="border-b border-term-line px-3 py-1">
         <Controls settings={settings} />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ChartArea settings={settings} offering={offering} market={market} candles={candles} />
+      <div
+        className={cx("flex min-h-0 flex-1 flex-col", FADE, chartFaded(settings, chart, stale) && FADED)}
+        aria-busy={chart.loading || undefined}
+      >
+        <ChartArea settings={settings} offering={offering} market={market} chart={chart} />
       </div>
     </section>
   );
@@ -455,12 +655,12 @@ function ChartPanel({
 
 type BookView = "book" | "trades";
 
-function BookPanel({ market, onPrice }: { market: MarketDto; onPrice: (cents: number) => void }) {
+function BookPanel({ market, onPrice, stale }: { market: MarketDto; onPrice: (cents: number) => void; stale: boolean }) {
   const [view, setView] = useRemembered<BookView>("book", ["book", "trades"], "book");
   const baseId = useId();
   const tabs = [
     { value: "book", label: "Order book" },
-    { value: "trades", label: "Trades" },
+    { value: "trades", label: "Recent trades" },
   ] as const;
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
@@ -471,7 +671,12 @@ function BookPanel({ market, onPrice }: { market: MarketDto; onPrice: (cents: nu
   };
   return (
     <div className="flex min-h-0 flex-col bg-term-panel">
-      <div role="tablist" aria-label="Order book and trades" className="flex gap-4 border-b border-term-line px-3" onKeyDown={onTabKey}>
+      <div
+        role="tablist"
+        aria-label="Order book and recent trades"
+        className="flex gap-4 border-b border-term-line px-3"
+        onKeyDown={onTabKey}
+      >
         {tabs.map((tab) => (
           <button
             key={tab.value}
@@ -491,7 +696,12 @@ function BookPanel({ market, onPrice }: { market: MarketDto; onPrice: (cents: nu
           </button>
         ))}
       </div>
-      <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-tab-${view}`} className="flex min-h-0 flex-1 flex-col">
+      <div
+        id={`${baseId}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${baseId}-tab-${view}`}
+        className={cx("flex min-h-0 flex-1 flex-col", FADE, stale && FADED)}
+      >
         {view === "book" ? (
           <OrderBook market={market} onPrice={onPrice} titled={false} />
         ) : (
@@ -564,13 +774,13 @@ function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailD
         )}
       >
         {change === null ? (
-          <Missing words="No change over 24 hours yet" />
+          <Missing words="No change over the last 24 hours yet" />
         ) : (
           <>
             {way === "up" && <ArrowUpRight className="size-3" aria-hidden />}
             {way === "down" && <ArrowDownRight className="size-3" aria-hidden />}
             <span className="sr-only">{way === "up" ? "Up " : way === "down" ? "Down " : "No change, "}</span>
-            {Math.abs(change.percent).toFixed(2)}%<span className="sr-only"> over 24 hours</span>
+            {Math.abs(change.percent).toFixed(2)}%<span className="sr-only"> over the last 24 hours</span>
           </>
         )}
       </p>
@@ -636,8 +846,8 @@ function PhoneFigures({ market }: { market: MarketDto }) {
       >
         <FigurePair
           rows={[
-            { label: "High", words: "Highest price in 24 hours", value: price(stats.high24hCents) },
-            { label: "Low", words: "Lowest price in 24 hours", value: price(stats.low24hCents) },
+            { label: "High", words: "Highest price in the last 24 hours", value: price(stats.high24hCents) },
+            { label: "Low", words: "Lowest price in the last 24 hours", value: price(stats.low24hCents) },
           ]}
         />
         <FigurePair
@@ -648,8 +858,8 @@ function PhoneFigures({ market }: { market: MarketDto }) {
         />
         <FigurePair
           rows={[
-            { label: "Vol (USD)", words: "Traded in 24 hours, in US dollars", value: plainDollars(stats.volume24hCents) },
-            { label: "Vol (shares)", words: "Shares traded in 24 hours", value: count(stats.volume24hUnits) },
+            { label: "Vol (USD)", words: "Traded in the last 24 hours, in US dollars", value: plainDollars(stats.volume24hCents) },
+            { label: "Vol (shares)", words: "Shares traded in the last 24 hours", value: count(stats.volume24hUnits) },
           ]}
         />
         <FigurePair
@@ -660,7 +870,7 @@ function PhoneFigures({ market }: { market: MarketDto }) {
               value: price(market.bookValuePerShareCents),
               tone: market.bookValuePerShareCents === null ? undefined : "text-term-book-text",
             },
-            { label: "Trades", words: "Trades in 24 hours", value: count(stats.trades24h) },
+            { label: "Trades", words: "Trades in the last 24 hours", value: count(stats.trades24h) },
           ]}
         />
       </div>
@@ -707,47 +917,96 @@ function useScrollPadding(header: RefObject<HTMLElement | null>, bottom: string)
   }, [bottom]);
 }
 
+/**
+ * A tab's content draws again only while its tab shows. One out of sight keeps what it last drew, so a poll does not
+ * redraw it; it catches up as it shows again.
+ */
+const TabContent = memo(
+  function TabContent({ children }: { shown: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (_, next) => !next.shown,
+);
+
+/** A change to the ticket, or a way to work one out from the ticket as it stands. */
+type TicketChange = Partial<TicketState> | ((current: TicketState) => Partial<TicketState>);
+
 function PhoneScreen({
   offering,
   market,
-  candles,
+  chart,
   settings,
   horseLink,
   ticket,
   updateTicket,
   fills,
+  stale,
 }: {
   offering: OfferingDetailDto;
   market: MarketDto;
-  candles: MarketCandlesDto | undefined;
+  chart: ChartData;
   settings: ChartSettings;
   horseLink: string;
   ticket: TicketState;
-  updateTicket: (next: Partial<TicketState>) => void;
+  updateTicket: (change: TicketChange) => void;
   fills: FillNotes;
+  stale: boolean;
 }) {
   const baseId = useId();
   const mainPrefix = `${baseId}-main`;
   const lowerPrefix = `${baseId}-lower`;
   const bookHeadingId = `${baseId}-book`;
-  const [tab, setTab] = useState<MainTab>("charts");
+  // The tab showing, and how many times the tabs have changed. The parts that glow when a figure changes start afresh
+  // each time their tab shows again, so they do not glow for everything that changed while it was out of sight.
+  const [shown, setShown] = useState<{ tab: MainTab; times: number }>({ tab: "charts", times: 0 });
+  const { tab, times } = shown;
   const [lower, setLower] = useRemembered<LowerTab>("lower", LOWER_TABS, "book");
   const horse = offering.horse.name;
   const openOrders = market.viewer.orders.filter((order) => order.status === "open").length;
   const header = useRef<HTMLDivElement>(null);
   useScrollPadding(header, tab === "charts" ? `calc(${PINNED_BOTTOM} + 3rem)` : `calc(${NAV_TOP} + 0.5rem)`);
 
+  // The handlers given to the book stay the same from one poll to the next, so the book need not draw again for them.
+  // They read the market as it is when they run.
+  const latestMarket = useRef(market);
+  useLayoutEffect(() => {
+    latestMarket.current = market;
+  });
+
   // Each tab opens at its top. When the control that switched tabs goes with the old tab, focus moves to the new tab.
-  const showTab = (next: MainTab, moveFocus = false) => {
-    setTab(next);
-    window.scrollTo({ top: 0, behavior: "instant" });
-    if (moveFocus) document.getElementById(`${mainPrefix}-${next}`)?.focus({ preventScroll: true });
-  };
-  const pickSide = (side: "buy" | "sell") => {
-    updateTicket({ side, ...(ticket.priceChosen ? {} : { priceCents: suggestedPrice(market, side) }) });
+  // The ticket takes its price from the book as it opens, unless the member has chosen one.
+  const showTab = useCallback(
+    (next: MainTab, moveFocus = false) => {
+      if (next !== tab) {
+        if (next === "trade") {
+          updateTicket((current) => (current.priceChosen ? {} : { priceCents: suggestedPrice(latestMarket.current, current.side) }));
+        }
+        setShown((current) => ({ tab: next, times: current.times + 1 }));
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+      if (moveFocus) document.getElementById(`${mainPrefix}-${next}`)?.focus({ preventScroll: true });
+    },
+    [tab, mainPrefix, updateTicket],
+  );
+  const pickSide = (side: OrderSide) => {
+    updateTicket((current) => ({ side, ...(current.priceChosen ? {} : { priceCents: suggestedPrice(market, side) }) }));
     showTab("trade", true);
   };
-  const choosePrice = (cents: number) => updateTicket({ priceCents: cents, priceChosen: true, type: "limit" });
+  const choosePrice = useCallback((cents: number) => updateTicket({ priceCents: cents, priceChosen: true, type: "limit" }), [updateTicket]);
+  const priceFromChartsBook = useCallback(
+    (cents: number) => {
+      choosePrice(cents);
+      showTab("trade", true);
+    },
+    [choosePrice, showTab],
+  );
+  const priceFromTradeBook = useCallback(
+    (cents: number) => {
+      choosePrice(cents);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [choosePrice],
+  );
 
   return (
     <>
@@ -770,6 +1029,8 @@ function PhoneScreen({
           // As on the reference: labels as large as the tabs further down, centred 26px under the bar, and a 2px underline.
           className="[&>[role=tab]]:pt-4 [&>[role=tab]]:pb-3 [&>[role=tab]]:text-sm [&>span]:h-0.5"
         />
+        {/* Takes no room until the market cannot be reached, and then shows on both tabs. */}
+        <StaleNotice stale={stale} className="px-3 py-2 text-xs" />
       </div>
 
       <main
@@ -782,71 +1043,76 @@ function PhoneScreen({
         </h1>
         <div id={`${mainPrefix}-panel`} role="tabpanel" aria-labelledby={`${mainPrefix}-${tab}`}>
           <div hidden={tab !== "charts"}>
-            <PhonePrice offering={offering} market={market} horseLink={horseLink} />
-            <PhoneFigures market={market} />
-            <MarketNotices market={market} className="mx-3 mt-4 px-3! py-2.5! text-[0.8125rem]!" />
-            <div className="mt-3.5 px-3">
-              <Controls settings={settings} />
-            </div>
-            {/* Right under the chips, and as tall in every view, so the tabs below stay where they are. */}
-            <div className="h-[22.125rem] bg-term-bg [--chart-surface:var(--color-term-bg)]">
-              <ChartArea settings={settings} offering={offering} market={market} candles={candles} />
-            </div>
-
-            <div>
-              <UnderlineTabs
-                label="Book, trades and your orders"
-                tabs={[
-                  { value: "book", label: "Order book" },
-                  { value: "trades", label: "Recent trades" },
-                  { value: "shares", label: "My shares" },
-                  { value: "orders", label: "Open orders", count: openOrders },
-                ]}
-                value={lower}
-                onChange={setLower}
-                idPrefix={lowerPrefix}
-                panelId={`${lowerPrefix}-panel`}
-                // Smaller labels and gaps than the tabs elsewhere, so all four fit across a phone, and a 2px underline.
-                className="gap-4! px-3! [&>[role=tab]]:text-sm [&>span]:h-0.5"
-              />
-              <div id={`${lowerPrefix}-panel`} role="tabpanel" aria-labelledby={`${lowerPrefix}-${lower}`}>
-                {lower === "book" ? (
-                  <PairBook
-                    key={offering.id}
-                    market={market}
-                    onPrice={(cents) => {
-                      choosePrice(cents);
-                      showTab("trade", true);
-                    }}
-                  />
-                ) : lower === "trades" ? (
-                  <TradeFeed key={offering.id} trades={market.trades} titled={false} />
-                ) : lower === "shares" ? (
-                  <SharesPanel market={market} />
-                ) : (
-                  <OpenOrdersPanel market={market} horseName={horse} />
-                )}
+            <TabContent shown={tab === "charts"}>
+              <div className={cx(FADE, stale && FADED)}>
+                <PhonePrice key={times} offering={offering} market={market} horseLink={horseLink} />
+                <PhoneFigures market={market} />
               </div>
-            </div>
+              <MarketNotices market={market} className="mx-3 mt-4 px-3! py-2.5! text-[0.8125rem]!" />
+              <div className="mt-3.5 px-3">
+                <Controls settings={settings} />
+              </div>
+              {/* Right under the chips, and as tall in every view, so the tabs below stay where they are. */}
+              <div
+                className={cx(
+                  "h-[22.125rem] bg-term-bg [--chart-surface:var(--color-term-bg)]",
+                  FADE,
+                  chartFaded(settings, chart, stale) && FADED,
+                )}
+                aria-busy={chart.loading || undefined}
+              >
+                <ChartArea settings={settings} offering={offering} market={market} chart={chart} />
+              </div>
+
+              <div>
+                <UnderlineTabs
+                  label="Book, trades and your orders"
+                  tabs={[
+                    { value: "book", label: "Order book" },
+                    { value: "trades", label: "Recent trades" },
+                    { value: "shares", label: "My shares" },
+                    { value: "orders", label: "Open orders", count: openOrders },
+                  ]}
+                  value={lower}
+                  onChange={setLower}
+                  idPrefix={lowerPrefix}
+                  panelId={`${lowerPrefix}-panel`}
+                  // Smaller labels and gaps than the tabs elsewhere, so all four fit across a phone, and a 2px underline.
+                  className="gap-4! px-3! [&>[role=tab]]:text-sm [&>span]:h-0.5"
+                />
+                <div
+                  id={`${lowerPrefix}-panel`}
+                  role="tabpanel"
+                  aria-labelledby={`${lowerPrefix}-${lower}`}
+                  className={cx(FADE, stale && (lower === "book" || lower === "trades") && FADED)}
+                >
+                  {lower === "book" ? (
+                    <PairBook key={`${offering.id}-${times}`} market={market} onPrice={priceFromChartsBook} />
+                  ) : lower === "trades" ? (
+                    <TradeFeed key={`${offering.id}-${times}`} trades={market.trades} titled={false} />
+                  ) : lower === "shares" ? (
+                    <SharesPanel market={market} />
+                  ) : (
+                    <OpenOrdersPanel market={market} horseName={horse} />
+                  )}
+                </div>
+              </div>
+            </TabContent>
           </div>
 
           <div hidden={tab !== "trade"}>
-            <MarketNotices market={market} className="mx-3 mt-3 px-3! py-2.5! text-[0.8125rem]!" />
-            <Ticket key={offering.id} offering={offering} market={market} state={ticket} onState={updateTicket} />
-            <section aria-labelledby={bookHeadingId} className="mt-2 border-t border-term-line">
-              <h2 id={bookHeadingId} className="px-3 pt-3 font-sans text-sm font-semibold tracking-normal">
-                Order book
-              </h2>
-              <PairBook
-                key={offering.id}
-                market={market}
-                levels={6}
-                onPrice={(cents) => {
-                  choosePrice(cents);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-              />
-            </section>
+            <TabContent shown={tab === "trade"}>
+              <MarketNotices market={market} className="mx-3 mt-3 px-3! py-2.5! text-[0.8125rem]!" />
+              <Ticket key={offering.id} offering={offering} market={market} state={ticket} onState={updateTicket} />
+              <section aria-labelledby={bookHeadingId} className="mt-2 border-t border-term-line">
+                <h2 id={bookHeadingId} className="px-3 pt-3 font-sans text-sm font-semibold tracking-normal">
+                  Order book
+                </h2>
+                <div className={cx(FADE, stale && FADED)}>
+                  <PairBook key={`${offering.id}-${times}`} market={market} levels={6} onPrice={priceFromTradeBook} />
+                </div>
+              </section>
+            </TabContent>
           </div>
         </div>
 
@@ -884,6 +1150,8 @@ function PhoneScreen({
 
 // --- the page -----------------------------------------------------------------------------------------
 
+const FRESH_TICKET: TicketState = { side: "buy", type: "limit", priceCents: null, priceChosen: false };
+
 export function Trade() {
   useTerminalPage();
   const wide = useWideScreen();
@@ -892,32 +1160,54 @@ export function Trade() {
   const inviteQuery = invite ? `invite=${encodeURIComponent(invite)}` : "";
   const queryClient = useQueryClient();
 
+  // Each request gives up after a while, and stops when react-query no longer needs it.
   const offeringQuery = useQuery({
     queryKey: ["offering", slug, invite],
-    queryFn: () => api.get<OfferingDetailDto>(`/offerings/${slug}${inviteQuery ? `?${inviteQuery}` : ""}`),
+    queryFn: ({ signal }) =>
+      api.get<OfferingDetailDto>(`/offerings/${slug}${inviteQuery ? `?${inviteQuery}` : ""}`, { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
   });
   const offering = offeringQuery.data;
   const active = offering?.status === "active";
 
+  const marketKey = useMemo(() => ["market", slug, invite], [slug, invite]);
   const marketQuery = useQuery({
-    queryKey: ["market", slug, invite],
-    queryFn: () => api.get<MarketDto>(`/offerings/${slug}/market${inviteQuery ? `?${inviteQuery}` : ""}`),
+    queryKey: marketKey,
+    queryFn: ({ signal }) =>
+      api.get<MarketDto>(`/offerings/${slug}/market${inviteQuery ? `?${inviteQuery}` : ""}`, { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
     enabled: active,
-    refetchInterval: (query) => (query.state.data && query.state.data.state !== "off" ? POLL_MS : false),
+    // A market that is off stays off, and a refusal before anything was shown is not asked again by itself. Otherwise
+    // the polls go on through failures, so the screen comes back by itself once SodaPop can be reached.
+    refetchInterval: (query) => {
+      const { data, error } = query.state;
+      if (data?.state === "off") return false;
+      if (!data && error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+      return POLL_MS;
+    },
   });
   const market = marketQuery.data;
   const trading = market && market.state !== "off" ? market : null;
+  const stale = useStale(marketKey);
 
   const settings = useChartSettings(wide);
   const { interval } = settings;
   const candlesQuery = useQuery({
     queryKey: ["candles", slug, invite, interval],
-    queryFn: () =>
-      api.get<MarketCandlesDto>(`/offerings/${slug}/market/candles?interval=${interval}${inviteQuery ? `&${inviteQuery}` : ""}`),
+    queryFn: ({ signal }) =>
+      api.get<MarketCandlesDto>(`/offerings/${slug}/market/candles?interval=${interval}${inviteQuery ? `&${inviteQuery}` : ""}`, {
+        signal,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      }),
     enabled: Boolean(trading),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });
+  const candlesError = useKeptError(candlesQuery.error, candlesQuery.data !== undefined, `${slug}?${inviteQuery}&${interval}`);
+  const chart: ChartData = {
+    candles: candlesQuery.data,
+    loading: candlesQuery.isPlaceholderData,
+    error: candlesError,
+    retry: candlesQuery.refetch,
+  };
   // A new trade redraws the last candle. The first price seen is already in the candles being loaded.
   const lastTradedAt = trading?.stats.lastTradedAt ?? null;
   const seenTradeAt = useRef<string | null>(null);
@@ -931,7 +1221,7 @@ export function Trade() {
   // The desktop screen lists the markets in its picker; a phone's bar fetches them when its list opens.
   const marketsQuery = useQuery({
     queryKey: ["markets"],
-    queryFn: () => api.get<MarketSummaryDto[]>("/markets"),
+    queryFn: ({ signal }) => api.get<MarketSummaryDto[]>("/markets", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
     enabled: Boolean(trading) && wide,
     refetchInterval: 15_000,
   });
@@ -942,17 +1232,28 @@ export function Trade() {
     if (tradable) rememberLastMarket(slug);
   }, [tradable, slug]);
 
-  const [ticket, setTicket] = useState<TicketState>({ side: "buy", type: "limit", priceCents: null, priceChosen: false });
+  const [ticket, setTicket] = useState<TicketState>(FRESH_TICKET);
   // A different horse starts a fresh ticket.
-  useEffect(() => setTicket({ side: "buy", type: "limit", priceCents: null, priceChosen: false }), [slug]);
-  const updateTicket = (next: Partial<TicketState>) => setTicket((current) => ({ ...current, ...next }));
+  useEffect(() => setTicket(FRESH_TICKET), [slug]);
+  // The same from one render to the next, so the parts it is handed need not draw again.
+  const updateTicket = useCallback(
+    (change: TicketChange) => setTicket((current) => ({ ...current, ...(typeof change === "function" ? change(current) : change) })),
+    [],
+  );
+  const chooseBookPrice = useCallback(
+    (cents: number) => updateTicket({ priceCents: cents, priceChosen: true, type: "limit" }),
+    [updateTicket],
+  );
 
-  const fills = useFillNotes(trading?.viewer.signedIn ? trading.viewer.orders : undefined);
+  const fills = useFillNotes(trading?.viewer.signedIn ? trading.viewer.orders : undefined, slug);
 
   const last = trading?.stats.lastPriceCents ?? null;
   useTitle(offering ? `${last === null ? "" : `${usd2(last)} `}${marketTicker(offering.horse.slug)} · ${offering.horse.name}` : "Trade");
 
   const horseLink = `/horses/${slug}${inviteQuery ? `?${inviteQuery}` : ""}`;
+  const page = `${slug}?${inviteQuery}`;
+  const offeringError = useKeptError(offeringQuery.error, offering !== undefined, page);
+  const marketError = useKeptError(marketQuery.error, market !== undefined, page);
 
   const skipLink = (
     <a
@@ -981,7 +1282,7 @@ export function Trade() {
     </div>
   );
 
-  if (offeringQuery.isPending || (active && marketQuery.isPending)) {
+  if ((!offering && !offeringError) || (active && !market && !marketError)) {
     return shell(
       <div className="flex min-h-[50vh] items-center justify-center">
         <Spinner label="Loading the market" />
@@ -989,16 +1290,34 @@ export function Trade() {
     );
   }
   if (!offering) {
-    const missing = offeringQuery.error instanceof ApiError && offeringQuery.error.status === 404;
+    const missing = offeringError instanceof ApiError && offeringError.status === 404;
     return shell(
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
         <h1 className="font-display text-2xl font-semibold">
           {missing ? "That horse could not be found" : "The market could not be loaded"}
         </h1>
-        {!missing && <ErrorNotice error={offeringQuery.error} className="mt-4 text-left" />}
-        <LinkButton to="/horses" variant="secondary" className="mt-6">
-          See the horses
-        </LinkButton>
+        {!missing && <ErrorNotice error={offeringError} className="mt-4 text-left" />}
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          {!missing && <TryAgain retry={offeringQuery.refetch} />}
+          <LinkButton to="/horses" variant="secondary">
+            See the horses
+          </LinkButton>
+        </div>
+      </div>,
+    );
+  }
+  // The market could not be fetched: that says nothing about whether the horse trades here. The polls go on meanwhile.
+  if (active && !market) {
+    return shell(
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <h1 className="font-display text-2xl font-semibold">The market could not be loaded</h1>
+        <ErrorNotice error={marketError} className="mt-4 text-left" />
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <TryAgain retry={marketQuery.refetch} />
+          <LinkButton to={horseLink} variant="secondary">
+            Back to {offering.horse.name}
+          </LinkButton>
+        </div>
       </div>,
     );
   }
@@ -1012,7 +1331,6 @@ export function Trade() {
               ? "The offering is still open. Shares can change hands once it closes and the horse is racing."
               : "Shares in this horse are not on the practice market.")}
         </p>
-        <ErrorNotice error={marketQuery.error} className="mt-4 text-left" />
         <LinkButton to={horseLink} variant="secondary" className="mt-6">
           Back to {offering.horse.name}
         </LinkButton>
@@ -1027,12 +1345,13 @@ export function Trade() {
         <PhoneScreen
           offering={offering}
           market={trading}
-          candles={candlesQuery.data}
+          chart={chart}
           settings={settings}
           horseLink={horseLink}
           ticket={ticket}
           updateTicket={updateTicket}
           fills={fills}
+          stale={stale}
         />
       </div>
     );
@@ -1046,15 +1365,17 @@ export function Trade() {
         <MarketHeader
           offering={offering}
           market={trading}
+          stale={stale}
           picker={
             <MarketPicker slug={slug} horseName={offering.horse.name} stableName={offering.stable.name} markets={marketsQuery.data} />
           }
         />
+        <StaleNotice stale={stale} className="border-b border-term-line px-4 py-1.5 text-sm" />
         <MarketNotices market={trading} className="m-2" />
 
         <div className="grid h-[max(38rem,calc(100dvh-7.25rem))] grid-cols-[minmax(0,1fr)_19rem_21rem] gap-px border-b border-term-line bg-term-line xl:grid-cols-[minmax(0,1fr)_20rem_22rem]">
-          <ChartPanel settings={settings} offering={offering} market={trading} candles={candlesQuery.data} />
-          <BookPanel market={trading} onPrice={(cents) => updateTicket({ priceCents: cents, priceChosen: true, type: "limit" })} />
+          <ChartPanel settings={settings} offering={offering} market={trading} chart={chart} stale={stale} />
+          <BookPanel market={trading} onPrice={chooseBookPrice} stale={stale} />
           <div className="relative min-h-0 overflow-y-auto bg-term-panel">
             <Ticket key={offering.id} offering={offering} market={trading} state={ticket} onState={updateTicket} />
           </div>

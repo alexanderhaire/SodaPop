@@ -5,17 +5,20 @@
  * on the right, the best prices first), as the reference screenshots do.
  */
 
-import { useId, useRef, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { InsiderKind, MarketDto, MarketLevelDto, MarketOrderDto, MarketTradeDto, OrderSide } from "@sodapop/shared";
 import { calendarDateOf, calendarZoneName, count, plural, todayIso, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
-import { useRowFlash, useWideScreen } from "./common.tsx";
+import { useRowFlash, useWideScreen, zonedFormat } from "./common.tsx";
 
 const dollars = (cents: number) => (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Levels shown on each side of the ladder. */
 const LEVELS = 11;
+
+/** The most levels the server sends on each side (levels() in backend/src/services/market.ts), all of which the depth chart draws. */
+const SENT_LEVELS = 25;
 
 /** The viewer's own shares still waiting in the book, by side and price ("buy:9075"). */
 function ownWaiting(orders: readonly MarketOrderDto[]): Map<string, number> {
@@ -70,6 +73,7 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
   const spread = bestBid !== null && bestAsk !== null ? bestAsk - bestBid : null;
   const last = market.stats.lastPriceCents;
   const previous = market.trades[1]?.priceCents ?? null;
+  const lastWay = last === null || previous === null || last === previous ? null : last > previous ? "up" : "down";
   const mine = ownWaiting(market.viewer.orders);
 
   const row = (level: MarketLevelDto, side: OrderSide) => {
@@ -112,13 +116,13 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
         <thead>
           <tr className="text-[0.7rem] font-semibold text-ink-faint">
             <th scope="col" className="py-1.5 pr-2 pl-3 text-left font-semibold">
-              Market size
+              Shares
             </th>
             <th scope="col" className="px-2 py-1.5 text-right font-semibold">
               Price (USD)
             </th>
             <th scope="col" className="py-1.5 pr-3 pl-2 text-right font-semibold">
-              My size
+              Yours
             </th>
           </tr>
         </thead>
@@ -144,14 +148,18 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
               <span className="flex items-baseline justify-between gap-3">
                 <span className="flex items-baseline gap-1.5">
                   <span className="text-xs text-ink-faint">Last</span>
+                  {/* Up or down from the trade before, by an arrow and in words as well as by colour. */}
                   <span
                     className={cx(
                       "figure text-sm font-semibold",
-                      last !== null && previous !== null && last > previous && "text-term-buy-text",
-                      last !== null && previous !== null && last < previous && "text-term-sell-text",
+                      lastWay === "up" && "text-term-buy-text",
+                      lastWay === "down" && "text-term-sell-text",
                     )}
                   >
+                    {lastWay === "up" && <ArrowUp className="mr-0.5 inline size-3.5 align-[-0.125rem]" aria-hidden />}
+                    {lastWay === "down" && <ArrowDown className="mr-0.5 inline size-3.5 align-[-0.125rem]" aria-hidden />}
                     {last === null ? "–" : usd2(last)}
+                    {lastWay && <span className="sr-only">, {lastWay} from the trade before</span>}
                   </span>
                 </span>
                 <span className="text-xs text-ink-faint">
@@ -182,7 +190,9 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
         </tbody>
       </table>
       {(market.asks.length > LEVELS || market.bids.length > LEVELS) && (
-        <p className="px-3 pt-1.5 text-xs text-ink-faint">The {LEVELS} best prices on each side. The depth chart shows them all.</p>
+        <p className="px-3 pt-1.5 text-xs text-ink-faint">
+          The {LEVELS} best prices on each side. The depth chart shows up to {SENT_LEVELS}.
+        </p>
       )}
     </section>
   );
@@ -224,9 +234,10 @@ function OwnDot() {
 /**
  * The order book side by side: bids on the left, asks on the right, the best
  * prices first and facing each other in the middle, where the bars of depth
- * start. Each price is a button that puts it on the order ticket.
+ * start. Each price is a button that puts it on the order ticket. It draws
+ * again only when its props change, so give it a steady `onPrice`.
  */
-export function PairBook({
+export const PairBook = memo(function PairBook({
   market,
   onPrice,
   levels = 14,
@@ -244,12 +255,13 @@ export function PairBook({
   const yoursAt = (level: MarketLevelDto, side: OrderSide) => mine.get(`${side}:${level.priceCents}`) ?? 0;
   const anyYours = bids.some((level) => yoursAt(level, "buy") > 0) || asks.some((level) => yoursAt(level, "sell") > 0);
   const rows = Math.max(bids.length, asks.length, 1);
-  // A level whose amount changed, or that just appeared, glows once in its side's colour.
+  // A level whose amount changed, or that is new to the book, glows once in its side's colour. Every level is
+  // followed, not just the rows shown, so one that only moves up into view when a better price goes does not glow.
   const table = useRef<HTMLTableElement>(null);
   const levelKey = (level: MarketLevelDto, side: OrderSide) => `${side}:${level.priceCents}`;
   useRowFlash(table, [
-    ...bids.map((level) => [levelKey(level, "buy"), level.units] as const),
-    ...asks.map((level) => [levelKey(level, "sell"), level.units] as const),
+    ...market.bids.map((level) => [levelKey(level, "buy"), level.units] as const),
+    ...market.asks.map((level) => [levelKey(level, "sell"), level.units] as const),
   ]);
   const glow = (level: MarketLevelDto, side: OrderSide) => ({
     "data-flash": levelKey(level, side),
@@ -373,7 +385,7 @@ export function PairBook({
       )}
     </div>
   );
-}
+});
 
 // --- the latest trades -------------------------------------------------------------------------
 
@@ -387,11 +399,22 @@ const INSIDER_WORDS: Record<InsiderKind, string> = {
   other: "someone who works with the horse",
 };
 
-function tradeClock(iso: string): string {
-  const zone = calendarZoneName();
-  if (calendarDateOf(iso) === todayIso())
-    return new Date(iso).toLocaleTimeString("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" });
-  return new Date(iso).toLocaleDateString("en-US", { timeZone: zone, month: "short", day: "numeric" });
+const CLOCK: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const DAY: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+
+/** When a trade was made, on SodaPop's calendar: the time if it was today ("3:49 PM"), else the day ("Dec 10"). */
+function tradeClock(iso: string, today: string): string {
+  return zonedFormat(calendarDateOf(iso) === today ? CLOCK : DAY, calendarZoneName()).format(new Date(iso));
+}
+
+/** Today on SodaPop's calendar, looked at once a minute, so a list that draws again only when it changes still moves on at midnight. */
+function useToday(): string {
+  const [today, setToday] = useState(todayIso);
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(todayIso()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return today;
 }
 
 function insiderNote(trade: MarketTradeDto): string | null {
@@ -402,13 +425,15 @@ function insiderNote(trade: MarketTradeDto): string | null {
 }
 
 /**
- * The latest trades, newest first. On the desktop screen they scroll inside
- * their panel; on a phone they run on with the page, the latest forty.
+ * The recent trades, newest first. On the desktop screen they scroll inside
+ * their panel; on a phone they run on with the page, the latest forty. It
+ * draws again only when the trades change.
  */
-export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTradeDto[]; titled?: boolean }) {
+export const TradeFeed = memo(function TradeFeed({ trades, titled = true }: { trades: readonly MarketTradeDto[]; titled?: boolean }) {
   const wide = useWideScreen();
   const headingId = useId();
   const shown = trades.slice(0, wide ? 60 : 40);
+  const today = useToday();
   // A trade that arrives while the screen is open glows once, in the colour of the side that took.
   const table = useRef<HTMLTableElement>(null);
   useRowFlash(
@@ -422,7 +447,7 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
   return (
     <section aria-labelledby={headingId} className="flex min-h-0 flex-1 flex-col">
       <PanelTitle id={headingId} hidden={!titled}>
-        Latest trades
+        Recent trades
       </PanelTitle>
       {shown.length === 0 ? (
         <p className="px-4 py-3 text-sm text-ink-soft lg:px-3">No trades yet.</p>
@@ -430,10 +455,10 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
         <div
           className="relative lg:min-h-40 lg:flex-1 lg:basis-0 lg:overflow-y-auto"
           // Only a box that scrolls needs to take focus, so a keyboard can scroll it.
-          {...(wide ? { tabIndex: 0, role: "region", "aria-label": "Latest trades, newest first" } : {})}
+          {...(wide ? { tabIndex: 0, role: "region", "aria-label": "Recent trades, newest first" } : {})}
         >
           <table ref={table} className="w-full border-collapse">
-            {!wide && <caption className="sr-only">Latest trades, newest first</caption>}
+            {!wide && <caption className="sr-only">Recent trades, newest first</caption>}
             <thead className="lg:sticky lg:top-0 lg:bg-card">
               <tr className="text-ink-faint">
                 <th scope="col" className={cx(head, "pr-2 pl-4 text-left lg:pl-3")}>
@@ -452,51 +477,66 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
                 const note = insiderNote(trade);
                 const up = trade.takerSide === "buy";
                 const down = trade.takerSide === "sell";
+                const tone = up ? "up" : down ? "down" : "none";
                 return (
-                  <tr key={trade.id} data-flash={trade.id} data-flash-tone={up ? "up" : down ? "down" : "none"} className="h-6 lg:h-auto">
-                    <td className={cx(cell, "pr-2 pl-4 lg:pl-3")}>
-                      <span
+                  <Fragment key={trade.id}>
+                    <tr data-flash={trade.id} data-flash-tone={tone} className="h-6 lg:h-auto">
+                      <td className={cx(cell, "pr-2 pl-4 lg:pl-3")}>
+                        <span
+                          className={cx(
+                            "figure inline-flex items-center gap-1 lg:font-medium",
+                            up ? "text-term-buy-text" : down ? "text-term-sell-text" : "text-ink-soft",
+                          )}
+                        >
+                          {up ? (
+                            <ArrowUp className="size-3" aria-hidden />
+                          ) : down ? (
+                            <ArrowDown className="size-3" aria-hidden />
+                          ) : (
+                            <span className="w-3 text-center text-[0.65rem] font-bold" aria-hidden>
+                              A
+                            </span>
+                          )}
+                          <span className="sr-only">
+                            {up ? "A buyer took an offer at" : down ? "A seller took a bid at" : "Reopening auction at"}
+                          </span>
+                          {dollars(trade.priceCents)}
+                        </span>
+                      </td>
+                      <td className={cx(cell, "figure px-2 text-right")}>
+                        {/* The insider's dot hangs in the gap after the figure, so the figures stay in line. */}
+                        <span className="relative">
+                          {count(trade.units)}
+                          {note && (
+                            <span className="absolute left-full ml-0.5 text-term-book-text" aria-hidden>
+                              •
+                            </span>
+                          )}
+                        </span>
+                      </td>
+                      <td
                         className={cx(
-                          "figure inline-flex items-center gap-1 lg:font-medium",
-                          up ? "text-term-buy-text" : down ? "text-term-sell-text" : "text-ink-soft",
+                          "py-0 pr-4 pl-2 text-right whitespace-nowrap text-ink-soft lg:py-[3px] lg:pr-3 lg:text-[0.75rem]",
+                          FIGURE_TEXT,
                         )}
                       >
-                        {up ? (
-                          <ArrowUp className="size-3" aria-hidden />
-                        ) : down ? (
-                          <ArrowDown className="size-3" aria-hidden />
-                        ) : (
-                          <span className="w-3 text-center text-[0.65rem] font-bold" aria-hidden>
-                            A
-                          </span>
-                        )}
-                        <span className="sr-only">
-                          {up ? "A buyer took an offer at" : down ? "A seller took a bid at" : "Reopening auction at"}
-                        </span>
-                        {dollars(trade.priceCents)}
-                      </span>
-                    </td>
-                    <td className={cx(cell, "figure px-2 text-right")}>
-                      {/* The insider's dot hangs in the gap after the figure, so the figures stay in line. */}
-                      <span className="relative">
-                        {count(trade.units)}
-                        {note && (
-                          <span className="absolute left-full ml-0.5 text-term-book-text" title={`Marked: ${note}`}>
-                            <span aria-hidden>•</span>
-                            <span className="sr-only">, {note}</span>
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td
-                      className={cx(
-                        "py-0 pr-4 pl-2 text-right whitespace-nowrap text-ink-soft lg:py-[3px] lg:pr-3 lg:text-[0.75rem]",
-                        FIGURE_TEXT,
-                      )}
-                    >
-                      <time dateTime={trade.tradedAt}>{tradeClock(trade.tradedAt)}</time>
-                    </td>
-                  </tr>
+                        <time dateTime={trade.tradedAt}>{tradeClock(trade.tradedAt, today)}</time>
+                      </td>
+                    </tr>
+                    {note && (
+                      // Who made it, in words under the trade, for a screen that cannot hover and for screen readers.
+                      <tr data-flash={trade.id} data-flash-tone={tone}>
+                        <td
+                          colSpan={3}
+                          className="pr-4 pb-1 pl-4 text-[0.6875rem] leading-4 text-term-book-text lg:pr-3 lg:pl-3 lg:text-[0.7rem]"
+                        >
+                          <span aria-hidden>• </span>
+                          {note.charAt(0).toUpperCase()}
+                          {note.slice(1)}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -510,4 +550,4 @@ export function TradeFeed({ trades, titled = true }: { trades: readonly MarketTr
       </p>
     </section>
   );
-}
+});
