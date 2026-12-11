@@ -4,7 +4,7 @@
  * stands, before it is sent.
  */
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { useLocation } from "react-router";
 import {
@@ -183,6 +183,27 @@ export function Ticket({
     place.reset();
   };
 
+  // The other side's price from the book, unless the member chose a price.
+  const chooseSide = (value: OrderSide) =>
+    choose({ side: value, ...(state.priceChosen || value === side ? {} : { priceCents: suggestedPrice(market, value) }) });
+  const chooseType = (value: TicketState["type"]) => choose({ type: value });
+
+  /**
+   * The arrow keys move the choice along a group of radio buttons, and focus with it: only the chosen one is in the
+   * tab order, as in any group of radio buttons.
+   */
+  const radioKeys =
+    <T extends string>(values: readonly T[], current: T, pick: (value: T) => void) =>
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      const step =
+        event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+      if (step === 0) return;
+      event.preventDefault();
+      const next = values[(values.indexOf(current) + step + values.length) % values.length]!;
+      pick(next);
+      event.currentTarget.querySelector<HTMLElement>(`[data-value="${next}"]`)?.focus();
+    };
+
   const sideButton = (value: OrderSide, label: string) => {
     const active = side === value;
     return (
@@ -190,14 +211,15 @@ export function Ticket({
         type="button"
         role="radio"
         aria-checked={active}
-        // The other side's price from the book, unless the member chose a price.
-        onClick={() =>
-          choose({ side: value, ...(state.priceChosen || value === side ? {} : { priceCents: suggestedPrice(market, value) }) })
-        }
+        tabIndex={active ? 0 : -1}
+        data-value={value}
+        onClick={() => chooseSide(value)}
         className={cx(
           "flex-1 cursor-pointer rounded-md py-2 text-sm font-semibold transition-colors",
           active && value === "buy" && "bg-term-buy text-term-panel",
           active && value === "sell" && "bg-term-sell text-white",
+          // With forced colours the chosen side takes the system's colours for a selection.
+          active && "forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none",
           !active && "text-ink-soft hover:bg-paper-deep hover:text-ink",
         )}
       >
@@ -216,22 +238,37 @@ export function Ticket({
       </div>
 
       <div className="px-3 py-3">
-        <div role="radiogroup" aria-label="Buy or sell" className="flex gap-1 rounded-lg bg-term-bg p-1">
+        <div
+          role="radiogroup"
+          aria-label="Buy or sell"
+          onKeyDown={radioKeys(["buy", "sell"] as const, side, chooseSide)}
+          className="flex gap-1 rounded-lg bg-term-bg p-1"
+        >
           {sideButton("buy", "Buy")}
           {sideButton("sell", "Sell")}
         </div>
 
-        <div role="radiogroup" aria-label="Kind of order" className="mt-3 flex gap-4 border-b border-term-line text-sm">
+        <div
+          role="radiogroup"
+          aria-label="Kind of order"
+          onKeyDown={radioKeys(["limit", "market"] as const, type, chooseType)}
+          className="mt-3 flex gap-4 border-b border-term-line text-sm"
+        >
           {(["limit", "market"] as const).map((value) => (
             <button
               key={value}
               type="button"
               role="radio"
               aria-checked={type === value}
-              onClick={() => choose({ type: value })}
+              tabIndex={type === value ? 0 : -1}
+              data-value={value}
+              onClick={() => chooseType(value)}
               className={cx(
                 "-mb-px cursor-pointer border-b-2 pb-1.5 font-semibold",
-                type === value ? "border-ink text-ink" : "border-transparent text-ink-faint hover:text-ink",
+                // With forced colours an unchosen kind's line takes the page's colour, or it would show like the chosen one's.
+                type === value
+                  ? "border-ink text-ink forced-colors:border-[CanvasText]"
+                  : "border-transparent text-ink-faint hover:text-ink forced-colors:border-[Canvas]",
               )}
             >
               {value === "limit" ? "Limit" : "Market"}

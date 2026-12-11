@@ -976,7 +976,7 @@ export interface MarketDto {
   /** Newest first, up to two hundred. */
   trades: MarketTradeDto[];
   stats: MarketStatsDto;
-  /** Every day with a trade, oldest first. */
+  /** The latest 300 days with a trade, oldest first. */
   days: MarketDayDto[];
   bookValuePerShareCents: number | null;
   /** While a race the owners chose is pending, people who work with the horse cannot trade. */

@@ -24,9 +24,11 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 /**
  * Figures that may be out of date, and a chart still loading a new span, are greyed out. They lose their colour but
  * not their contrast, so every word stays as easy to read (fading them back would take the faintest below 4.5:1).
+ * With forced colours, where every word is already one colour, their words take the system's colour for text that
+ * is out of use instead.
  */
 export const FADE = "transition-[filter] duration-300 motion-reduce:transition-none";
-export const FADED = "grayscale";
+export const FADED = "grayscale forced-colors:text-[GrayText] forced-colors:[&_*]:text-[GrayText]!";
 
 const zonedFormats = new WeakMap<Intl.DateTimeFormatOptions, Map<string, Intl.DateTimeFormat>>();
 

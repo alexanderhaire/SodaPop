@@ -608,8 +608,9 @@ function lastStartingBy(candles: readonly MarketCandleDto[], instant: number): n
  * phone, smaller, at the end of the line under it.
  */
 function CandleKey({ hollow, compact = false }: { hollow: boolean; compact?: boolean }) {
-  // A phone's swatches are as narrow as the one for the shares traded in its legend.
-  const swatch = cx("inline-block h-2.5 shrink-0 rounded-[1px]", compact ? "w-1.5" : "w-2");
+  // A phone's swatches are as narrow as the one for the shares traded in its legend. They keep their colours with
+  // forced colours, as the candles do.
+  const swatch = cx("inline-block h-2.5 shrink-0 rounded-[1px] forced-color-adjust-none", compact ? "w-1.5" : "w-2");
   const item = cx("flex items-center", compact ? "gap-1" : "gap-1.5");
   return (
     <ul className={cx("flex shrink-0 items-center", compact ? "gap-2" : "gap-3 pt-0.5 text-xs text-ink-soft")} aria-label="Key">
@@ -984,7 +985,10 @@ export const CandleChart = memo(function CandleChart({
   // The tag's price and countdown are drawn, so a screen reader is given them in words.
   const showTagWords = lastPriceCents !== null && n > 0;
   const swatch = "inline-block shrink-0 rounded-full";
-  const volumeSwatch = cx("inline-block h-2.5 w-1.5 shrink-0 rounded-[1px]", legendRose ? "bg-term-buy/35" : "bg-term-sell/35");
+  const volumeSwatch = cx(
+    "inline-block h-2.5 w-1.5 shrink-0 rounded-[1px] forced-color-adjust-none",
+    legendRose ? "bg-term-buy/35" : "bg-term-sell/35",
+  );
   const bookKey = (
     <span className="inline-flex items-center gap-1.5">
       <span className={cx(swatch, "h-0.5 w-3 bg-term-book")} />
@@ -1038,7 +1042,8 @@ export const CandleChart = memo(function CandleChart({
         </div>
       )}
 
-      <div className="relative min-h-[15rem] flex-1">
+      {/* At least 15rem tall, unless the page sets --chart-min, as a phone on its side does to fit the chart on screen. */}
+      <div className="relative min-h-[var(--chart-min,15rem)] flex-1">
         <div
           ref={plotRef}
           className="absolute inset-0 cursor-crosshair touch-pan-y outline-offset-[-2px] select-none"
@@ -1668,13 +1673,13 @@ export const CandleTableView = memo(function CandleTableView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {rows.length === 0 ? (
-        <p className="flex min-h-[15rem] flex-1 items-center justify-center px-6 text-center text-sm text-ink-soft">
+        <p className="flex min-h-[var(--chart-min,15rem)] flex-1 items-center justify-center px-6 text-center text-sm text-ink-soft">
           No trades yet. The first trade makes the first row.
         </p>
       ) : (
         <div
           ref={region}
-          className="relative min-h-[15rem] flex-1 basis-0 overflow-auto"
+          className="relative min-h-[var(--chart-min,15rem)] flex-1 basis-0 overflow-auto"
           tabIndex={0}
           role="region"
           aria-label={`Price of a share${horseName ? ` in ${horseName}` : ""}, as a table`}
@@ -1796,7 +1801,7 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
 
   if (mid === null) {
     return (
-      <div className="flex h-full min-h-[15rem] items-center justify-center px-6 text-center text-sm text-ink-soft">
+      <div className="flex h-full min-h-[var(--chart-min,15rem)] items-center justify-center px-6 text-center text-sm text-ink-soft">
         No orders are waiting on either side.
       </div>
     );
@@ -1903,7 +1908,7 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
       </div>
       <div
         ref={ref}
-        className="relative min-h-[15rem] flex-1 cursor-crosshair touch-pan-y outline-offset-[-2px] select-none"
+        className="relative min-h-[var(--chart-min,15rem)] flex-1 cursor-crosshair touch-pan-y outline-offset-[-2px] select-none"
         tabIndex={0}
         role="group"
         aria-roledescription="chart"

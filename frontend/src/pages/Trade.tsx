@@ -485,14 +485,11 @@ function MarketPicker({
         </span>
       </button>
       {open && (
-        // Over the page while the list is open: a click outside closes the list without acting on what it falls on, and
-        // no control is left half under the list.
-        <div className="fixed inset-0 z-30" aria-hidden onMouseDown={() => setOpen(false)} />
-      )}
-      {open && (
+        // Lined up with the button's own edge, so the list covers the chart's first chip under it whole rather than
+        // leaving a sliver of it to tap beside the list.
         <div
           id={`${baseId}-list`}
-          className="absolute top-full left-0 z-40 mt-2 w-[26rem] max-w-[calc(100vw-1rem)] rounded-md border border-rule bg-term-panel shadow-2xl"
+          className="absolute top-full -left-2 z-40 mt-2 w-[26rem] max-w-[calc(100vw-1rem)] rounded-md border border-rule bg-term-panel shadow-2xl"
         >
           <div className="border-b border-term-line p-2">
             <label htmlFor={`${baseId}-search`} className="sr-only">
@@ -1014,24 +1011,27 @@ function PhoneScreen({
   const priceFromTradeBook = useCallback(
     (cents: number) => {
       choosePrice(cents);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      // Up to the ticket: gliding, unless the reader asked for less motion (an explicit glide ignores the page's own setting).
+      const lessMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: lessMotion ? "instant" : "smooth" });
     },
     [choosePrice],
   );
 
+  // With forced colours, where their fill cannot show, Buy and Sell keep a border.
   const buySell = (
     <>
       <button
         type="button"
         onClick={() => pickSide("buy")}
-        className="press h-9 flex-1 cursor-pointer rounded-md bg-term-buy text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
+        className="press h-9 flex-1 cursor-pointer rounded-md bg-term-buy text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110 forced-colors:border"
       >
         Buy
       </button>
       <button
         type="button"
         onClick={() => pickSide("sell")}
-        className="press h-9 flex-1 cursor-pointer rounded-md bg-term-sell-text text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
+        className="press h-9 flex-1 cursor-pointer rounded-md bg-term-sell-text text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110 forced-colors:border"
       >
         Sell
       </button>
@@ -1092,8 +1092,16 @@ function PhoneScreen({
                   FADE,
                   chartFaded(settings, chart, stale) && FADED,
                 )}
-                // On a short screen the chart fits between the top bar and the floating bar, with room to spare.
-                style={short ? { height: `min(22.125rem, max(10rem, calc(100dvh - 3.75rem - ${NAV_TOP} - 1rem)))` } : undefined}
+                // On a short screen the chart, legend and key included, fits between the top bar and the floating bar
+                // with room to spare, its plot taking what the legend and key leave.
+                style={
+                  short
+                    ? ({
+                        height: `min(22.125rem, max(10rem, calc(100dvh - 3.75rem - ${NAV_TOP} - 1rem)))`,
+                        "--chart-min": "0px",
+                      } as CSSProperties)
+                    : undefined
+                }
                 aria-busy={chart.loading || undefined}
               >
                 <ChartArea settings={settings} offering={offering} market={market} chart={chart} />

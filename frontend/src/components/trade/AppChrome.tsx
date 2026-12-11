@@ -216,16 +216,19 @@ export function MarketList({
                 )}
               >
                 <Initial name={market.horseName} />
+                {/* The ticker and the names wrap rather than being cut short, so wider text spacing loses none of them. */}
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className="truncate text-[0.9375rem] font-semibold text-ink">{marketTicker(market.slug)}</span>
+                    <span className="min-w-0 text-[0.9375rem] font-semibold text-ink [overflow-wrap:anywhere]">
+                      {marketTicker(market.slug)}
+                    </span>
                     {market.state === "paused" && (
                       <span className="shrink-0 rounded bg-term-raised px-1 text-[0.75rem] leading-[1.125rem] font-semibold text-ink-soft">
                         Paused
                       </span>
                     )}
                   </span>
-                  <span className="block truncate text-[0.8125rem] text-ink-faint">
+                  <span className="block text-[0.8125rem] text-ink-faint [overflow-wrap:anywhere]">
                     {market.horseName} · {market.stableName}
                   </span>
                 </span>
@@ -859,7 +862,10 @@ export function BottomNav({ active }: { active: NavItem }) {
                   // The current item sits on a darker pill, 5px inside the bar's edge, that reaches 6px past its quarter of the bar on
                   // either side, as on the reference; the pill takes no taps, so each item's target stays its quarter.
                   "before:pointer-events-none before:absolute before:inset-y-px before:-inset-x-1.5 before:-z-10 before:rounded-full",
-                  current ? "before:bg-term-bg/70" : "hover:before:bg-term-bg/30",
+                  // With forced colours, where the darker pill cannot show, the current item is ringed instead.
+                  current
+                    ? "before:bg-term-bg/70 forced-colors:before:border-2 forced-colors:before:border-[CanvasText]"
+                    : "hover:before:bg-term-bg/30",
                 )}
               >
                 <item.icon className="size-[1.375rem]" aria-hidden />

@@ -573,13 +573,19 @@ export function UnderlineTabs<V extends string>({
             >
               {tab.label}
               {tab.count !== undefined && tab.count > 0 && <span className="figure ml-1.5 text-sm text-ink-soft">{tab.count}</span>}
-              {selected && !bar && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-ink" aria-hidden />}
+              {selected && !bar && (
+                <span
+                  className="absolute inset-x-0 bottom-0 h-[3px] rounded-full bg-ink forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
+                  aria-hidden
+                />
+              )}
             </button>
           );
         })}
         {bar && (
           <span
-            className="pointer-events-none absolute bottom-0 left-0 h-[3px] rounded-full bg-ink transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            // With forced colours the bar keeps a system colour, so the chosen tab still shows.
+            className="pointer-events-none absolute bottom-0 left-0 h-[3px] rounded-full bg-ink transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none"
             style={{ translate: `${bar.left}px 0`, width: bar.width }}
             aria-hidden
           />
