@@ -156,12 +156,12 @@ sends to identify the visitor. Railway does not promise how the
 versions did, counted the machines at Railway's edge: everyone who came
 through the same one shared a count, and a few people watching a trading
 screen could use it up for all of them. Railway's staff say the edge replaces
-any `X-Real-IP` a visitor sends; [What has and has not been
-tested](#what-has-and-has-not-been-tested) says whether that was seen on the
-demonstration site. Requests that do not pass through the edge carry whatever
-`X-Real-IP` their sender chose: those from another service in the same Railway
-project, over the private network, and those through a TCP proxy. The
-demonstration site has neither.
+any `X-Real-IP` a visitor sends, and on the demonstration site it did, on 11
+December ([What has and has not been
+tested](#what-has-and-has-not-been-tested)). Requests that do not pass through
+the edge carry whatever `X-Real-IP` their sender chose: those from another
+service in the same Railway project, over the private network, and those
+through a TCP proxy. The demonstration site has neither.
 
 Leave `CLIENT_IP_HEADER` unset on Railway even with Cloudflare in front.
 Railway's staff say the edge fills `X-Real-IP` in from Cloudflare's
@@ -271,10 +271,11 @@ where noted:
   so it reads it from each request, and the practice market runs on the
   sample data.
 - `CLIENT_IP_HEADER` and `TRUST_PROXY_HOPS` are not set. The app trusts one
-  proxy to say a visitor came over https. Versions that read `X-Real-IP`
-  count each visitor by the address in that header, which Railway's edge
-  sends; earlier ones counted visitors by the machine at Railway's edge they
-  came through (below, and [Behind a proxy](#behind-a-proxy)).
+  proxy to say a visitor came over https. Since 11 December the site runs a
+  version that reads `X-Real-IP`, so each visitor is counted by the address
+  in that header, which Railway's edge sends. Earlier versions counted
+  visitors by the machine at Railway's edge they came through (below, and
+  [Behind a proxy](#behind-a-proxy)).
 - The service deploys from `main`. Until the work was merged, it followed the
   working branch instead, so the demonstration could go up first.
 - On 11 December the version with the trading screens went live, and the
@@ -286,6 +287,10 @@ where noted:
   service was restarted. It made its tables, loaded the sample data and made
   Soda Pop's 1,416 sample trades in 144 seconds, while members' orders were
   refused with the 409 described above.
+- Later on 11 December the version with the fixes from the review of the sums
+  went live. It added no migration and the database was left as it was, so
+  the sample members carried on from the trades already there, under their
+  new rules.
 - Step 4 has not been done: the old variables are still on the service. Revoke
   those credentials at their providers first, then delete the variables.
 
@@ -498,6 +503,27 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   away. The logs showed no server errors after the restart. These checks found
   that the rate limits counted visitors by the machine at Railway's edge they
   came through ([Behind a proxy](#behind-a-proxy)).
+- The demonstration site on Railway, later on 11 December, with the fixes from
+  the review of the sums and the version that reads `X-Real-IP`. The image
+  built and started, the health check passed, and the log said the rate
+  limits take a visitor's address from `x-real-ip`. With curl and with Node,
+  23 requests to `/api/markets` were each counted under their sender's own
+  address: the key in each answer's `RateLimit-Policy` header was the one
+  worked out from the source address in Railway's request log. Eight of them
+  carried made-up addresses, in `X-Real-IP` (over HTTP/1.1 and HTTP/2, and
+  with the header sent twice), in `X-Forwarded-For`, in both, and in
+  `CF-Connecting-IP`. None was counted under a made-up address, and an echo
+  service showed that those headers left the test machine as written.
+  Requests on one connection counted down together, and requests from
+  different addresses each had a count of their own. In Chromium, signed out,
+  at 1,440 and 390 pixels wide, the home page, the list of horses, a horse's
+  page, the Markets page and the trading screen loaded with no script errors
+  and no failed requests, and the sample members made five trades in two
+  minutes while the market was watched. The server logged nothing after its
+  start-up lines. These checks found a horse's page 9 pixels wider than a
+  390-pixel screen: when none of the latest trades carries a note, the hidden
+  heading of that column sits past the screen's edge, outside the box that
+  scrolls the table. Nobody signed in, and no order was placed by hand.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
@@ -620,13 +646,13 @@ Not tested:
   Claude, which needs a public address to reach. The demonstration site has
   had the version with this sign-in since 11 December, so both can be tried
   against it.
-- Whether Railway's edge replaces an `X-Real-IP` header a visitor sends, on
-  the demonstration site. Railway's staff say it does; Railway's documentation
-  does not say. Once the version that reads the header is live, send
-  `/api/markets` two requests with different made-up `X-Real-IP` values and
-  one without: the key named in each answer's `RateLimit-Policy` header
-  (`pk=`) should be the same for all three, the one worked out from the
-  sender's own address.
+- The version that went live later on 11 December, signed in. On the
+  demonstration site its pages were opened signed out (above). What it
+  changed for a member who is signed in was checked in the automated tests
+  and on a local copy.
+- A visitor's address on a deployment with Cloudflare, another proxy, a
+  private network or a TCP proxy in front. The check on the demonstration
+  site (above) covers Railway's edge alone.
 - The deployed site over a whole day, including the change of trading day at
   midnight in New York.
 - Real payments, identity checks and email. None are connected.
