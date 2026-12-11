@@ -214,15 +214,25 @@ where noted:
   and see anyone who registers on the demonstration site. On a database
   seeded by this version, the four sample members who trade on their own
   (`ana@sodapop.test`, `marcus@sodapop.test`, `priya@sodapop.test` and
-  `reed@sodapop.test`) get random passwords nobody knows instead. A database
-  seeded by an earlier version, as this site's was on 10 December, keeps the
-  shared password on those four until it is reset.
+  `reed@sodapop.test`) get random passwords nobody knows instead. This site's
+  database was seeded again by this version on 11 December (below), so that
+  holds here. A database seeded by an earlier version keeps the shared
+  password on those four until it is reset.
 - The health check path is `/healthz`.
 - `PUBLIC_URL` and `PRACTICE_MARKET` are not set. The site has one address,
   so it reads it from each request, and the practice market runs on the
-  sample data once a version with it is deployed.
+  sample data.
 - The service deploys from `main`. Until the work was merged, it followed the
   working branch instead, so the demonstration could go up first.
+- On 11 December the version with the trading screens went live, and the
+  database was emptied and seeded again so the site shows this version's
+  sample market. First the Postgres service was backed up in Railway, as
+  "Before the demo reset, 11 December", a backup kept until someone deletes
+  it. Then a one-off Railway function, deleted straight after, ran
+  `DROP SCHEMA public CASCADE` and made the `public` schema again, and the
+  service was restarted. It made its tables, loaded the sample data and made
+  Soda Pop's 1,416 sample trades in 144 seconds, while members' orders were
+  refused with the 409 described above.
 - Step 4 has not been done: the old variables are still on the service. Revoke
   those credentials at their providers first, then delete the variables.
 
