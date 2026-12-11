@@ -801,6 +801,31 @@ export async function cancelOrder(ctx: AppContext, user: AuthUser, orderId: stri
   });
 }
 
+/**
+ * Clear a waiting order out of the book on the market's own account, as the practice market's sample trading does
+ * with an order left far from the prices a horse trades at. It takes the horse's lock as cancelOrder does, cancels
+ * the order only if it is still waiting, and keeps `reason` on it for its owner to read. The result says whether it
+ * cancelled the order.
+ */
+export async function clearOrder(ctx: AppContext, orderId: string, reason: string): Promise<boolean> {
+  const found = await one(ctx.db, `SELECT offering_id FROM market_orders WHERE id = $1`, [orderId]);
+  if (!found) return false;
+  return ctx.db.tx(async (tx) => {
+    await lockOffering(tx, found.offering_id);
+    const order = await one(tx, `SELECT status FROM market_orders WHERE id = $1`, [orderId]);
+    if (order?.status !== "open") return false;
+    await closeOrder(tx, orderId, reason);
+    await audit(tx, {
+      actorUserId: null,
+      action: "market.clear",
+      entity: "offering",
+      entityId: found.offering_id,
+      detail: { orderId, reason },
+    });
+    return true;
+  });
+}
+
 /** Reopen one horse's market if a pause has ended and its orders cross. Returns the shares traded. */
 export async function reopenMarket(ctx: AppContext, offeringId: string): Promise<number> {
   if (!(await practiceMarketOn(ctx.db, ctx.config))) return 0;

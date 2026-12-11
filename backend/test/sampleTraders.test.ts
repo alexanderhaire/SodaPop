@@ -16,7 +16,7 @@ import { DEMO_ACCOUNTS, DEMO_LOGINS } from "../src/seed/accounts.ts";
 import { seedDemo } from "../src/seed/demo.ts";
 import { SAMPLE_TRADES_UNDER_WAY, seedDemoMarket } from "../src/seed/demoMarket.ts";
 import {
-  bargainReach,
+  CLEARED_REASON,
   lastMarketView,
   newSampleTraderState,
   noteMarketView,
@@ -26,6 +26,7 @@ import {
   SPAN_KEY,
   spanLimits,
   startSampleTraders,
+  TYPICAL_KEY,
   typicalBar,
   WATCH_MS,
   type SampleTraderState,
@@ -70,16 +71,19 @@ async function turns(count: number, state: SampleTraderState, random: () => numb
 
 /**
  * As when nobody has watched the six-hour span the chart's newest bar counts:
- * the sample members trade at the usual pace again, from where it stands.
+ * the sample members trade at the usual pace again, from where it stands. The
+ * typical bar they keep is put aside with it, so it is measured from the bars
+ * there are, whatever a test before kept in its place (roomInSpan).
  */
 async function newSpan() {
-  await test.ctx.db.query(`DELETE FROM platform_state WHERE key = $1`, [SPAN_KEY]);
+  await test.ctx.db.query(`DELETE FROM platform_state WHERE key = ANY($1::text[])`, [[SPAN_KEY, TYPICAL_KEY]]);
 }
 
 /**
  * Room in that span for every trade a test makes, at any time of day. Just after a span starts, with nothing
  * traded in it yet, a first look lets only most of a typical bar trade at the usual pace, and a test is over
- * long before the slower pace after that would let more through. The span starts as SPAN_START counts.
+ * long before the slower pace after that would let more through. The span starts as SPAN_START counts. The typical
+ * bar is kept as roomy, so a span that begins during the test is sized by it and has the room too.
  */
 const ROOMY_SPAN = 100_000;
 async function roomInSpan() {
@@ -89,6 +93,7 @@ async function roomInSpan() {
     [calendarTimeZone()],
   );
   await setState(test.ctx.db, SPAN_KEY, { start: isoRequired(span!.start), from: 0, typical: ROOMY_SPAN, size: ROOMY_SPAN });
+  await setState(test.ctx.db, TYPICAL_KEY, ROOMY_SPAN);
 }
 
 beforeAll(async () => {
@@ -301,9 +306,8 @@ describe("sample members trading while someone watches", () => {
     levels.sort((a, b) => a - b);
     expect(levels[Math.floor(levels.length / 2)]).toBeGreaterThanOrEqual(12);
     expect(levels[Math.floor(levels.length / 2)]).toBeLessThanOrEqual(15);
-    // They had the room made above, as made or carried into a span that began during the test. Without it, a
-    // first look of their own would have measured a typical bar afresh, and the count of trades above would
-    // again turn on the time of day.
+    // They had the room made above: in the span it was made for, or in one that began during the test, which is
+    // sized by the typical bar kept with it. Without it, the count of trades above would turn on the time of day.
     expect(state.span?.typical).toBe(ROOMY_SPAN);
   });
 
@@ -477,7 +481,8 @@ describe("sample members trading while someone watches", () => {
 describe("sample members after the price moves a long way", () => {
   // A race win or a payout moves the band the sample members trade in (after the win, the stable's offer stands below
   // the new price, in the way of new bids, until it is taken); a large sale at a low price takes every bid and leaves
-  // what is left of it waiting below the band. After each, they trade on, inside the band, with a full book again.
+  // what is left of it waiting below the band, where nothing of a visitor's is taken: it is cleared away once it has
+  // stood five minutes. After each, they trade on, inside the band, with a full book again.
   // Each starts in a six-hour span nobody has watched yet, so the newest bar does not hold them back.
   let stable: Awaited<ReturnType<typeof signIn>>;
   const state = newSampleTraderState();
@@ -544,22 +549,27 @@ describe("sample members after the price moves a long way", () => {
   }, 120_000);
 
   it("trade on after the stable sells 150 shares down to $80", async () => {
-    // $80 is below the band, but close enough to it that what is left of the sale is taken (bargainReach).
-    expect(8_000).toBeGreaterThanOrEqual(bargainReach(await bookValue()).lowCents);
+    // $80 is below the band: the sale takes every bid, and nothing of what is left of it is taken there.
+    expect(8_000).toBeLessThan(sampleBand(await bookValue()).lowCents);
     const sold = await stable
       .post(`/api/offerings/${offeringId}/orders`)
       .send({ side: "sell", units: 150, limitPriceCents: 8_000 })
       .expect(201);
     expect(sold.body.unitsTraded).toBeGreaterThan(0);
+    const left = async () =>
+      (await test.ctx.db.query(`SELECT status, cancel_reason, units_filled FROM market_orders WHERE id = $1`, [sold.body.order.id]))[0]!;
+    const results = await turns(40, state, random);
+    expect(results.some((result) => result.acted && result.action === "trade")).toBe(false);
+    expect(await left()).toEqual({ status: "open", cancel_reason: null, units_filled: sold.body.unitsTraded });
+    // Once it has stood five minutes it is cleared away, with the reason its owner reads, and the book forms again.
+    await test.ctx.db.query(`UPDATE market_orders SET created_at = created_at - interval '5 minutes' WHERE id = $1`, [sold.body.order.id]);
     await tradeOn();
-    // What was left of the sale, below the band, has been taken.
-    const left = await test.ctx.db.query(`SELECT status FROM market_orders WHERE id = $1`, [sold.body.order.id]);
-    expect(left[0]!.status).toBe("filled");
+    expect(await left()).toEqual({ status: "cancelled", cancel_reason: CLEARED_REASON, units_filled: sold.body.unitsTraded });
   }, 120_000);
 
   it("leave a visitor's order far outside the band untaken, and trade on once it is gone", async () => {
     const { db } = test.ctx;
-    const reach = bargainReach(await bookValue());
+    const band = sampleBand(await bookValue());
     const before = await highestSeq("market_trades");
     /** Take away every order waiting on one side, so a visitor's order there has nothing to meet. */
     const clear = async (side: "buy" | "sell") => {
@@ -588,7 +598,7 @@ describe("sample members after the price moves a long way", () => {
       .send({ side: "sell", units: 10, limitPriceCents: 100 })
       .expect(201);
     expect(offer.body.unitsTraded).toBe(0);
-    expect(100).toBeLessThan(reach.lowCents);
+    expect(100).toBeLessThan(band.lowCents);
     await waitsUntaken(offer.body.order.id);
 
     // The member visitors sign in as bids $500 with nothing offered.
@@ -599,12 +609,12 @@ describe("sample members after the price moves a long way", () => {
       .send({ side: "buy", units: 2, limitPriceCents: 50_000, insiderRole: null })
       .expect(201);
     expect(bid.body.unitsTraded).toBe(0);
-    expect(50_000).toBeGreaterThan(reach.highCents);
+    expect(50_000).toBeGreaterThan(band.highCents);
     await waitsUntaken(bid.body.order.id);
 
     const outside = await db.query(
       `SELECT COUNT(*) AS n FROM market_trades WHERE offering_id = $1 AND seq > $2 AND (price_cents < $3 OR price_cents > $4)`,
-      [offeringId, before, reach.lowCents, reach.highCents],
+      [offeringId, before, band.lowCents, band.highCents],
     );
     expect(Number(outside[0]!.n)).toBe(0);
     await tradeOn();

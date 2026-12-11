@@ -14,11 +14,21 @@
  * member's. Only sample members nobody signs in as take part: never an
  * account offered on the sign-in page or the administrator's. A visitor's own
  * waiting order can trade when a sample member's order meets it, as in any
- * market, and one priced better than the fair price is taken soon, unless it
- * stands far outside the prices they trade at (bargainReach). When the
- * book value jumps (a race result, a payout), their orders left far from the
- * new price are taken away and placed again around it. Whatever the market
- * refuses is skipped until the next turn. SAMPLE_TRADERS=off stops them.
+ * market, but only at a price inside the band they trade in (sampleBand). One
+ * priced better than the fair price is taken a few shares at a time while the
+ * six-hour span's allowance for that lasts (SPAN_BARGAIN_SHARES), and after
+ * that only by the small trades at their usual pace. A sample member never
+ * sells into a visitor's bid when that would leave them fewer shares than a
+ * floor (FLOOR_SHARES), so one large bid cannot take all the four hold.
+ *
+ * A visitor's order left where a side of the book cannot form around it, a bid
+ * above the band or an offer below it, is cancelled once it has stood five
+ * minutes (CLEAR_AFTER_MS), with a reason its owner reads among their orders:
+ * this is a practice market, and its sample trading has to carry on. When the
+ * book value jumps (a race result, a payout), the sample members' own orders
+ * left far from the new price are taken away and placed again around it.
+ * Whatever the market refuses is skipped until the next turn, and the sample
+ * members are looked up afresh before it. SAMPLE_TRADERS=off stops them.
  *
  * Their cancelled orders that never traded are cleared away once a few days
  * old (pruneSampleOrders), so a market watched for months does not fill the
@@ -33,7 +43,15 @@ import { calendarTimeZone, isoRequired, today } from "../lib/dates.ts";
 import { HttpError } from "../lib/errors.ts";
 import { findOfferingRow } from "../offerings/read.ts";
 import { getState } from "../platform.ts";
-import { cancelOrder, currentPause, marketAvailability, marketCandles, placeOrder, practiceMarketOn } from "../services/market.ts";
+import {
+  cancelOrder,
+  clearOrder,
+  currentPause,
+  marketAvailability,
+  marketCandles,
+  placeOrder,
+  practiceMarketOn,
+} from "../services/market.ts";
 import { bookValuePerShare } from "../services/value.ts";
 import { DEMO_ACCOUNTS, DEMO_LOGINS } from "./accounts.ts";
 
@@ -53,8 +71,11 @@ export const TURN_MS = { least: 6_000, most: 20_000 };
 export const DAILY_CAP = 1_500;
 /** The fair price stays between the book value less 4% and the book value plus 10%. */
 export const PREMIUM = { lowest: -0.04, highest: 0.1 } as const;
-/** The premium it settles towards over hours of watching, as the sample history's does. */
-const USUAL_PREMIUM = 0.02;
+/**
+ * The premium it settles towards over hours of watching, as the sample history's does, and the one it starts
+ * from when the last trade is no guide (FORGET_MS).
+ */
+export const USUAL_PREMIUM = 0.02;
 /** Their waiting orders stand up to this many quarter dollars from the fair price. */
 const FURTHEST_STEPS = 16;
 const STEP = 25;
@@ -62,8 +83,8 @@ const STEP = 25;
  * Prices on each side of the book they keep it at, each a quarter dollar from
  * the next: never fewer than 12 for long, as a rule 14, as many as the sample
  * history leaves (demoMarket.ts), and never more than 15. Only the prices
- * within reach of the fair price count: an order far off, such as the
- * stable's, is not one of the steps.
+ * where one of their own orders waits, within reach of the fair price, count:
+ * a visitor's order is not one of the steps, however near the price it stands.
  */
 export const LEVELS = { fewest: 12, usual: 14, most: 15 } as const;
 /**
@@ -73,14 +94,37 @@ export const LEVELS = { fewest: 12, usual: 14, most: 15 } as const;
  * order.
  */
 const MOST_WAITING = 16;
-/** After this long without a turn, the fair price starts again from the last trade. */
-const FORGET_MS = 10 * 60_000;
+/**
+ * After this long without a turn, the fair price starts again: from the last trade when that price lies within
+ * PREMIUM of the book value, and otherwise from the book value plus the usual premium. A trade far from the book
+ * value, such as one between two visitors, is no guide to it.
+ */
+export const FORGET_MS = 10 * 60_000;
 /** A sample member's bid this many quarter dollars above the fair price, or offer as far below it, is out of date. */
 const STALE_STEPS = 6;
-/** A visitor's order better than the fair price is taken at most this many shares at a time. */
+/** A visitor's order better than the fair price, and inside the band, is taken at most this many shares at a time. */
 const BARGAIN_SHARES = 10;
-/** And only this far beyond the band at most, as a share of its edge (bargainReach). */
-const BARGAIN_REACH = 0.1;
+/**
+ * And in one six-hour span the sample members' orders take at most this many shares from visitors' waiting orders
+ * in such lots. The count is of the span's trades themselves, so a restart or a second server cannot start it
+ * again. Once it is spent, a visitor's order is met only by the one-share trades at their usual pace (SPAN).
+ */
+export const SPAN_BARGAIN_SHARES = 30;
+/**
+ * A sample member never sells into a visitor's bid when that would leave them holding fewer shares than this in
+ * all. Their own waiting offers are not held back by it, and neither is buying.
+ */
+export const FLOOR_SHARES = 40;
+/** The sample members are looked up again once the kept list is this old, and at once after the market refuses one of their orders. */
+export const MEMBERS_FRESH_MS = 5 * 60_000;
+/**
+ * A visitor's bid above the band, or offer below it, is cancelled once it has stood this long: nothing of it is
+ * ever taken out there, and a side of the book cannot form around it.
+ */
+export const CLEAR_AFTER_MS = 5 * 60_000;
+/** What its owner then reads on it. */
+export const CLEARED_REASON =
+  "Cancelled: it stood far from the prices this horse trades at. The practice market clears such orders so its sample trading can carry on.";
 /** Their cancelled orders that never traded are cleared away once this old, at most once an hour. */
 const PRUNE_AFTER = "3 days";
 const PRUNE_EVERY_MS = 60 * 60_000;
@@ -93,22 +137,30 @@ export function sharesAtStep(steps: number): number {
 /**
  * The bars of shares traded under the chart's six-hour candles, the span a
  * phone shows first, look like the ones before them however long someone
- * watches. Each span gets a size of its own: a typical bar, the 75th
- * percentile of the 45 bars before it (about as many as a phone shows), times
- * a factor from 0.8 to 1.4. The newest bar grows at the usual pace to 60% of
- * that size; then the trades come at least two minutes apart, spread over the
- * rest of the span, and stop at the size until the next span starts, while the
- * waiting orders keep moving. A span first seen part way through, with shares
- * already traded in it, may still take 60 shares at the usual pace and 30 more
- * slowly. While someone watches from one span to the next, the typical bar is
- * carried over instead of measured again, so it does not creep up on the
- * sample members' own bars. That first look is kept with the platform's state
- * (SPAN_KEY), so a server that restarts, or a second one on the same
- * database, carries on from it instead of starting the count again.
+ * watches. Each span gets a size of its own: a typical bar times a factor from
+ * 0.8 to 1.4. The typical bar is measured once, the first time it is needed:
+ * the 75th percentile of the 45 six-hour bars before that span (about as many
+ * as a phone shows), which are the sample history's. It is kept with the
+ * platform's state (TYPICAL_KEY), and every later span goes by the kept
+ * figure, whether or not anyone watched in between, so it cannot creep up on
+ * the sample members' own bars.
+ *
+ * A span counts only the shares in trades a sample member's order started, as
+ * the day's limit does: what visitors trade between themselves, or take from
+ * the sample members' waiting orders, leaves the pace as it was. The count
+ * grows at the usual pace to 60% of the span's size; then the trades come at
+ * least two minutes apart, spread over the rest of the span, and stop at the
+ * size until the next span starts, while the waiting orders keep moving. A
+ * span first seen part way through, with such shares already traded in it, may
+ * still take 60 shares at the usual pace and 30 more slowly. That first look
+ * is kept with the platform's state (SPAN_KEY), so a server that restarts, or
+ * a second one on the same database, carries on from it instead of starting
+ * the count again.
  */
 const SPAN = { shown: 45, typical: 0.75, least: 0.8, most: 1.4, slow: 0.6, freeShares: 60, slowShares: 30, hours: 6 } as const;
 const SLOW_TRADE_GAP_MS = 2 * 60_000;
 export const SPAN_KEY = "sample_traders_span";
+export const TYPICAL_KEY = "sample_traders_typical";
 
 /** The bar a span stops at (full), and where the trades there slow down (slow): see SPAN. */
 export function spanLimits(span: { from: number; size: number }): { slow: number; full: number } {
@@ -132,24 +184,17 @@ const SPAN_START = `(date_trunc('day', $2::timestamptz AT TIME ZONE $3::text)
 
 /**
  * The prices sample members trade at and ask: the fair price's limits around
- * the book value, and as far again as their orders stand from it.
+ * the book value, and as far again as their orders stand from it. Nothing of
+ * a visitor's is taken outside it, so nobody's order puts a price far from
+ * the book value on the chart through them. It never starts below a quarter
+ * dollar: at a book value of a few dollars no order of theirs is priced at
+ * zero or less.
  */
 export function sampleBand(bookValueCents: number): { lowCents: number; highCents: number } {
   return {
-    lowCents: Math.floor((bookValueCents * (1 + PREMIUM.lowest)) / STEP) * STEP - FURTHEST_STEPS * STEP,
+    lowCents: Math.max(STEP, Math.floor((bookValueCents * (1 + PREMIUM.lowest)) / STEP) * STEP - FURTHEST_STEPS * STEP),
     highCents: Math.ceil((bookValueCents * (1 + PREMIUM.highest)) / STEP) * STEP + FURTHEST_STEPS * STEP,
   };
-}
-
-/**
- * The prices at which a visitor's order better than the fair price is taken:
- * the band, and 10% beyond each of its edges. Further off, such as an offer at
- * $1, it waits untaken, so nobody's order puts a price far from the book value
- * on the chart.
- */
-export function bargainReach(bookValueCents: number): { lowCents: number; highCents: number } {
-  const band = sampleBand(bookValueCents);
-  return { lowCents: Math.ceil(band.lowCents * (1 - BARGAIN_REACH)), highCents: Math.floor(band.highCents * (1 + BARGAIN_REACH)) };
 }
 
 // --- who is watching ----------------------------------------------------------------------------
@@ -172,7 +217,7 @@ interface SpanStart {
   start: string;
   /** Shares traded in the span when they first looked at it. */
   from: number;
-  /** The typical bar it was measured against (SPAN), carried over to the next span while someone watches. */
+  /** The typical bar it was measured against: the kept figure (TYPICAL_KEY). */
   typical: number;
   /** The bar it stops at, before any allowance for a span first seen part way through: the typical bar times a factor. */
   size: number;
@@ -184,8 +229,10 @@ export interface SampleTraderState {
   /** The premium over the book value the fair price is drawn back to. It drifts, within PREMIUM. */
   premium: number;
   lastTurnAt: number;
-  /** The sample members who trade, found at the first turn. */
+  /** The sample members who trade: looked up at the first turn, and again as MEMBERS_FRESH_MS says. */
   members: AuthUser[] | null;
+  /** When they were looked up, in milliseconds since 1970. */
+  membersAt: number;
   /** The six-hour span they trade in: when it starts, the shares traded in it when they first looked, and its size (SPAN). */
   span: SpanStart | null;
   /** Once the span's bar is tall, the soonest the next trade may be, in milliseconds since 1970. */
@@ -193,7 +240,7 @@ export interface SampleTraderState {
 }
 
 export function newSampleTraderState(): SampleTraderState {
-  return { fairCents: null, premium: 0, lastTurnAt: 0, members: null, span: null, nextTradeAt: 0 };
+  return { fairCents: null, premium: 0, lastTurnAt: 0, members: null, membersAt: 0, span: null, nextTradeAt: 0 };
 }
 
 export interface TickOptions {
@@ -219,7 +266,15 @@ export type TickResult =
         | "nothing to do"
         | "refused";
     }
-  | { acted: true; action: "trade" | "quote" | "move" | "tidy"; side: OrderSide; priceCents: number; units: number; memberId: string };
+  | {
+      acted: true;
+      action: "trade" | "quote" | "move" | "tidy";
+      side: OrderSide;
+      priceCents: number;
+      units: number;
+      /** Whose order it was: a sample member's, or, when a far-off order was cleared away, the visitor's. */
+      memberId: string;
+    };
 
 const rest = (reason: Extract<TickResult, { acted: false }>["reason"]): TickResult => ({ acted: false, reason });
 
@@ -244,6 +299,8 @@ interface Waiting {
   side: OrderSide;
   priceCents: number;
   left: number;
+  /** When it was placed, in milliseconds since 1970. */
+  placedAt: number;
 }
 
 /** A span's record as kept, if it is whole. */
@@ -257,27 +314,49 @@ function spanRecord(kept: Partial<SpanStart> | null): SpanStart | null {
     : null;
 }
 
+/** A typical bar as kept, if it is one a span can be sized by. */
+const typicalRecord = (kept: unknown): number | null => (typeof kept === "number" && Number.isFinite(kept) && kept >= 1 ? kept : null);
+
+/**
+ * The typical bar every span is sized by (SPAN): the kept figure, or, the
+ * first time it is needed, a typical bar among the six-hour bars before the
+ * span starting at `start`, which is then kept. When two servers measure at
+ * once, the first to record it wins and both go by its figure.
+ */
+async function keptTypical(db: Queryable, offeringId: string, start: string): Promise<number> {
+  const kept = typicalRecord(await getState(db, TYPICAL_KEY));
+  if (kept !== null) return kept;
+  const measured = Math.max(
+    1,
+    typicalBar(
+      (await marketCandles(db, offeringId, "6h"))
+        .filter((candle) => Date.parse(candle.start) < Date.parse(start))
+        .slice(-SPAN.shown)
+        .map((candle) => candle.units),
+    ),
+  );
+  // Only a figure that is no use, such as one written by hand, is replaced.
+  await db.query(
+    `INSERT INTO platform_state (key, value) VALUES ($1, $2::jsonb)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+      WHERE NOT (CASE WHEN jsonb_typeof(platform_state.value) = 'number'
+                      THEN (platform_state.value #>> '{}')::numeric >= 1 ELSE false END)`,
+    [TYPICAL_KEY, JSON.stringify(measured)],
+  );
+  return typicalRecord(await getState(db, TYPICAL_KEY)) ?? measured;
+}
+
 /**
  * The first look at the six-hour span starting at `start`, when it held
- * `units` shares traded: kept with the platform's state, and taken from there
- * when a server has already looked at this span. When two look at once, the
- * first to record it wins and both go by its record.
+ * `units` shares in trades the sample members' orders started: kept with the
+ * platform's state, and taken from there when a server has already looked at
+ * this span. When two look at once, the first to record it wins and both go
+ * by its record.
  */
 async function firstLook(db: Queryable, offeringId: string, start: string, units: number, random: () => number): Promise<SpanStart> {
   const kept = spanRecord(await getState<Partial<SpanStart>>(db, SPAN_KEY));
   if (kept?.start === start) return kept;
-  // The span before this one was looked at: someone has been watching, so its typical bar still holds. (Spans are
-  // six hours, or five or seven on the days the clocks change.)
-  const gap = kept ? Date.parse(start) - Date.parse(kept.start) : Number.POSITIVE_INFINITY;
-  const typical =
-    kept && gap > 0 && gap <= (SPAN.hours + 1) * 3_600_000
-      ? kept.typical
-      : typicalBar(
-          (await marketCandles(db, offeringId, "6h"))
-            .filter((candle) => Date.parse(candle.start) < Date.parse(start))
-            .slice(-SPAN.shown)
-            .map((candle) => candle.units),
-        );
+  const typical = await keptTypical(db, offeringId, start);
   const look: SpanStart = {
     start,
     from: units,
@@ -300,23 +379,35 @@ async function firstLook(db: Queryable, offeringId: string, start: string, units
 /**
  * How the six-hour span the chart's newest bar counts stands against the bars
  * before it (SPAN): trades go at the usual pace ("free"), a few minutes apart
- * ("slow"), or wait for the next span ("full").
+ * ("slow"), or wait for the next span ("full"). It counts the shares in trades
+ * the sample members' orders (`ids`) started, and no others; `fromVisitors`
+ * is how many of those shares came from visitors' waiting orders, against the
+ * span's allowance for that (SPAN_BARGAIN_SHARES).
  */
 async function spanPace(
   db: Queryable,
   offeringId: string,
+  ids: readonly string[],
   state: SampleTraderState,
   now: number,
   random: () => number,
-): Promise<{ pace: "free" | "slow" | "full"; untilFull: number; endsAt: number }> {
+): Promise<{ pace: "free" | "slow" | "full"; untilFull: number; endsAt: number; fromVisitors: number }> {
   const current = await one(
     db,
-    `WITH span AS (SELECT ${SPAN_START} AS start)
-     SELECT span.start, (SELECT COALESCE(SUM(units), 0) FROM market_trades WHERE offering_id = $1 AND traded_at >= span.start) AS units
+    `WITH span AS (SELECT ${SPAN_START} AS start),
+          theirs AS (
+            SELECT trade.units, CASE trade.taker_side WHEN 'buy' THEN trade.seller_user_id ELSE trade.buyer_user_id END AS met
+              FROM market_trades trade, span
+             WHERE trade.offering_id = $1 AND trade.traded_at >= span.start AND NOT trade.auction
+               AND CASE trade.taker_side WHEN 'buy' THEN trade.buyer_user_id ELSE trade.seller_user_id END = ANY($4::uuid[]))
+     SELECT span.start,
+            (SELECT COALESCE(SUM(units), 0) FROM theirs) AS units,
+            (SELECT COALESCE(SUM(units), 0) FROM theirs WHERE NOT (met = ANY($4::uuid[]))) AS from_visitors
        FROM span`,
-    [offeringId, new Date(now), calendarTimeZone()],
+    [offeringId, new Date(now), calendarTimeZone(), ids],
   );
-  if (!current) return { pace: "free", untilFull: 0, endsAt: now };
+  // With no count to go by, no lot is taken from a visitor's order.
+  if (!current) return { pace: "free", untilFull: 0, endsAt: now, fromVisitors: SPAN_BARGAIN_SHARES };
   const start = isoRequired(current.start);
   const units = Number(current.units);
   if (state.span?.start !== start) {
@@ -328,6 +419,7 @@ async function spanPace(
     pace: units >= full ? "full" : units >= slow ? "slow" : "free",
     untilFull: full - units,
     endsAt: Date.parse(start) + SPAN.hours * 3_600_000,
+    fromVisitors: Number(current.from_visitors),
   };
 }
 
@@ -342,11 +434,13 @@ function levelsOf(orders: readonly Waiting[], side: OrderSide): { priceCents: nu
 
 /**
  * One turn of the sample members' trading: at most one action, in Soda Pop's
- * market. Mostly a one-share trade at the best price on the other side, as
- * often as the chart's newest bar of shares traded allows (SPAN); otherwise a
- * waiting order added, moved to where the price is now, or taken away so the
- * book keeps 12 to 15 prices on each side, a quarter dollar apart. Time and
- * randomness can be passed in.
+ * market. First the housekeeping: a visitor's order that has stood too long
+ * where a side of the book cannot form around it is cleared away
+ * (CLEAR_AFTER_MS). Then mostly a one-share trade at the best price on the
+ * other side, as often as the six-hour span's count of such trades allows
+ * (SPAN); otherwise a waiting order added, moved to where the price is now,
+ * or taken away so the book keeps 12 to 15 prices of their own on each side,
+ * a quarter dollar apart. Time and randomness can be passed in.
  */
 export async function sampleTradersTick(ctx: AppContext, state: SampleTraderState, options: TickOptions = {}): Promise<TickResult> {
   const now = options.now ?? Date.now();
@@ -362,27 +456,27 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
   if (!row || !availability?.on || !availability.rule) return rest("not trading");
   if (await currentPause(db, row.id)) return rest("paused");
 
-  state.members ??= await findSampleMembers(ctx);
+  // The sample members, looked up again once the kept list is five minutes old, and at once after a refusal (below):
+  // when one's standing changes, such as their accreditation, they stop acting on what it was.
+  if (!state.members || now - state.membersAt > MEMBERS_FRESH_MS) {
+    state.members = await findSampleMembers(ctx);
+    state.membersAt = now;
+  }
   const members = state.members;
   if (members.length < 2) return rest("no sample members");
   const ids = members.map((member) => member.id);
-
-  // A trade counts against the day's limit when a sample member's order took it.
-  const counted = await one(
-    db,
-    `SELECT COUNT(*) AS n FROM market_trades
-      WHERE offering_id = $1 AND traded_at >= $2 AND traded_at < $3 AND NOT auction
-        AND CASE taker_side WHEN 'buy' THEN buyer_user_id ELSE seller_user_id END = ANY($4::uuid[])`,
-    [row.id, startOfDayIn(calendarTimeZone(), day), startOfDayIn(calendarTimeZone(), addCalendarDays(day, 1)), ids],
-  );
-  if (Number(counted?.n ?? 0) >= (options.dailyCap ?? DAILY_CAP)) return rest("enough for today");
+  /** The market refused one of their orders: the turn ends, and the next looks them up afresh. */
+  const refused = (): TickResult => {
+    state.members = null;
+    return rest("refused");
+  };
 
   const book = await bookValuePerShare(db, row);
   if (!book || book <= 0) return rest("not trading");
   const band = sampleBand(book);
   const [open, held, last] = await Promise.all([
     db.query(
-      `SELECT id, user_id, side, limit_price_cents, units - units_filled AS units_left FROM market_orders
+      `SELECT id, user_id, side, limit_price_cents, units - units_filled AS units_left, created_at FROM market_orders
         WHERE offering_id = $1 AND status = 'open' ORDER BY seq`,
       [row.id],
     ),
@@ -395,7 +489,37 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     side: order.side,
     priceCents: Number(order.limit_price_cents),
     left: Number(order.units_left),
+    placedAt: new Date(order.created_at).getTime(),
   }));
+
+  // Housekeeping. A visitor's order left where a side of the book cannot form around it, a bid above the band or an
+  // offer below it, is cancelled once it has stood five minutes: one each turn, the one placed first. Nothing of a
+  // visitor's is ever taken out there, so without this one far-off order would stop the sample trading for as long
+  // as it stood. The sample history's own two visitor orders go the same way once the book value has moved past them.
+  const stray = orders.find(
+    (order) =>
+      !ids.includes(order.userId) &&
+      (order.side === "buy" ? order.priceCents > band.highCents : order.priceCents < band.lowCents) &&
+      now - order.placedAt >= CLEAR_AFTER_MS,
+  );
+  if (stray) {
+    if (await clearOrder(ctx, stray.id, CLEARED_REASON)) {
+      return { acted: true, action: "tidy", side: stray.side, priceCents: stray.priceCents, units: stray.left, memberId: stray.userId };
+    }
+    // It traded or was cancelled in the meantime, so it is not in the book any more.
+    orders.splice(orders.indexOf(stray), 1);
+  }
+
+  // A trade counts against the day's limit when a sample member's order took it.
+  const counted = await one(
+    db,
+    `SELECT COUNT(*) AS n FROM market_trades
+      WHERE offering_id = $1 AND traded_at >= $2 AND traded_at < $3 AND NOT auction
+        AND CASE taker_side WHEN 'buy' THEN buyer_user_id ELSE seller_user_id END = ANY($4::uuid[])`,
+    [row.id, startOfDayIn(calendarTimeZone(), day), startOfDayIn(calendarTimeZone(), addCalendarDays(day, 1)), ids],
+  );
+  if (Number(counted?.n ?? 0) >= (options.dailyCap ?? DAILY_CAP)) return rest("enough for today");
+
   const owned = new Map<string, number>(held.map((holding: Row) => [holding.user_id as string, Number(holding.units)] as const));
   const waitingOf = (member: AuthUser) => orders.filter((order) => order.userId === member.id);
   const free = (member: AuthUser) =>
@@ -404,8 +528,11 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
   // The fair price: drawn back towards the book value plus a premium that drifts within its limits, and wandering.
   const gauss = () => (random() + random() + random() + random() - 2) * Math.sqrt(3);
   if (state.fairCents === null || now - state.lastTurnAt > FORGET_MS) {
-    const from = last ? Number(last.price_cents) : book;
-    state.premium = clamp(from / book - 1, PREMIUM.lowest, PREMIUM.highest);
+    // It starts again from the last trade only when that is a price it could have had: one far from the book value,
+    // as after a trade between two visitors or a jump in the book value, is no guide (FORGET_MS).
+    const lastCents = last ? Number(last.price_cents) : null;
+    const guide = lastCents !== null && lastCents >= book * (1 + PREMIUM.lowest) && lastCents <= book * (1 + PREMIUM.highest);
+    state.premium = guide ? clamp(lastCents / book - 1, PREMIUM.lowest, PREMIUM.highest) : USUAL_PREMIUM;
     state.fairCents = book * (1 + state.premium);
   }
   state.lastTurnAt = now;
@@ -477,8 +604,16 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     levelsOn(order.side).splice(0, levelsOn(order.side).length, ...left);
   };
 
-  /** The prices on a side within reach of the fair price, where the book's steps are counted. */
-  const reached = (side: OrderSide) => levelsOn(side).filter((level) => Math.abs(level.priceCents - fair) <= (FURTHEST_STEPS + 1) * STEP);
+  /**
+   * The prices on a side where a sample member's own order waits, within reach of the fair price: the book's steps
+   * are counted there. A visitor's order is never one of them, so visitors' orders near the price cannot make the
+   * side look full and have the sample members take their own away.
+   */
+  const reached = (side: OrderSide) =>
+    levelsOn(side).filter(
+      (level) =>
+        Math.abs(level.priceCents - fair) <= (FURTHEST_STEPS + 1) * STEP && level.orders.some((order) => ids.includes(order.userId)),
+    );
 
   /** The best price a new waiting order on a side may have: at the fair price, and never meeting the other side. */
   const topOf = (side: OrderSide) =>
@@ -516,7 +651,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
       const offers = mine.filter((order) => order.side === "sell");
       const pool = side === "sell" && free(member) < 1 && offers.length > 0 ? offers : mine;
       const furthest = [...pool].sort((a, b) => distance(b) - distance(a))[0]!;
-      if (!(await withdraw(furthest))) return rest("refused");
+      if (!(await withdraw(furthest))) return refused();
       forgetOrder(furthest);
       action = "move";
     }
@@ -524,7 +659,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     if (units < 1) return rest("nothing to do");
     const input: OrderInput =
       side === "buy" ? { side, units, limitPriceCents: price, insiderRole: null } : { side, units, limitPriceCents: price };
-    if (!(await place(member, input))) return rest("refused");
+    if (!(await place(member, input))) return refused();
     return { acted: true, action, side, priceCents: price, units, memberId: member.id };
   };
   /** Who may add a waiting order on a side: buyers who pass the checks, or sellers with shares not yet offered or an offer to move. */
@@ -543,7 +678,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     .sort((a, b) => Number(wrongSide(b)) - Number(wrongSide(a)) || distance(b) - distance(a));
   const outdated = stale[0];
   if (outdated && (wrongSide(outdated) || random() < 0.5)) {
-    if (!(await withdraw(outdated))) return rest("refused");
+    if (!(await withdraw(outdated))) return refused();
     return {
       acted: true,
       action: "tidy",
@@ -556,7 +691,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
 
   // A side short of prices gets a new order at the nearest empty one: always below the fewest, now and then below the
   // usual. Someone with room for another order places it, so the book gains a price instead of moving one. When the
-  // side has no room, as when a visitor's order far from the price stands in its way, the turn goes on below.
+  // side has no room, as while a visitor's order far from the price stands in its way, the turn goes on below.
   const [bidSteps, askSteps] = [reached("buy").length, reached("sell").length];
   const short = Math.min(bidSteps, askSteps);
   if (short < LEVELS.fewest || (short < LEVELS.usual && random() < 0.2)) {
@@ -576,7 +711,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
   if (crowded && random() < 0.5) {
     const furthest = ours(crowded).sort((a, b) => distance(b) - distance(a))[0];
     if (furthest) {
-      if (!(await withdraw(furthest))) return rest("refused");
+      if (!(await withdraw(furthest))) return refused();
       return {
         acted: true,
         action: "tidy",
@@ -588,6 +723,12 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     }
   }
 
+  /**
+   * The shares a sample member may sell to the waiting bid `counter`: those they have not yet offered, and into a
+   * visitor's bid no more than leaves them their floor (FLOOR_SHARES).
+   */
+  const mayGive = (member: AuthUser, counter: Waiting) =>
+    ids.includes(counter.userId) ? free(member) : Math.min(free(member), (owned.get(member.id) ?? 0) - FLOOR_SHARES);
   /** A sample member who may take the first order waiting at `level`, buying from it or selling to it. */
   const takerFor = (level: { orders: Waiting[] }, buying: boolean) => {
     const counter = level.orders[0]!;
@@ -596,43 +737,48 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
         (candidate) =>
           candidate.id !== counter.userId &&
           waitingOf(candidate).length < MAX_OPEN_ORDERS_PER_HORSE - 2 &&
-          (buying ? mayBuy(candidate) : free(candidate) >= 1),
+          (buying ? mayBuy(candidate) : mayGive(candidate, counter) >= 1),
       ),
       buying ? "buy" : "sell",
     );
   };
   /** Take the first order waiting at `level`: an order at its price for at most what that order has left, so it meets that one only. */
   const take = async (level: { priceCents: number; orders: Waiting[] }, buying: boolean, member: AuthUser, most: number) => {
-    const units = Math.max(1, Math.min(most, level.orders[0]!.left, buying ? most : free(member)));
+    const counter = level.orders[0]!;
+    const units = Math.max(1, Math.min(most, counter.left, buying ? most : mayGive(member, counter)));
     const input: OrderInput = buying
       ? { side: "buy", units, limitPriceCents: level.priceCents, insiderRole: null }
       : { side: "sell", units, limitPriceCents: level.priceCents };
-    if (!(await place(member, input))) return rest("refused");
+    if (!(await place(member, input))) return refused();
     return { acted: true, action: "trade", side: input.side, priceCents: level.priceCents, units, memberId: member.id } as const;
   };
 
-  // A visitor's order priced better than the fair price, an offer below it or a bid above it, is taken soon, a few
-  // shares at a time, as it would be in any market: such as what is left of a large sale after it took every bid, or
-  // the stable's offer once a win lifts the price past it. Whatever the newest bar of shares traded holds, but only
-  // within reach of the band (bargainReach).
+  /** How the six-hour span stands, read at most once a turn. */
+  let spanRead: ReturnType<typeof spanPace> | null = null;
+  const spanNow = () => (spanRead ??= spanPace(db, row.id, ids, state, now, random));
+
+  // A visitor's order priced better than the fair price, an offer below it or a bid above it, and inside the band,
+  // is taken a few shares at a time, as it would be in any market: such as the stable's offer once a win lifts the
+  // price past it. Such lots have an allowance for each six-hour span (SPAN_BARGAIN_SHARES), whatever the span's
+  // own count holds; once it is spent the order is met only by the small trades below, at their pace. Outside the
+  // band nothing of a visitor's is taken at all: there it is cleared away instead (the housekeeping above).
   const [bestBid, bestAsk] = [bids[0], asks[0]];
-  const reach = bargainReach(book);
-  const withinReach = (price: number) => price >= reach.lowCents && price <= reach.highCents;
   const bargain =
-    bestAsk && bestAsk.priceCents < fair && withinReach(bestAsk.priceCents) && !ids.includes(bestAsk.orders[0]!.userId)
+    bestAsk && bestAsk.priceCents < fair && inBand(bestAsk.priceCents) && !ids.includes(bestAsk.orders[0]!.userId)
       ? { level: bestAsk, buying: true }
-      : bestBid && bestBid.priceCents > fair && withinReach(bestBid.priceCents) && !ids.includes(bestBid.orders[0]!.userId)
+      : bestBid && bestBid.priceCents > fair && inBand(bestBid.priceCents) && !ids.includes(bestBid.orders[0]!.userId)
         ? { level: bestBid, buying: false }
         : null;
   if (bargain && random() < 0.7) {
-    const member = takerFor(bargain.level, bargain.buying);
-    if (member) return take(bargain.level, bargain.buying, member, 1 + Math.floor(random() * BARGAIN_SHARES));
+    const allowed = SPAN_BARGAIN_SHARES - (await spanNow()).fromVisitors;
+    const member = allowed > 0 ? takerFor(bargain.level, bargain.buying) : undefined;
+    if (member) return take(bargain.level, bargain.buying, member, Math.min(allowed, 1 + Math.floor(random() * BARGAIN_SHARES)));
   }
 
   // A small trade at the best price on the other side, leaning the way the fair price has moved: one share, and no
-  // more often than keeps the newest six-hour bar of shares traded in proportion with the bars before it (SPAN).
+  // more often than keeps the six-hour span's count of such shares in proportion with the bars before it (SPAN).
   // Otherwise the turn moves a waiting order (below).
-  const span = random() < 0.62 && (bestBid || bestAsk) ? await spanPace(db, row.id, state, now, random) : null;
+  const span = random() < 0.62 && (bestBid || bestAsk) ? await spanNow() : null;
   if (span && (span.pace === "free" || (span.pace === "slow" && now >= state.nextTradeAt))) {
     const buying =
       bestBid && bestAsk
@@ -642,7 +788,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     // It meets the first order waiting at that price, and no further, so it never reaches the member's own.
     const member = inBand(level.priceCents) ? takerFor(level, buying) : undefined;
     if (member) {
-      // One share: every waiting order has one left, and a seller here has one not yet offered.
+      // One share: every waiting order has one left, and a seller here has one they may sell to it.
       const traded = await take(level, buying, member, 1);
       if (traded.acted && span.pace === "slow") {
         // The shares left before the bar is full, spread over the time left in the span, give or take a quarter.
@@ -678,7 +824,7 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
   const moving = filling ?? (resize ? misfit.order : ends[ends.length > 1 && random() < 0.35 ? 1 : 0]);
   if (!moving) return rest("nothing to do");
   const owner = ownerOf(moving);
-  if (!(await withdraw(moving))) return rest("refused");
+  if (!(await withdraw(moving))) return refused();
   forgetOrder(moving);
   const price = resize ? moving.priceCents : gapOn(moving.side);
   if (price === undefined) {

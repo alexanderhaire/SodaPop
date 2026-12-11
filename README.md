@@ -188,12 +188,23 @@ market opens once its sample trades are in, usually within a few minutes."
 
 While someone has a market open, sample members keep trading in it, a share at
 a time, so its prices move as they watch. These trades slow down and then pause
-as the newest six-hour bar of shares traded nears a typical recent one. A
-visitor's order priced better than the fair price the sample members' orders
-gather around, an offer below it or a bid above it, is taken soon, 1 to 10
-shares at a time, however tall the bar is, if its price is no more than 10%
-beyond the range they trade in; one further off, such as an offer at $1, waits
-untaken. They make no more than 1,500 trades a day, and `SAMPLE_TRADERS=off`
+as the six-hour span's count of them nears a typical six-hour bar of the sample
+history. Only the trades their own orders start are counted, so what visitors
+trade between themselves leaves the pace as it was.
+
+One visitor's order cannot run the sample market. A visitor's order priced
+better than the fair price the sample members' orders gather around, an offer
+below it or a bid above it, is taken only inside the range of prices they trade
+in: 1 to 10 shares at a time, and 30 shares at most in a six-hour span, after
+which it is met only by the one-share trades at their usual pace. A sample
+member never sells into a visitor's bid when that would leave them fewer than
+40 shares, so one large bid cannot take everything the four hold. A visitor's
+bid above that range, or offer below it, such as an offer at $1, is never
+taken; once it has stood five minutes it is cancelled, with the reason shown
+among its owner's orders, so that the other side of the book can form again.
+This slows someone set on buying every share the sample members offer and does
+not stop them: their waiting offers can still be bought as fast as they are
+placed. They make no more than 1,500 trades a day, and `SAMPLE_TRADERS=off`
 stops them.
 
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
