@@ -752,6 +752,9 @@ export function Dialog({
  * Wraps a table so wide ledgers scroll sideways on a phone instead of breaking the page.
  * While the table does scroll, the wrapper takes keyboard focus, so the arrow keys can scroll it,
  * and carries `label` as its name. When everything fits, it is no stop for the Tab key.
+ *
+ * `relative` keeps screen-reader text inside the wrapper. A hidden column heading is positioned out of
+ * the flow, and in a column past the screen's edge it would otherwise widen the whole page.
  */
 export function TableScroll({ children, className, label }: { children: ReactNode; className?: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -769,7 +772,7 @@ export function TableScroll({ children, className, label }: { children: ReactNod
   return (
     <div
       ref={ref}
-      className={cx("-mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0", className)}
+      className={cx("relative -mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0", className)}
       {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": label } : {})}
     >
       {children}

@@ -524,6 +524,18 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   390-pixel screen: when none of the latest trades carries a note, the hidden
   heading of that column sits past the screen's edge, outside the box that
   scrolls the table. Nobody signed in, and no order was placed by hand.
+- The fix for that, on a local copy, on 11 December: a table's scrolling box
+  now keeps its hidden headings inside it. With twelve trades that carry no
+  note at the top of the list, a horse's page was 399 pixels wide on a
+  390-pixel screen before the fix and 390 after it, and the table still
+  scrolled in its box, from the keyboard too, with all four headings read
+  out. The home page and the other public pages, a member's shares,
+  statements, account and order history, the stable office with a horse's and
+  a stable's pages, and the review desk, with the tabs on each opened in turn
+  (46 states), were no wider than the screen at 390 and 360 pixels. At 320
+  pixels two were: the page for stables and owners, and the stable office,
+  each with a button whose words do not fit on one line. The fix has not been
+  looked at on the demonstration site.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
