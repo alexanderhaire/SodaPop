@@ -140,14 +140,21 @@ assistants' answers, and the check that a form was sent from the site itself,
 rely on that. With more proxies in front, each adding to `X-Forwarded-For` and
 none naming the visitor in a header of its own, raise it to their number.
 
-The rate limits count visitors by their own address, apart from a member's MCP
-server, which counts each key or connected app on its own and only requests
-without one by address. On Railway the app takes that address from the
-`X-Real-IP` header by itself (`CLIENT_IP_HEADER`), which Railway's
-documentation says its edge sends to identify the visitor. Railway does not
-promise how the `X-Forwarded-For` it sends is laid out, and counting by that,
-as earlier versions did, counted the machines at Railway's edge: everyone who
-came through the same one shared a count, and a few people watching a trading
+The rate limits count visitors by their own address. A member's MCP server
+is the exception: it counts each key and each connected app on its own,
+wherever its requests come from, so members whose assistants share an
+address do not share a count. A key keeps its count however a request writes
+it, and after it is revoked. Requests with no key, and those with a key or
+token the site never issued, are counted by address, each kind apart, so a
+program stuck on a wrong key cannot keep others at its address from finding
+out how to sign in.
+
+On Railway the app takes a visitor's address from the `X-Real-IP` header by
+itself (`CLIENT_IP_HEADER`), which Railway's documentation says its edge
+sends to identify the visitor. Railway does not promise how the
+`X-Forwarded-For` it sends is laid out, and counting by that, as earlier
+versions did, counted the machines at Railway's edge: everyone who came
+through the same one shared a count, and a few people watching a trading
 screen could use it up for all of them. Railway's staff say the edge replaces
 any `X-Real-IP` a visitor sends; [What has and has not been
 tested](#what-has-and-has-not-been-tested) says whether that was seen on the
@@ -165,8 +172,11 @@ replaces it and nobody can reach the server without going through that proxy,
 such as `CF-Connecting-IP` behind a firewall that lets in only Cloudflare. The
 header must hold one bare address, with no port and no list: the server says
 once in its log when a request's header does not, and counts that request by
-the address it would have used without the header. On Railway, the server
-warns at each start when `CLIENT_IP_HEADER` names any header but `X-Real-IP`.
+the address it would have used without the header. At each start the server
+warns when `CLIENT_IP_HEADER` names any header but `X-Real-IP` on Railway,
+and elsewhere when it names one proxies do not usually send, which is most
+likely misspelt: requests without the header are counted as if it were
+unset.
 
 ## Production build
 
@@ -260,9 +270,11 @@ where noted:
 - `PUBLIC_URL` and `PRACTICE_MARKET` are not set. The site has one address,
   so it reads it from each request, and the practice market runs on the
   sample data.
-- `CLIENT_IP_HEADER` and `TRUST_PROXY_HOPS` are not set: the app counts each
-  visitor by the address in the `X-Real-IP` header Railway's edge sends, and
-  trusts one proxy to say a visitor came over https ([Behind a proxy](#behind-a-proxy)).
+- `CLIENT_IP_HEADER` and `TRUST_PROXY_HOPS` are not set. The app trusts one
+  proxy to say a visitor came over https. Versions that read `X-Real-IP`
+  count each visitor by the address in that header, which Railway's edge
+  sends; earlier ones counted visitors by the machine at Railway's edge they
+  came through (below, and [Behind a proxy](#behind-a-proxy)).
 - The service deploys from `main`. Until the work was merged, it followed the
   working branch instead, so the demonstration could go up first.
 - On 11 December the version with the trading screens went live, and the
@@ -402,11 +414,11 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (323 tests, and one more that runs only on Postgres)
+- The full test suite (326 tests, and one more that runs only on Postgres)
   against the in-memory database, on 11 December, and the server's tests
   against Postgres 16 the same day, 186 of them then, that one included. The
-  12 added since, for visitors' addresses, have run on the in-memory database
-  only. Every database migration has also run on PostgreSQL 18 on Railway,
+  15 added since, for visitors' addresses and how the rate limits count, have
+  run on the in-memory database only. Every database migration has also run on PostgreSQL 18 on Railway,
   the last two on 11 December (below).
 - On Postgres 16, on 11 December: a server started on an emptied database
   made its tables, loaded the sample data and made its 1,414 sample trades
@@ -456,12 +468,13 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   beside the screenshots it was built from, with each candle span from 15
   minutes to a week and each sheet; a limit order placed and cancelled, and a
   market order for one share, which traded at once at $90.50; the same screen
-  on a desktop, signed out, and on a phone on its side. No page scrolled
-  sideways at 402 or 360 pixels wide or showed a script error, and the
-  automated accessibility check passed on a phone and on a desktop. The home
-  page, a horse's page, the Markets, Order history, My shares and account
-  pages as a member, the stable office as a stable and the review desk as
-  staff each opened with no script errors and no failed requests. The health
+  on a desktop, signed out, and on a phone on its side. It did not scroll
+  sideways at 402 or 360 pixels wide or show a script error, and the
+  automated accessibility check passed on it on a phone and on a desktop. The
+  home page, a horse's page, the Markets, Order history, My shares and account
+  pages as a member on a phone 402 pixels wide, the stable office as a stable
+  and the review desk as staff each opened with no script errors, no failed
+  requests and nothing scrolling sideways. The health
   check, the list of markets, a market and its candles, a member's orders, the
   public MCP server and its tools, the sign-in's descriptions, which gave the
   site's own https address, and the member's MCP server, which turned a
@@ -469,7 +482,8 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   they should, and the four sample members who trade on their own turned the
   demonstration password away. The logs showed no server errors after the
   restart. These checks found that the rate limits counted visitors by the
-  machine at Railway's edge they came through ([Behind a proxy](#behind-a-proxy)).
+  machine at Railway's edge they came through
+  ([Behind a proxy](#behind-a-proxy)).
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on

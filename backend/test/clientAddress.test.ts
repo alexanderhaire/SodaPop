@@ -7,9 +7,9 @@ import express from "express";
 import { rateLimit } from "express-rate-limit";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { clientAddressFrom } from "../src/clientAddress.ts";
+import { clientAddressFrom, clientIpHeaderWarning } from "../src/clientAddress.ts";
 import { loadConfig } from "../src/config.ts";
-import { createTestApp } from "./helpers.ts";
+import { createTestApp, signUp } from "./helpers.ts";
 
 /** A bare app that answers with the address it sees, set up as production sets it up. */
 function appWith(header: string | null, warn: (message: string) => void = () => undefined) {
@@ -106,14 +106,31 @@ describe("CLIENT_IP_HEADER", () => {
     }
     expect(() => loadConfig({ ...production, CLIENT_IP_HEADER: "X-Forwarded-For" })).toThrow(/TRUST_PROXY_HOPS/);
   });
+
+  it("says at start when the header is not X-Real-IP on Railway", () => {
+    expect(clientIpHeaderWarning("x-real-ip", true)).toBeNull();
+    expect(clientIpHeaderWarning("cf-connecting-ip", true)).toMatch(/Railway's edge fills in only X-Real-IP/);
+  });
+
+  it("asks at start for the spelling to be checked when proxies do not usually send the header", () => {
+    for (const name of ["x-real-ip", "cf-connecting-ip", "true-client-ip", "fastly-client-ip", "fly-client-ip"]) {
+      expect(clientIpHeaderWarning(name, false), name).toBeNull();
+    }
+    for (const name of ["cf-connection-ip", "x-realip", "x-real-ips", "not-set"]) {
+      expect(clientIpHeaderWarning(name, false), name).toMatch(/not a header proxies usually send; check its spelling/);
+    }
+  });
 });
 
-/** What a rate limit's headers say is left: draft 8 (r=), draft 7 (remaining=) or draft 6 (RateLimit-Remaining). */
-function remaining(res: request.Response): number {
+/**
+ * What a rate limit's headers say is left. Draft 8 names each limit that applies, as in `"30-in-15min"; r=29`,
+ * so `policy` picks one; otherwise draft 7 (`remaining=`) or draft 6 (RateLimit-Remaining).
+ */
+function remaining(res: request.Response, policy?: string): number {
   const combined = String(res.headers["ratelimit"] ?? "");
-  const found = /\br=(\d+)/.exec(combined) ?? /\bremaining=(\d+)/.exec(combined);
-  const value = found ? Number(found[1]) : Number(res.headers["ratelimit-remaining"]);
-  if (!Number.isFinite(value)) throw new Error(`no rate limit headers on ${res.status} ${JSON.stringify(res.headers)}`);
+  const found = policy ? new RegExp(`"${policy}";\\s*r=(\\d+)`).exec(combined) : /\bremaining=(\d+)/.exec(combined);
+  const value = found ? Number(found[1]) : policy ? Number.NaN : Number(res.headers["ratelimit-remaining"]);
+  if (!Number.isFinite(value)) throw new Error(`no ${policy ?? "rate limit"} headers on ${res.status} ${JSON.stringify(res.headers)}`);
   return value;
 }
 
@@ -122,25 +139,91 @@ describe("the real app behind a proxy that names visitors in X-Real-IP", () => {
     // Development, not test: the limits are switched off in tests.
     const test = await createTestApp({ env: "development", clientIpHeader: "x-real-ip", trustProxy: 1 });
     try {
-      const routes: Record<string, (address: string) => request.Test> = {
-        "the API": (address) => request(test.app).get("/api/session").set("X-Real-IP", address),
-        "the data API": (address) => request(test.app).get("/data/v1/horses").set("X-Real-IP", address),
-        "the public MCP server": (address) =>
-          request(test.app)
-            .post("/mcp")
-            .set("X-Real-IP", address)
-            .set("Accept", "application/json, text/event-stream")
-            .send({ jsonrpc: "2.0", id: 1, method: "ping" }),
-        "a member's MCP server, without a key": (address) =>
-          request(test.app).post("/mcp/member").set("X-Real-IP", address).send({ jsonrpc: "2.0", id: 1, method: "ping" }),
-        "registering a program": (address) =>
-          request(test.app).post("/oauth/register").set("X-Real-IP", address).send({ redirect_uris: ["not an address"] }),
-      };
-      for (const [name, call] of Object.entries(routes)) {
-        const first = remaining(await call("203.0.113.1"));
-        expect(remaining(await call("203.0.113.1")), name).toBe(first - 1);
-        expect(remaining(await call("203.0.113.2")), name).toBe(first);
+      // Each limit, the draft 8 name it goes by where it has one (the OAuth handlers send draft 6 and the data
+      // API draft 7), and a request it counts.
+      const limits: { name: string; policy?: string; call: (address: string) => request.Test }[] = [
+        { name: "the API", policy: "1200-in-15min", call: (address) => request(test.app).get("/api/session").set("X-Real-IP", address) },
+        {
+          name: "signing in and registering",
+          policy: "30-in-15min",
+          call: (address) =>
+            request(test.app).post("/api/auth/login").set("X-Real-IP", address).send({ email: "nobody@example.test", password: "not the password" }),
+        },
+        { name: "uploads", policy: "80-in-1hr", call: (address) => request(test.app).post("/api/uploads").set("X-Real-IP", address) },
+        { name: "the data API", call: (address) => request(test.app).get("/data/v1/horses").set("X-Real-IP", address) },
+        {
+          name: "the public MCP server",
+          policy: "600-in-15min",
+          call: (address) =>
+            request(test.app)
+              .post("/mcp")
+              .set("X-Real-IP", address)
+              .set("Accept", "application/json, text/event-stream")
+              .send({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        },
+        {
+          name: "a member's MCP server, without a key",
+          policy: "600-in-15min",
+          call: (address) => request(test.app).post("/mcp/member").set("X-Real-IP", address).send({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        },
+        {
+          name: "registering a program",
+          call: (address) => request(test.app).post("/oauth/register").set("X-Real-IP", address).send({ redirect_uris: ["not an address"] }),
+        },
+        { name: "asking a member to approve a program", call: (address) => request(test.app).get("/oauth/authorize?client_id=nobody").set("X-Real-IP", address) },
+        {
+          name: "a program asking for a token",
+          call: (address) => request(test.app).post("/oauth/token").type("form").set("X-Real-IP", address).send({ grant_type: "authorization_code" }),
+        },
+        {
+          name: "a program giving up a token",
+          call: (address) => request(test.app).post("/oauth/revoke").type("form").set("X-Real-IP", address).send({ token: "nothing" }),
+        },
+      ];
+      for (const { name, policy, call } of limits) {
+        const first = remaining(await call("203.0.113.1"), policy);
+        expect(remaining(await call("203.0.113.1"), policy), name).toBe(first - 1);
+        expect(remaining(await call("203.0.113.2"), policy), name).toBe(first);
       }
+    } finally {
+      await test.close();
+    }
+  });
+
+  it("gives each of a member's keys one count, however its header is written and wherever it comes from", async () => {
+    const test = await createTestApp({ env: "development", clientIpHeader: "x-real-ip", trustProxy: 1 });
+    try {
+      const { agent } = await signUp(test.app, "counted@example.test", "Counted Member");
+      const made = (await agent.post("/api/account/api-keys").send({ name: "Counted", trade: true }).expect(201)).body;
+      const key: string = made.secret;
+      const call = (address: string, authorization?: string) => {
+        const req = request(test.app).post("/mcp/member").set("X-Real-IP", address).set("Accept", "application/json, text/event-stream");
+        if (authorization !== undefined) req.set("Authorization", authorization);
+        return req.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+      };
+      const left = async (address: string, authorization?: string, status = 401) => {
+        const res = await call(address, authorization);
+        expect(res.status, authorization?.replace(key, "<key>")).toBe(status);
+        return remaining(res, "600-in-15min");
+      };
+
+      // Every way of writing the header that signs in, from any address, counts against the key.
+      const first = await left("203.0.113.1", `Bearer ${key}`, 200);
+      const spellings = [`bearer ${key}`, `BEARER  ${key}`, `Bearer\t${key}`, `bEaReR ${key} `];
+      for (const [index, spelling] of spellings.entries()) {
+        expect(await left(`203.0.113.${10 + index}`, spelling, 200)).toBe(first - 1 - index);
+      }
+      // A revoked key keeps its count.
+      await agent.post(`/api/account/api-keys/${made.key.id}/revoke`).expect(200);
+      expect(await left("203.0.113.20", `Bearer ${key}`)).toBe(first - 1 - spellings.length);
+
+      // A key nothing here issued, and a header that holds no key at all, are counted by address, apart from
+      // requests without the header, which are how a program first finds out how to sign in.
+      const wrong = await left("203.0.113.30", `Bearer sp_key_${"A".repeat(43)}`);
+      expect(await left("203.0.113.30", `Bearer sp_key_${"B".repeat(43)}`)).toBe(wrong - 1);
+      expect(await left("203.0.113.30", "Basic bm9ib2R5OnNlY3JldA==")).toBe(wrong - 2);
+      expect(await left("203.0.113.30")).toBe(wrong);
+      expect(await left("203.0.113.31", `Bearer sp_key_${"A".repeat(43)}`)).toBe(wrong);
     } finally {
       await test.close();
     }

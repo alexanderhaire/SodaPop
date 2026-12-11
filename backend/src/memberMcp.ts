@@ -36,7 +36,7 @@ import {
 import type { AppContext } from "./context.ts";
 import { HttpError, parse } from "./lib/errors.ts";
 import { siteOrigin } from "./lib/origin.ts";
-import { hashToken, isUuid } from "./lib/security.ts";
+import { isUuid } from "./lib/security.ts";
 import { answer, dollars, READ_ONLY, refusal, registerHorseTools } from "./mcp.ts";
 import { protectedResourceMetadataUrl } from "./oauth.ts";
 import { buildOfferingDetail, buildPortfolio, resolveOffering, type OfferingAccess } from "./offerings/read.ts";
@@ -51,7 +51,7 @@ import {
   reopenDueMarkets,
 } from "./services/market.ts";
 import { demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY } from "./seed/demoMarket.ts";
-import { programFromToken, type ProgramCaller } from "./services/programs.ts";
+import { issuedFor, programFromToken, type ProgramCaller } from "./services/programs.ts";
 import { settleDueRaceVotes } from "./services/raceVotes.ts";
 
 /** Placing an order changes something, but takes nothing away. */
@@ -568,18 +568,23 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
 
 // --- signing in ----------------------------------------------------------------------
 
+/** The key or token in a request's Authorization header, however "Bearer" and the spaces are written, or null. */
+function bearerToken(req: Request): string | null {
+  return /^Bearer\s+(\S+)\s*$/i.exec(req.get("authorization") ?? "")?.[1] ?? null;
+}
+
 /** The member a request acts for, or null after answering 401 with directions to sign in. */
 async function signIn(ctx: AppContext, req: Request, res: Response, origin: string): Promise<ProgramCaller | null> {
   const metadata = `resource_metadata="${protectedResourceMetadataUrl(origin)}"`;
-  const match = /^Bearer\s+(\S+)\s*$/i.exec(req.get("authorization") ?? "");
-  if (!match?.[1]) {
+  const token = bearerToken(req);
+  if (!token) {
     res
       .status(401)
       .set("WWW-Authenticate", `Bearer ${metadata}, scope="read trade"`)
       .json({ error: "unauthorized", error_description: "Sign in with a key from your SodaPop account page, or connect through OAuth." });
     return null;
   }
-  const caller = await programFromToken(ctx.db, match[1]);
+  const caller = await programFromToken(ctx.db, token);
   if (!caller) {
     res
       .status(401)
@@ -602,10 +607,16 @@ export function memberMcpRoutes(ctx: AppContext): Router {
       standardHeaders: "draft-8",
       legacyHeaders: false,
       skip: () => ctx.config.env === "test",
-      // Assistants reach SodaPop from shared addresses, so each key or token has its own allowance.
-      keyGenerator: (req) => {
-        const header = req.get("authorization");
-        return header ? `token:${hashToken(header)}` : `ip:${ipKeyGenerator(req.ip ?? "")}`;
+      // Assistants reach SodaPop from shared addresses, so each key and each connected app has an allowance
+      // of its own, however its header is written and whatever has happened to it since. Other requests are
+      // counted by address, those with a key or token nothing here issued apart from those with none, so a
+      // client stuck on a wrong key cannot keep others at its address from finding out how to sign in.
+      keyGenerator: async (req) => {
+        const token = bearerToken(req);
+        const program = token ? await issuedFor(ctx.db, token) : null;
+        if (program) return `${program.kind}:${program.id}`;
+        const address = ipKeyGenerator(req.ip ?? "");
+        return req.get("authorization") ? `unknown:${address}` : `ip:${address}`;
       },
       message: { jsonrpc: "2.0", error: { code: -32000, message: "Too many requests. Please slow down and try again shortly." }, id: null },
     }),

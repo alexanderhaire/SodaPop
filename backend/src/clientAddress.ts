@@ -21,3 +21,36 @@ export function clientAddressFrom(header: string, warn: (message: string) => voi
     next();
   };
 }
+
+/** Headers that proxies and content networks commonly fill in with the one address a visitor came from. */
+const USUAL_HEADERS = [
+  "x-real-ip", // nginx, Railway and many more
+  "cf-connecting-ip", // Cloudflare
+  "cf-connecting-ipv6",
+  "true-client-ip", // Akamai, Cloudflare
+  "fastly-client-ip",
+  "fly-client-ip",
+  "do-connecting-ip", // DigitalOcean
+  "x-azure-clientip", // Azure Front Door
+  "x-appengine-user-ip",
+  "x-envoy-external-address",
+  "x-client-ip",
+  "x-cluster-client-ip",
+];
+
+/**
+ * What to warn about when the server starts, given the header CLIENT_IP_HEADER names, or null. On Railway
+ * only X-Real-IP is filled in by its edge: one such as CF-Connecting-IP arrives as the sender wrote it, from
+ * anyone who reaches Railway's address directly. Elsewhere, a name proxies do not usually send is most likely
+ * misspelt, and every request without the header is counted by the address Express found.
+ */
+export function clientIpHeaderWarning(header: string, onRailway: boolean): string | null {
+  if (onRailway) {
+    return header === "x-real-ip"
+      ? null
+      : `[server] CLIENT_IP_HEADER is ${header}, but Railway's edge fills in only X-Real-IP, so visitors can choose the address they are counted by; leave CLIENT_IP_HEADER unset on Railway`;
+  }
+  return USUAL_HEADERS.includes(header)
+    ? null
+    : `[server] CLIENT_IP_HEADER is ${header}, which is not a header proxies usually send; check its spelling, since a request without it is counted by the address Express found`;
+}

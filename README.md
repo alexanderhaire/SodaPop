@@ -325,8 +325,9 @@ only a hash of each key and token. A member can have ten keys, and revoking a
 key or disconnecting an app on the account page stops it at once.
 
 The data API allows 900 requests per address per 15 minutes, the public MCP
-server 600 per address, and a member's MCP server 600 per key or app. Version
-1 may still change before launch.
+server 600 per address, and a member's MCP server 600 per key or app, counting
+requests that bring no key it issued by address. Version 1 may still change
+before launch.
 
 ## Layout
 

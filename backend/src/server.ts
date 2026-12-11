@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createApp } from "./app.ts";
 import { ensureAdmin } from "./auth.ts";
+import { clientIpHeaderWarning } from "./clientAddress.ts";
 import { loadConfig, loadDotEnv } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { createDb } from "./db/index.ts";
@@ -72,13 +73,8 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
   );
   if (config.clientIpHeader) {
     console.log(`[server] the rate limits count each visitor by the address in the ${config.clientIpHeader} header (CLIENT_IP_HEADER)`);
-    // On Railway, X-Real-IP is the header its edge fills in with the visitor's address. One such as
-    // CF-Connecting-IP arrives as the sender wrote it, from anyone who reaches Railway's address directly.
-    if (process.env.RAILWAY_ENVIRONMENT_ID && config.clientIpHeader !== "x-real-ip") {
-      console.warn(
-        `[server] CLIENT_IP_HEADER is ${config.clientIpHeader}, but Railway's edge fills in only X-Real-IP, so visitors can choose the address they are counted by; leave CLIENT_IP_HEADER unset on Railway`,
-      );
-    }
+    const warning = clientIpHeaderWarning(config.clientIpHeader, Boolean(process.env.RAILWAY_ENVIRONMENT_ID));
+    if (warning) console.warn(warning);
   }
 
   // Sample trades for the practice market, once, on a site showing sample data.

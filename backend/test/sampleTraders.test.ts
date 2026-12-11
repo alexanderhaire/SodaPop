@@ -301,9 +301,10 @@ describe("sample members trading while someone watches", () => {
     levels.sort((a, b) => a - b);
     expect(levels[Math.floor(levels.length / 2)]).toBeGreaterThanOrEqual(12);
     expect(levels[Math.floor(levels.length / 2)]).toBeLessThanOrEqual(15);
-    // They went by the room made above: had the span been counted another way, a first look of their own would
-    // have replaced it, and the count of trades above would again turn on the time of day.
-    expect(state.span?.size).toBe(ROOMY_SPAN);
+    // They had the room made above, as made or carried into a span that began during the test. Without it, a
+    // first look of their own would have measured a typical bar afresh, and the count of trades above would
+    // again turn on the time of day.
+    expect(state.span?.typical).toBe(ROOMY_SPAN);
   });
 
   it("let a visitor's own waiting order trade when a sample member meets it", async () => {
