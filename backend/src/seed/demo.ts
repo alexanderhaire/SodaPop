@@ -6,25 +6,14 @@
  * on, and the site shows a "sample data" banner for as long as it is there.
  * The seed drives the same services the API uses, so it doubles as a
  * rehearsal of the whole life of a listing.
+ *
+ * The horses added to the sample data later (moreHorses.ts) are loaded at the
+ * end, by the same code that adds them to a site seeded before they existed,
+ * so a new site and an older one end up with the same horses.
  */
 
 import { randomBytes } from "node:crypto";
-import {
-  costProfileFromTier,
-  findJurisdictionPreset,
-  purseScheduleFromPreset,
-  raceTermsFromPreset,
-  dollars,
-  RISK_ACKNOWLEDGEMENT_KEYS,
-  STABLE_SHARE_ACKNOWLEDGEMENT_KEYS,
-  type CostTierId,
-  type InsiderRole,
-  type LedgerCategory,
-  type ListingInput,
-  type RaceResultInput,
-  type Silks,
-  type UpdateKind,
-} from "@sodapop/shared";
+import { dollars, type Silks } from "@sodapop/shared";
 import { createUser, findUserById, type AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one } from "../db/index.ts";
@@ -35,9 +24,8 @@ import { setState, getState } from "../platform.ts";
 import { setStableVerification } from "../services/admin.ts";
 import { addLedgerEntry, declareDistribution, markDistributionPaid, recordRace } from "../services/books.ts";
 import { closeOffering, windUp } from "../services/closing.ts";
-import { addDocument, createListing, createStable, postUpdate, submitListing } from "../services/listings.ts";
+import { addDocument, createListing, createStable, submitListing } from "../services/listings.ts";
 import { castRaceBallot, closeDueRaceVotes, openRaceVote } from "../services/raceVotes.ts";
-import { reviewOffering } from "../services/review.ts";
 import {
   addStableEntry,
   chargeStableFee,
@@ -51,58 +39,18 @@ import {
   reviewStableFund,
   submitStableFund,
 } from "../services/stableShares.ts";
-import { markFunded, reserveUnits } from "../services/subscriptions.ts";
 import { DEMO_ACCOUNTS, DEV_DEMO_PASSWORD } from "./accounts.ts";
+import { addSampleHorses } from "./moreHorses.ts";
+import { dateAt, daysFromNow, listingInput, race, sampleDocument, sampleSteps, stableAcknowledgements } from "./sampleTools.ts";
 
 export { DEMO_ACCOUNTS };
 
-/** A date `monthsBack` months before the current month, never later than today. */
-function dateAt(monthsBack: number, day: number): string {
-  const now = new Date();
-  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsBack, Math.min(day, 28)));
-  return (date > now ? now : date).toISOString().slice(0, 10);
-}
-
-function daysFromNow(days: number): string {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-}
-
-const acknowledgements = [...RISK_ACKNOWLEDGEMENT_KEYS];
-const stableAcknowledgements = [...STABLE_SHARE_ACKNOWLEDGEMENT_KEYS];
-
-interface ListingSpec {
-  stableId: string;
-  jurisdiction: string;
-  tier: CostTierId;
-  horse: ListingInput["horse"];
-  terms: Omit<ListingInput["terms"], "jurisdiction" | "licensedMaxUnitsPerMember"> & {
-    licensedMaxUnitsPerMember?: number | null;
-  };
-  insuredValueCents: number;
-  managementMonthlyCents?: number;
-  managementFeeBps?: number;
-  racingAssumptions: ListingInput["racingAssumptions"];
-}
-
-function listingInput(spec: ListingSpec): ListingInput {
-  const preset = findJurisdictionPreset(spec.jurisdiction);
-  if (!preset) throw new Error(`unknown jurisdiction preset ${spec.jurisdiction}`);
-  return {
-    stableId: spec.stableId,
-    horse: spec.horse,
-    terms: { ...spec.terms, licensedMaxUnitsPerMember: spec.terms.licensedMaxUnitsPerMember ?? null, jurisdiction: preset.label },
-    costProfile: costProfileFromTier(spec.tier, {
-      insuredValueCents: spec.insuredValueCents,
-      managementMonthlyCents: spec.managementMonthlyCents ?? 0,
-      platformMonthlyCents: 0, // set by the server from the fee schedule
-    }),
-    raceTerms: { ...raceTermsFromPreset(preset), managementFeeBps: spec.managementFeeBps ?? 0 },
-    purseSchedule: purseScheduleFromPreset(preset.pursePreset),
-    racingAssumptions: spec.racingAssumptions,
-  };
-}
-
-export async function seedDemo(ctx: AppContext): Promise<boolean> {
+/**
+ * Load the sample data into an empty database. True when this call loaded it.
+ * `moreHorses: false` leaves out the horses added later, as a site seeded
+ * before they existed was left.
+ */
+export async function seedDemo(ctx: AppContext, options: { moreHorses?: boolean } = {}): Promise<boolean> {
   const { db } = ctx;
   if ((await getState(db, "demo_data")) !== null) return false;
   if (await one(db, "SELECT 1 FROM offerings LIMIT 1")) return false;
@@ -181,98 +129,12 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     });
   }
 
-  const sampleDocument = (title: string, kind: "registration" | "vet_exam" | "operating_agreement" | "insurance") =>
-    ({ kind, title, url: "/images/sample-document.pdf", visibility: kind === "registration" ? "public" : "owners" }) as const;
-
-  const goLive = async (
-    manager: AuthUser,
-    offeringId: string,
-    review: { securitiesPath: "reg_cf" | "reg_d_506c" | "reg_d_506b"; licensingThresholdBps: number | null },
-  ) => {
-    await submitListing(ctx, manager, offeringId);
-    await reviewOffering(ctx, admin, offeringId, {
-      decision: "approve",
-      notes: null,
-      securitiesPath: review.securitiesPath,
-      investorEligibility: review.securitiesPath === "reg_cf" ? "all" : "accredited_only",
-      licensingThresholdBps: review.licensingThresholdBps,
-    });
-  };
+  const { goLive, buy, monthlyBills, backdate, update } = sampleSteps(ctx, admin);
 
   /** What happens when a signed-in member opens the invitation link the stable sent them. */
   const openInvitation = async (member: AuthUser, offeringId: string) => {
     const offering = await one(db, "SELECT invite_code FROM offerings WHERE id = $1", [offeringId]);
     await resolveOffering(db, { id: offeringId }, member, offering?.invite_code);
-  };
-
-  const buy = async (
-    member: AuthUser,
-    manager: AuthUser,
-    offeringId: string,
-    units: number,
-    pay = true,
-    insiderRole: InsiderRole | null = null,
-  ) => {
-    const reservation = await reserveUnits(ctx, member, offeringId, { units, acknowledgements, insiderRole });
-    if (pay) await markFunded(ctx, manager, reservation.id, { paymentMethod: "ach", paymentReference: "Sample payment" });
-    return reservation.id;
-  };
-
-  const monthlyBills = async (
-    manager: AuthUser,
-    offeringId: string,
-    monthsBack: number,
-    bills: { category: LedgerCategory; day: number; amount: number; memo: string; payee: string }[],
-  ) => {
-    for (const bill of bills) {
-      await addLedgerEntry(ctx, manager, offeringId, {
-        entryDate: dateAt(monthsBack, bill.day),
-        category: bill.category,
-        amountCents: dollars(bill.amount),
-        memo: bill.memo,
-        payee: bill.payee,
-        documentUrl: null,
-      });
-    }
-  };
-
-  const race = (
-    input: Partial<RaceResultInput> & Pick<RaceResultInput, "raceDate" | "track" | "purseCents" | "fieldSize" | "finishPosition">,
-  ): RaceResultInput => ({
-    raceName: null,
-    raceClass: "allowance",
-    surface: "dirt",
-    distance: "6 furlongs",
-    deadHeatCount: 1,
-    jockeyName: null,
-    claimingPriceCents: null,
-    notes: null,
-    ...input,
-  });
-
-  const backdate = async (offeringId: string, wentLiveMonthsBack: number) => {
-    await db.query(`UPDATE offerings SET went_live_at = $2, submitted_at = $2, reviewed_at = $2 WHERE id = $1`, [
-      offeringId,
-      new Date(`${dateAt(wentLiveMonthsBack, 3)}T15:00:00Z`),
-    ]);
-    await db.query(`UPDATE subscriptions SET created_at = $2, funded_at = $3 WHERE offering_id = $1 AND status = 'funded'`, [
-      offeringId,
-      new Date(`${dateAt(wentLiveMonthsBack, 9)}T15:00:00Z`),
-      new Date(`${dateAt(wentLiveMonthsBack, 16)}T15:00:00Z`),
-    ]);
-  };
-
-  const update = async (
-    manager: AuthUser,
-    offeringId: string,
-    when: string,
-    kind: UpdateKind,
-    title: string,
-    body: string,
-    visibility: "public" | "owners" = "public",
-  ) => {
-    const { id } = await postUpdate(ctx, manager, offeringId, { kind, title, body, visibility });
-    await db.query(`UPDATE updates SET created_at = $2 WHERE id = $1`, [id, new Date(`${when}T16:30:00Z`)]);
   };
 
   // --- 1. Soda Pop: closed five months ago and racing ----------------------------
@@ -1196,5 +1058,6 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await licence(sam.id, "us-ky", { status: "in_progress", stepsDone: ["form"], help: true });
 
   await setState(db, "demo_data", true);
+  if (options.moreHorses !== false) await addSampleHorses(ctx);
   return true;
 }

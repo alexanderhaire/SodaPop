@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashToken } from "../src/lib/security.ts";
 import { setState } from "../src/platform.ts";
 import { SAMPLE_TRADES_UNDER_WAY } from "../src/seed/demoMarket.ts";
+import { MORE_HORSES_KEY, MORE_MARKETS } from "../src/seed/sampleMarkets.ts";
 import { lastMarketView } from "../src/seed/sampleTraders.ts";
 import { newSecret } from "../src/services/programs.ts";
 import {
@@ -513,13 +514,25 @@ describe("the trading API on sample data", () => {
     expect(shouted.state).toBe("open");
   });
 
-  it("refuses orders while the market's sample trades are still being written", async () => {
-    await setState(test.ctx.db, "demo_market", "started");
+  it("refuses orders in a horse while its sample trades are still being written, and in no other horse", async () => {
+    const order = { side: "sell", units: 1, limitPriceCents: dollars(70) };
+    // As for a sample horse added after the first sample data, whose history is not in yet.
+    const later = MORE_MARKETS[0]!;
+    await setState(test.ctx.db, MORE_HORSES_KEY, { [later.key]: racing.id });
+    await setState(test.ctx.db, later.mark, "started");
     try {
-      const refused = await place(racing.slug, annTrades, { side: "sell", units: 1, limitPriceCents: dollars(70) });
-      expect(expectRefusal(refused, 409, "conflict").message).toBe(SAMPLE_TRADES_UNDER_WAY);
+      expect(expectRefusal(await place(racing.slug, annTrades, order), 409, "conflict").message).toBe(SAMPLE_TRADES_UNDER_WAY);
       // Reading goes on.
       await read(`/markets/${racing.slug}`, annTrades).expect(200);
+    } finally {
+      await test.ctx.db.query(`DELETE FROM platform_state WHERE key = ANY($1::text[])`, [[MORE_HORSES_KEY, later.mark]]);
+    }
+    expect((await read("/orders", annTrades).expect(200)).body).toEqual({ orders: [] });
+    // Another horse's history, still being written, holds nothing back in this one.
+    await setState(test.ctx.db, "demo_market", "started");
+    try {
+      const placed = await place(racing.slug, annTrades, order).expect(201);
+      await cancel(placed.body.order.id, annTrades).expect(200);
     } finally {
       await setState(test.ctx.db, "demo_market", true);
     }

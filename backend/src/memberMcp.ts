@@ -461,8 +461,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
           ...(cents === undefined ? {} : { limitPriceCents: cents }),
           ...(side === "buy" ? { insiderRole } : {}),
         });
-        // Until the sample history is in, its trades would meet members' orders.
-        if (await demoMarketUnderWay(ctx.db)) return refusal(SAMPLE_TRADES_UNDER_WAY);
+        // Until this horse's sample history is in, its trades would meet members' orders. The other horses trade meanwhile.
+        if (await demoMarketUnderWay(ctx.db, access.row.id)) return refusal(SAMPLE_TRADES_UNDER_WAY);
         await settleDueRaceVotes(ctx);
         const { order, unitsTraded } = await placeOrder(ctx, user, access.row.id, input, "mcp");
         const paused = order.status === "open" ? await currentPause(ctx.db, access.row.id) : null;

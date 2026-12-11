@@ -50,7 +50,16 @@ describe("sample data", () => {
   it("shows open, racing and wound-up horses, and keeps the unreviewed one back", async () => {
     const list = await request(test.app).get("/api/offerings").expect(200);
     const byName = new Map<string, OfferingSummaryDto>(list.body.map((o: OfferingSummaryDto) => [o.horse.name, o]));
-    expect([...byName.keys()].sort()).toEqual(["Cream Soda", "Iron Comet", "Soda Pop", "Thunder Bolt"]);
+    expect([...byName.keys()].sort()).toEqual([
+      "Cherry Cola",
+      "Cream Soda",
+      "Iron Comet",
+      "Lemon Lime",
+      "Root Beer Float",
+      "Sarsaparilla",
+      "Soda Pop",
+      "Thunder Bolt",
+    ]);
     expect(byName.get("Soda Pop")!.status).toBe("active");
     expect(byName.get("Cream Soda")!.status).toBe("wound_up");
     expect(byName.get("Cream Soda")!.horse.status).toBe("claimed");
@@ -70,7 +79,8 @@ describe("sample data", () => {
     const offerings = await test.ctx.db.query(
       `SELECT o.id, o.status, o.units_total, h.name FROM offerings o JOIN horses h ON h.id = o.horse_id WHERE o.status IN ('active', 'wound_up')`,
     );
-    expect(offerings).toHaveLength(2);
+    // Soda Pop and the four horses added after him are racing; Cream Soda is wound up.
+    expect(offerings).toHaveLength(6);
     for (const offering of offerings) {
       const [ledger] = await test.ctx.db.query(`SELECT COALESCE(SUM(amount_cents), 0) AS balance, COUNT(*) AS entries FROM ledger_entries WHERE offering_id = $1`, [offering.id]);
       const balance = Number(ledger!.balance);
@@ -155,7 +165,15 @@ describe("sample data", () => {
   it("gives the sample member a portfolio that reconciles to the statements", async () => {
     const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
     const portfolio: PortfolioDto = (await member.get("/api/portfolio").expect(200)).body;
-    expect(portfolio.holdings.map((h) => h.offering.horse.name).sort()).toEqual(["Cream Soda", "Iron Comet", "Soda Pop"]);
+    expect(portfolio.holdings.map((h) => h.offering.horse.name).sort()).toEqual([
+      "Cherry Cola",
+      "Cream Soda",
+      "Iron Comet",
+      "Lemon Lime",
+      "Root Beer Float",
+      "Sarsaparilla",
+      "Soda Pop",
+    ]);
     // They opened one stable's invitation link and have not reserved yet.
     expect(portfolio.invitations.map((offering) => offering.horse.name)).toEqual(["Birch Beer"]);
     expect(portfolio.invitations[0]!.compliance).toMatchObject({ audience: "invited", securitiesPath: "reg_d_506b" });
@@ -194,19 +212,27 @@ describe("sample data", () => {
       paidInCents: dollars(12_600),
       feeMonthlyCents: dollars(21),
     });
-    // Soda Pop sold 275 of his 1,000 shares, so the stable kept 725. Thunder Bolt is still on sale.
+    // Soda Pop sold 275 of his 1,000 shares, so the stable kept 725. Thunder Bolt is still on sale. Most of Cherry
+    // Cola's and Sarsaparilla's shares were sold: the stable kept 235 of 1,300 and 210 of 1,000.
     expect(fund.horses.map((horse) => [horse.name, horse.stableUnits, horse.stableUnitsSettled])).toEqual([
+      ["Cherry Cola", 235, true],
+      ["Sarsaparilla", 210, true],
       ["Soda Pop", 725, true],
       ["Thunder Bolt", 80, false],
     ]);
     expect(fund.viewer).toMatchObject({ unitsHeld: 30, canReserve: false });
 
-    // The stable's account adds up. Soda Pop's management fees and the stable's part of his
-    // payout came in through it, and the stable passed some of that on to its owners.
+    // The stable's account adds up. Its horses' management fees and the stable's part of each
+    // payout came in through it, and the stable passed some of that on to its owners: $2 a share
+    // on its 235 of Cherry Cola, $4 a share on its 210 of Sarsaparilla, $6 a share on its 725 of Soda Pop.
     const statement: StableShareStatementDto = (await member.get(`/api/portfolio/stables/${fund.id}/statement`).expect(200)).body;
     expect(statement.entries.reduce((sum, entry) => sum + entry.amountCents, 0)).toBe(statement.balanceCents);
     const byCategory = (category: string) => statement.entries.filter((entry) => entry.category === category);
-    expect(byCategory("horse_payout").map((entry) => entry.amountCents)).toEqual([dollars(4_350)]);
+    expect(
+      byCategory("horse_payout")
+        .map((entry) => entry.amountCents)
+        .sort((a, b) => a - b),
+    ).toEqual([dollars(470), dollars(840), dollars(4_350)]);
     expect(byCategory("horse_fee").length).toBeGreaterThan(0);
     for (const entry of byCategory("horse_fee")) expect(entry.amountCents).toBeGreaterThan(0);
     expect(byCategory("stable_fee")).toHaveLength(4);
@@ -245,7 +271,13 @@ describe("sample data", () => {
   it("lets the sample stable into its office and nobody else's", async () => {
     const stable = await signIn(test.app, DEMO_ACCOUNTS.stable, DEMO_PASSWORD);
     const mine = await stable.get("/api/manage/offerings").expect(200);
-    expect(mine.body.map((o: OfferingSummaryDto) => o.horse.name).sort()).toEqual(["Cream Soda", "Soda Pop", "Thunder Bolt"]);
+    expect(mine.body.map((o: OfferingSummaryDto) => o.horse.name).sort()).toEqual([
+      "Cherry Cola",
+      "Cream Soda",
+      "Sarsaparilla",
+      "Soda Pop",
+      "Thunder Bolt",
+    ]);
     const ironComet = (await request(test.app).get("/api/offerings/iron-comet").expect(200)).body;
     await stable.get(`/api/manage/offerings/${ironComet.id}`).expect(403);
 

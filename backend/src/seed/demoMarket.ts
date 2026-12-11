@@ -1,21 +1,29 @@
 /**
- * Sample trades in Soda Pop's shares, so the practice market and the chart on
- * his page have a history to show.
+ * Sample trades in the shares of each sample horse that trades, so the
+ * practice market and the chart on each horse's page have a history to show.
  *
- * It runs once, on a site showing sample data, including a site seeded before
- * the market existed: the sample stables and horses are loaded only into an
- * empty database, so this keeps its own mark in platform_state. Every trade
+ * Each horse's history is made once, on a site showing sample data, including
+ * a site seeded before the market existed, or before the horse was added: the
+ * sample stables and horses are loaded only into an empty database, so each
+ * history keeps its own mark in platform_state (sampleMarkets.ts). Every trade
  * goes through the same order book the site uses, then is dated back to a time
  * in the past, so each one passed the same checks a member's order does.
  *
- * Months of quiet trading, a few trades on some days, lead up to three busy
- * weeks: from about 7 in the morning to 11 at night in New York, orders that
- * mostly take two prices at once, around a price that wanders the way a
- * market's does. The market is quiet most of the time and busy now and then,
- * with more orders, larger ones and a price that moves further. So the chart
- * has candles with bodies and wicks at every span, and bars of shares traded
- * that are mostly low with a few tall ones. From then on, sample members keep
- * trading while someone watches (sampleTraders.ts).
+ * Months of quiet trading, a few trades on some days, lead up to the busy
+ * days, three weeks of them for Soda Pop: from about 7 in the morning to 11 at
+ * night in New York, orders that mostly take two prices at once, around a
+ * price that wanders the way a market's does. The market is quiet most of the
+ * time and busy now and then, with more orders, larger ones and a price that
+ * moves further. So the chart has candles with bodies and wicks at every span,
+ * and bars of shares traded that are mostly low with a few tall ones. Each
+ * horse has its own fixed sequence and its own shape (sampleMarkets.ts): one
+ * has risen, one has fallen, one is flat and quiet, one is lively. From then
+ * on, sample members keep trading while someone watches (sampleTraders.ts).
+ *
+ * The histories are made one after another, Soda Pop's first. A horse whose
+ * history is still to come is marked so when the work begins, and members'
+ * orders in that horse are refused until its history is in; the other horses
+ * trade meanwhile.
  *
  * While a run goes on, the mark names it and says when it last finished a
  * step, by the database's clock. Each step (one trade, or one order that takes
@@ -46,19 +54,16 @@ import type { AppContext } from "../context.ts";
 import { one, type Db, type Queryable } from "../db/index.ts";
 import { calendarDate, calendarTimeZone, today } from "../lib/dates.ts";
 import { newId } from "../lib/security.ts";
-import { findOfferingRow } from "../offerings/read.ts";
 import { getState } from "../platform.ts";
 import { cancelOrder, currentPause, placeOrder, practiceMarketOn } from "../services/market.ts";
 import { loadValueHistory } from "../services/value.ts";
-import { DEMO_ACCOUNTS } from "./accounts.ts";
+import { MORE_HORSES_KEY, MORE_MARKETS, SAMPLE_MARKETS, SODA_POP, sampleMarketRow, type MoreHorses, type SampleMarket } from "./sampleMarkets.ts";
 import { LEVELS, sharesAtStep } from "./sampleTraders.ts";
+import { joined } from "./sampleTools.ts";
 
-const MARK = "demo_market";
 /** A run not heard from for this long stopped part way: the server running it ended. */
 const STOPPED_AFTER = "3 minutes";
 
-/** The busy weeks: this many days before today, and today. */
-const BUSY_DAYS = 21;
 /** The busy hours, in minutes after midnight in New York: about 7 in the morning to 11 at night. */
 const BUSY_OPENS = 7 * 60;
 const BUSY_CLOSES = 23 * 60;
@@ -72,9 +77,6 @@ function sequence(seed: number): () => number {
   };
 }
 
-/** Members name round prices: to the quarter dollar. */
-const quarter = (cents: number) => Math.max(Math.round(cents / 25) * 25, 25);
-
 // --- the mark -----------------------------------------------------------------------------------------
 
 /** The mark while a run goes on: which run, and when it started and last finished a step. */
@@ -86,6 +88,12 @@ interface Run {
 
 const isRun = (mark: unknown): mark is Run => typeof mark === "object" && mark !== null && typeof (mark as Run).run === "string";
 
+/** The mark of a horse whose history is to come once the ones before it are in (seedDemoMarkets). */
+const TO_COME = "to come";
+
+/** Whether a mark says the history is neither in nor given up: begun and not done, or still to come. */
+const notDone = (mark: unknown) => mark === "started" || mark === TO_COME || isRun(mark);
+
 /** The runs this server is making now. */
 const making = new Set<string>();
 /** The runs this server began and gave up on when a step failed, as when the database connection dropped: stopped. */
@@ -94,16 +102,16 @@ const abandoned = new Set<string>();
 /** A new run's mark, named by $2. */
 const RUN_MARK = `jsonb_build_object('run', $2::text, 'startedAt', now(), 'beatAt', now())`;
 
-/** Change the mark to `next` (SQL, with `param` as $2) if it is still `seen`. True when this call changed it. */
-async function swapMark(db: Queryable, seen: unknown, next: string, param: unknown): Promise<boolean> {
+/** Change the mark `key` to `next` (SQL, with `param` as $2) if it is still `seen`. True when this call changed it. */
+async function swapMark(db: Queryable, key: string, seen: unknown, next: string, param: unknown): Promise<boolean> {
   const changed =
     seen === null
       ? await db.query(`INSERT INTO platform_state (key, value) VALUES ($1, ${next}) ON CONFLICT (key) DO NOTHING RETURNING key`, [
-          MARK,
+          key,
           param,
         ])
       : await db.query(`UPDATE platform_state SET value = ${next} WHERE key = $1 AND value = $3::jsonb RETURNING key`, [
-          MARK,
+          key,
           param,
           JSON.stringify(seen),
         ]);
@@ -111,8 +119,8 @@ async function swapMark(db: Queryable, seen: unknown, next: string, param: unkno
 }
 
 /** Mark that there is nothing to make, if the mark is still `seen`. */
-const markNothing = (db: Queryable, seen: unknown, why: "no horse to trade" | "no sample members") =>
-  swapMark(db, seen, "$2::jsonb", JSON.stringify(why));
+const markNothing = (db: Queryable, key: string, seen: unknown, why: "no horse to trade" | "no sample members") =>
+  swapMark(db, key, seen, "$2::jsonb", JSON.stringify(why));
 
 /**
  * Whether the run the mark shows stopped part way. One this server gave up on,
@@ -121,14 +129,14 @@ const markNothing = (db: Queryable, seen: unknown, why: "no horse to trade" | "n
  * STOPPED_AFTER; a run of earlier code, marked "started", is judged by the
  * latest order, trade or cancellation in the horse's market.
  */
-async function runStopped(db: Db, mark: unknown, offeringId: string | null): Promise<boolean> {
+async function runStopped(db: Db, key: string, mark: unknown, offeringId: string | null): Promise<boolean> {
   if (isRun(mark) && abandoned.has(mark.run)) return true;
   if (db.kind === "pglite") return !(isRun(mark) && making.has(mark.run));
   const found = isRun(mark)
     ? await one(
         db,
         `SELECT (value->>'beatAt')::timestamptz < now() - $3::interval AS stopped FROM platform_state WHERE key = $1 AND value->>'run' = $2`,
-        [MARK, mark.run, STOPPED_AFTER],
+        [key, mark.run, STOPPED_AFTER],
       )
     : await one(
         db,
@@ -160,45 +168,15 @@ async function ownTradesOnly(db: Queryable, own: readonly string[]): Promise<voi
  * does nothing if the mark names another run. On Postgres the mark's row stays
  * locked until the step is done, so a start taking the run over waits for it.
  */
-async function inRun<T>(ctx: AppContext, run: string, work: (step: AppContext) => Promise<T>): Promise<T> {
+async function inRun<T>(ctx: AppContext, key: string, run: string, work: (step: AppContext) => Promise<T>): Promise<T> {
   return ctx.db.tx(async (tx) => {
     const ours = await tx.query(
       `UPDATE platform_state SET value = jsonb_set(value, '{beatAt}', to_jsonb(now())) WHERE key = $1 AND value->>'run' = $2 RETURNING key`,
-      [MARK, run],
+      [key, run],
     );
     if (ours.length === 0) throw new RunTakenOver();
     return work({ ...ctx, db: joined(ctx.db.kind, tx) });
   });
-}
-
-/**
- * The database inside a step's transaction, for code that starts its own, as
- * placing or cancelling an order does: that becomes a savepoint, so a refused
- * order undoes only its own writes, as it would on its own.
- */
-function joined(kind: Db["kind"], tx: Queryable): Db {
-  let savepoints = 0;
-  return {
-    kind,
-    query: tx.query.bind(tx),
-    exec: tx.exec.bind(tx),
-    async tx<T>(fn: (inner: Queryable) => Promise<T>): Promise<T> {
-      savepoints += 1;
-      const name = `seed_step_${savepoints}`;
-      await tx.query(`SAVEPOINT ${name}`);
-      try {
-        const result = await fn(tx);
-        await tx.query(`RELEASE SAVEPOINT ${name}`);
-        return result;
-      } catch (error) {
-        await tx.query(`ROLLBACK TO SAVEPOINT ${name}`);
-        throw error;
-      }
-    },
-    async close() {
-      // The step's transaction ends with the step.
-    },
-  };
 }
 
 /** An order nobody took leaves no trace: it was never a member's order. */
@@ -209,60 +187,108 @@ async function forget(db: Queryable, orderId: string): Promise<void> {
 
 // --- the run --------------------------------------------------------------------------------------------
 
-/** Members' orders are refused with this while a run is not done (demoMarketUnderWay). */
+/** Members' orders are refused with this while a history is not in (demoMarketUnderWay). */
 export const SAMPLE_TRADES_UNDER_WAY = "The practice market opens once its sample trades are in, usually within a few minutes.";
 
 /**
- * Whether the mark names a run that is not done: one under way, here or on
- * another server on the same database, or one that stopped part way and has
- * not been taken over yet. A start that finds one looks again now and then
+ * Whether a sample history is not in yet: a run under way, here or on another
+ * server on the same database, one that stopped part way and has not been
+ * taken over yet, or one still to come after the horses before it. With no
+ * offering, whether that is so for any sample horse; with one, whether it is
+ * so for that horse. A start that finds one looks again now and then
  * (server.ts), and takes it over once it has stopped. Meanwhile members'
- * orders are refused (SAMPLE_TRADES_UNDER_WAY): the run's trades would meet
- * them.
+ * orders in that horse are refused (SAMPLE_TRADES_UNDER_WAY): the run's
+ * trades would meet them.
  */
-export async function demoMarketUnderWay(db: Queryable): Promise<boolean> {
-  const mark = await getState<unknown>(db, MARK);
-  return mark === "started" || isRun(mark);
+export async function demoMarketUnderWay(db: Queryable, offeringId?: string): Promise<boolean> {
+  const kept = await db.query(`SELECT key, value FROM platform_state WHERE key = ANY($1::text[])`, [
+    [...SAMPLE_MARKETS.map((market) => market.mark), MORE_HORSES_KEY],
+  ]);
+  const value = (key: string): unknown => kept.find((row) => row.key === key)?.value ?? null;
+  const waiting = SAMPLE_MARKETS.filter((market) => notDone(value(market.mark)));
+  if (waiting.length === 0) return false;
+  if (offeringId === undefined) return true;
+  const made = value(MORE_HORSES_KEY) as MoreHorses | null;
+  for (const market of waiting) {
+    const id = market.key === SODA_POP.key ? (await sampleMarketRow(db, market))?.id : made?.[market.key];
+    if (id === offeringId) return true;
+  }
+  return false;
 }
 
 /**
- * Make the sample history, or finish one a stopped server began. True when
- * this call put it in place; false when there was nothing to do, nothing to
- * make, or another start holds the run.
+ * Make every sample horse's history that is not in yet, one after another,
+ * Soda Pop's first. The later horses whose history is still to make are
+ * marked so first, so members' orders in them wait for it. True when this
+ * call put at least one history in place.
  */
-export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
+export async function seedDemoMarkets(ctx: AppContext): Promise<boolean> {
   const { db } = ctx;
   if (!(await practiceMarketOn(db, ctx.config))) return false;
-  const mark = await getState<unknown>(db, MARK);
-  // Done (true), or nothing to make ("no horse to trade", "no sample members").
-  if (mark !== null && mark !== "started" && !isRun(mark)) return false;
+  for (const market of MORE_MARKETS) {
+    if ((await getState<unknown>(db, market.mark)) === null && (await sampleMarketRow(db, market))) {
+      await swapMark(db, market.mark, null, "$2::jsonb", JSON.stringify(TO_COME));
+    }
+  }
+  let made = false;
+  for (const market of SAMPLE_MARKETS) made = (await seedDemoMarket(ctx, market)) || made;
+  return made;
+}
 
-  const row = await findOfferingRow(db, { slug: "soda-pop" });
+/**
+ * Make one horse's sample history, Soda Pop's unless another market is named,
+ * or finish one a stopped server began. True when this call put it in place;
+ * false when there was nothing to do, nothing to make, or another start holds
+ * the run.
+ */
+export async function seedDemoMarket(ctx: AppContext, market: SampleMarket = SODA_POP): Promise<boolean> {
+  const { db } = ctx;
+  const { cast, history: shape, step: tick } = market;
+  if (!(await practiceMarketOn(db, ctx.config))) return false;
+  const mark = await getState<unknown>(db, market.mark);
+  // Done (true), or nothing to make ("no horse to trade", "no sample members").
+  if (mark !== null && !notDone(mark)) return false;
+  /** Whether a run began before this call: one this call would carry on, if it has stopped. */
+  const begun = mark !== null && mark !== TO_COME;
+
+  const row = await sampleMarketRow(db, market);
   // A run under way, here or on another server on the same database, is left to go on.
-  if (mark !== null && !(await runStopped(db, mark, row?.id ?? null))) return false;
-  if (!row || row.status !== "active" || !row.closed_at) {
-    await markNothing(db, mark, "no horse to trade");
+  if (begun && !(await runStopped(db, market.mark, mark, row?.id ?? null))) return false;
+  // A horse added after the first sample data may not be here yet: the next start looks again.
+  if (!row && market.key !== SODA_POP.key) {
+    if (mark === TO_COME) await db.query(`DELETE FROM platform_state WHERE key = $1 AND value = $2::jsonb`, [market.mark, JSON.stringify(TO_COME)]);
     return false;
   }
-  // A paused market would hold the orders instead of matching them. Try again at the next start.
+  if (!row || row.status !== "active" || !row.closed_at) {
+    await markNothing(db, market.mark, mark, "no horse to trade");
+    return false;
+  }
+  // A paused market would hold the orders instead of matching them. Try again at the next start, or the next look.
   if (await currentPause(db, row.id)) return false;
+
+  /** Members name round prices: a step apart (a quarter dollar for Soda Pop). */
+  const quarter = (cents: number) => Math.max(Math.round(cents / tick) * tick, tick);
+  /** The shares waiting at one price of the book the history leaves, and in one of the quiet months' trades, for this horse. */
+  const bookShares = (distance: number) => Math.max(1, Math.round(sharesAtStep(distance) * market.book.scale));
+  const sized = (units: number) => Math.max(1, Math.round(units * shape.quiet.shares));
 
   const person = async (email: string): Promise<AuthUser | null> => {
     const found = await one(db, `SELECT id FROM users WHERE email = $1`, [email]);
     return found ? findUserById(db, found.id) : null;
   };
-  const [sam, ana, marcus, priya, reed, dana] = await Promise.all(
-    [DEMO_ACCOUNTS.member, "ana@sodapop.test", "marcus@sodapop.test", "priya@sodapop.test", "reed@sodapop.test", DEMO_ACCOUNTS.stable].map(
-      person,
+  const [visitor, regularOne, regularTwo, seldomSeller, trainer, stable] = await Promise.all(
+    [cast.visitor, cast.regulars[0], cast.regulars[1], cast.occasional, cast.trainer, cast.stable].map((email) =>
+      email ? person(email) : null,
     ),
   );
-  // Priya is not an accredited investor, and in their first year Soda Pop's shares resell only to those who are.
-  const buyers = [sam, ana, marcus].filter((user): user is AuthUser => user != null);
-  const members = [ana, marcus, priya, sam].filter((user): user is AuthUser => user != null);
-  // The busy weeks are other members' trading: the account visitors sign in with keeps a short history.
-  const busyBuyers = [ana, marcus].filter((user): user is AuthUser => user != null);
+  // The occasional member only sells. (Priya has not shown she is accredited, and in their first year Soda Pop's
+  // shares resell only to members who have.)
+  const buyers = [visitor, regularOne, regularTwo].filter((user): user is AuthUser => user != null);
+  const members = [regularOne, regularTwo, seldomSeller, visitor].filter((user): user is AuthUser => user != null);
+  // The busy days are other members' trading: the account visitors sign in with keeps a short history.
+  const busyBuyers = [regularOne, regularTwo].filter((user): user is AuthUser => user != null);
   if (buyers.length === 0 || members.length < 2) {
-    await markNothing(db, mark, "no sample members");
+    await markNothing(db, market.mark, mark, "no sample members");
     return false;
   }
   const history = await loadValueHistory(db, row);
@@ -271,21 +297,22 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
   /** Whether this carries on a run of this server's that failed (runStopped), rather than another server's. */
   const ownRun = isRun(mark) && abandoned.has(mark.run);
   const run = newId();
-  if (!(await swapMark(db, mark, RUN_MARK, run))) return false;
+  if (!(await swapMark(db, market.mark, mark, RUN_MARK, run))) return false;
   making.add(run);
   const startedAt = Date.now();
   /** One step of this run (inRun). */
-  const runStep = <T>(work: (step: AppContext) => Promise<T>) => inRun(ctx, run, work);
+  const runStep = <T>(work: (step: AppContext) => Promise<T>) => inRun(ctx, market.mark, run, work);
 
   /**
    * Orders waiting in the book today, on both sides of the last price: the
-   * other members' at each quarter dollar, more shares at each price further
-   * out, as many prices a side as they keep while they trade
-   * (sampleTraders.ts). Ana and Marcus take turns at each price, as they do
-   * most of the busy weeks' trading; an offer to sell goes to the other one
-   * when the first has too few shares left to offer, and is smaller when
-   * neither has enough. The member visitors sign in as bids, and the stable
-   * offers a few, further off, where the trading does not reach (each once).
+   * other members' at each step of the price, more shares at each price
+   * further out, as many prices a side as they keep while they trade
+   * (sampleTraders.ts). The two regular members take turns at each price, as
+   * they do most of the busy days' trading; an offer to sell goes to the other
+   * one when the first has too few shares left to offer, and is smaller when
+   * neither has enough. In Soda Pop's book the member visitors sign in as
+   * bids; the stable offers a few, further off, where the trading does not
+   * reach (each once).
    * An order that would meet one already waiting, which can only be a
    * member's, is left out. Then the mark says the history is in, and the
    * sample members start trading.
@@ -304,25 +331,25 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
         const unoffered = new Map<string, number>(held.map((holding) => [holding.user_id as string, Number(holding.free)] as const));
         const left = (user: AuthUser | null | undefined) => (user ? (unoffered.get(user.id) ?? 0) : 0);
         const offer = (distance: number): [AuthUser | null | undefined, OrderInput] => {
-          const wanted = sharesAtStep(distance);
-          const [first, second] = distance % 2 === 1 ? [marcus, ana] : [ana, marcus];
+          const wanted = bookShares(distance);
+          const [first, second] = distance % 2 === 1 ? [regularTwo, regularOne] : [regularOne, regularTwo];
           const user = left(first) >= wanted ? first : left(second) >= wanted ? second : left(first) >= left(second) ? first : second;
           const units = Math.min(wanted, left(user));
           if (user) unoffered.set(user.id, left(user) - units);
-          return [units > 0 ? user : null, { side: "sell", units, limitPriceCents: top + 25 * distance }];
+          return [units > 0 ? user : null, { side: "sell", units, limitPriceCents: top + tick * distance }];
         };
         // A run of earlier code that stopped just after placing them left these two waiting already.
         const theirs = await step.db.query(`SELECT user_id, side FROM market_orders WHERE offering_id = $1 AND status = 'open'`, [row.id]);
         const unless = (user: AuthUser | null | undefined, side: "buy" | "sell") =>
           user && !theirs.some((order) => order.user_id === user.id && order.side === side) ? user : null;
         const waiting: [AuthUser | null | undefined, OrderInput][] = [
-          [unless(sam, "buy"), { side: "buy", units: 2, limitPriceCents: quarter(lastPrice * 0.97), insiderRole: null }],
+          [unless(visitor, "buy"), { side: "buy", units: 2, limitPriceCents: quarter(lastPrice * 0.97), insiderRole: null }],
           ...distances.map((distance): [AuthUser | null | undefined, OrderInput] => [
-            distance % 2 === 1 ? ana : marcus,
-            { side: "buy", units: sharesAtStep(distance), limitPriceCents: top - 25 * distance, insiderRole: null },
+            distance % 2 === 1 ? regularOne : regularTwo,
+            { side: "buy", units: bookShares(distance), limitPriceCents: top - tick * distance, insiderRole: null },
           ]),
           ...distances.map(offer),
-          [unless(dana, "sell"), { side: "sell", units: 10, limitPriceCents: quarter(lastPrice * 1.1) }],
+          [unless(stable, "sell"), { side: "sell", units: market.book.stableOffer, limitPriceCents: quarter(lastPrice * 1.1) }],
         ];
         for (const [user, order] of waiting) {
           if (!user) continue;
@@ -335,17 +362,17 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
           }
         }
       }
-      await step.db.query(`UPDATE platform_state SET value = 'true'::jsonb WHERE key = $1`, [MARK]);
+      await step.db.query(`UPDATE platform_state SET value = 'true'::jsonb WHERE key = $1`, [market.mark]);
     });
 
   try {
     /** Where a stopped run's history ends: this run carries on just after it. */
     let stoppedAt: Date | null = null;
     let lastPrice = 0;
-    if (mark !== null) {
+    if (begun) {
       // A run of earlier code could stop with orders of the sample members nobody signs in as still waiting: they
       // never were members' orders. (The member visitors sign in as, and the stable, keep theirs.)
-      const sampleMembers = [ana, marcus, priya, reed].filter((user): user is AuthUser => user != null);
+      const sampleMembers = [regularOne, regularTwo, seldomSeller, trainer].filter((user): user is AuthUser => user != null);
       await runStep(async (step) => {
         const left = await step.db.query(
           `SELECT id, user_id, units_filled FROM market_orders WHERE offering_id = $1 AND status = 'open' AND user_id = ANY($2::uuid[])`,
@@ -369,11 +396,11 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
     }
 
     const races = history.events.filter((event) => event.kind === "race");
-    const random = sequence(20_261_210);
+    const random = sequence(shape.seed);
     const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
     /** Close to a bell curve, from the same sequence: mean 0, spread 1. */
     const gauss = () => (random() + random() + random() + random() - 2) * Math.sqrt(3);
-    // Reed trains the horse and Dana's stable manages it: their sales are marked as insiders'.
+    // The horse's trainer and the stable that manages it: their sales are marked as insiders'.
 
     /**
      * One trade at `price`, dated `at`. One side's order waited in the book and the
@@ -433,8 +460,8 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
     };
 
     /**
-     * In the busy weeks: orders that other members had waiting a quarter dollar
-     * apart, and one member's order that takes them all at `at`, so a trade at
+     * In the busy days: orders that other members had waiting a step of the
+     * price apart, and one member's order that takes them all at `at`, so a trade at
      * each price. A member who may not take part now is left out, and nothing is
      * left waiting afterwards. Returns the trades made, in the order they were.
      */
@@ -525,20 +552,30 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
     // a stopped one starts from the premium its last trade shows.
     const firstDay = stoppedAt ? calendarDate(stoppedAt) : addCalendarDays(calendarDate(row.closed_at), 9);
     const bookOn = (day: string) => valueOn(history.points, day)?.perShareCents ?? history.points[0]!.perShareCents;
-    let premium = stoppedAt ? Math.min(Math.max(lastPrice / bookOn(firstDay) - 1, -0.1), 0.2) : 0.03;
+    let premium = stoppedAt ? Math.min(Math.max(lastPrice / bookOn(firstDay) - 1, -0.1), 0.2) : shape.premium.start;
     let target = premium;
     const lastDay = today();
-    const busyFrom = addCalendarDays(lastDay, -BUSY_DAYS);
+    const busyFrom = addCalendarDays(lastDay, -shape.busy.days);
     const now = Date.now();
+    /**
+     * Where the price is drawn to at `at`: the day's anchor, and in the last
+     * day and a bit, a little more or less of it each hour, so the day ends up
+     * or down by about what the horse's shape says.
+     */
+    const LAST_DAY_MS = 26 * 3_600_000;
+    const drawnTo = (anchor: number, at: Date) =>
+      shape.busy.lastDay === 0
+        ? anchor
+        : anchor * (1 + shape.busy.lastDay * Math.min(Math.max((at.getTime() - (now - LAST_DAY_MS)) / LAST_DAY_MS, 0), 1));
     let trades = 0;
 
-    // The busy weeks' price wanders around the book value plus the premium; each member's shares are kept count of,
+    // The busy days' price wanders around the book value plus the premium; each member's shares are kept count of,
     // so nobody offers shares they have already sold.
     let fair = 0;
     const owned = new Map<string, number>();
     const shares = (user: AuthUser) => owned.get(user.id) ?? 0;
     const startingShares = new Map<string, number>();
-    /** Of Ana and Marcus, the one who has sold more of what they held when the busy weeks began, most of the time. */
+    /** Of the two regular members, the one who has sold more of what they held when the busy days began, most of the time. */
     const lighter = (list: readonly AuthUser[]) => {
       const [first, second] = list;
       if (!first || !second) return first;
@@ -551,12 +588,12 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
       return list.length === 2 ? list.find((user) => user !== choice)! : choice;
     };
     /**
-     * Now and then a seller is Priya, or someone who works with the horse, while they keep a few shares; mostly it is
-     * Ana or Marcus.
+     * Now and then a seller is the member who only sells, or someone who works with the horse, while they keep a few
+     * shares; mostly it is one of the two regular members.
      */
     const seller = (notThis: AuthUser | null, units: number): AuthUser | undefined => {
       const roll = random();
-      const occasional = roll < 0.012 ? dana : roll < 0.03 ? reed : roll < 0.09 ? priya : null;
+      const occasional = roll < 0.012 ? stable : roll < 0.03 ? trainer : roll < 0.09 ? seldomSeller : null;
       if (occasional && occasional.id !== notThis?.id && shares(occasional) >= units + 8) return occasional;
       const regulars = busyBuyers.filter((user) => user.id !== notThis?.id && shares(user) >= units);
       return regulars.length > 1 ? heavier(regulars) : regulars[0];
@@ -575,6 +612,8 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
     let heat = 1;
     let heatSpan = "";
 
+    /** How far past the price a busy order's first price may sit: half a step. */
+    const reach = Math.floor(tick / 2);
     const busyDay = async (day: string, book: number) => {
       if (busyBuyers.length < 2) return;
       if (owned.size === 0) {
@@ -590,7 +629,7 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
       for (
         let minute = BUSY_OPENS + Math.floor(random() * 12);
         minute < BUSY_CLOSES;
-        minute += Math.max(4, Math.round((10 + random() * 44) / heat ** 0.4))
+        minute += Math.max(4, Math.round((shape.busy.gap + random() * shape.busy.gapSpread) / heat ** 0.4))
       ) {
         const at = new Date(midnight + shift + minute * 60_000);
         if (at.getTime() > now - 5 * 60_000) break;
@@ -601,14 +640,14 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
           mood = 0.6 * mood + 0.8 * gauss();
           heat = Math.exp(0.7 * mood);
         }
-        fair += 0.02 * (anchor - fair) + fair * 0.0011 * Math.sqrt(heat) * gauss();
+        fair += shape.busy.pull * (drawnTo(anchor, at) - fair) + fair * shape.busy.wander * Math.sqrt(heat) * gauss();
         const buying = random() < 0.5;
         const roll = random();
-        const prices = roll < 0.1 ? 1 : roll < 0.9 ? 2 : 3;
-        /** The shares at one price: one to three in a quiet span, more in a busy one. */
-        const size = () => Math.max(1, Math.round(heat ** 0.9 * (1 + random() * 1.6)));
+        const prices = roll < shape.busy.onePrice ? 1 : roll < shape.busy.twoPrices ? 2 : 3;
+        /** The shares at one price: for Soda Pop, one to three in a quiet span, more in a busy one. */
+        const size = () => Math.max(1, Math.round(heat ** 0.9 * (1 + random() * 1.6) * shape.busy.shares));
         // Buyers take the asks just above the price, sellers the bids just below it.
-        const first = buying ? Math.ceil((fair + random() * 12) / 25) * 25 : Math.floor((fair - random() * 12) / 25) * 25;
+        const first = buying ? Math.ceil((fair + random() * reach) / tick) * tick : Math.floor((fair - random() * reach) / tick) * tick;
         const makers: { user: AuthUser; units: number; priceCents: number }[] = [];
         let taker: AuthUser | undefined;
         if (buying) {
@@ -619,7 +658,7 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
             const from = seller(taker, units);
             if (!from || shares(from) - (offered.get(from.id) ?? 0) < units) continue;
             offered.set(from.id, (offered.get(from.id) ?? 0) + units);
-            makers.push({ user: from, units, priceCents: first + 25 * step });
+            makers.push({ user: from, units, priceCents: first + tick * step });
           }
         } else {
           const sizes = Array.from({ length: prices }, size);
@@ -632,11 +671,11 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
             const units = step === prices - 1 ? left : Math.min(left, sizes[step]!);
             const from = bidders.length > 1 ? lighter(bidders)! : bidders[0];
             if (!from) break;
-            makers.push({ user: from, units, priceCents: first - 25 * step });
+            makers.push({ user: from, units, priceCents: first - tick * step });
             left -= units;
           }
         }
-        if (makers.length === 0 || !taker || first <= 25 * prices) continue;
+        if (makers.length === 0 || !taker || first <= tick * prices) continue;
         const made = await sweep(taker, buying ? "buy" : "sell", makers, at);
         for (const done of made) {
           owned.set(done.buyerId, (owned.get(done.buyerId) ?? 0) + done.units);
@@ -655,23 +694,23 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
       if (ranThatDay) {
         const won = ranThatDay.text.startsWith("Won");
         const placedWell = /^(2nd|3rd)/.test(ranThatDay.text);
-        target = won ? 0.14 : placedWell ? 0.07 : -0.03;
+        target = won ? shape.premium.won : placedWell ? shape.premium.placed : shape.premium.poor;
       }
       const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
       const lately = day >= busyFrom;
       const busy = races.some((race) => race.date < day && race.date >= addCalendarDays(day, -3));
-      if (!lately && (weekday === 0 || random() > (busy ? 0.85 : 0.42))) continue;
+      if (!lately && (weekday === 0 || random() > (busy ? shape.quiet.afterRace : shape.quiet.chance))) continue;
 
-      premium += 0.18 * (target - premium) + (random() - 0.5) * 0.025;
-      target += (0.02 - target) * 0.03;
+      premium += 0.18 * (target - premium) + (random() - 0.5) * shape.premium.noise;
+      target += (shape.premium.rest - target) * 0.03;
       const book = bookOn(day);
       if (lately) {
         await busyDay(day, book);
         continue;
       }
-      // Before the busy weeks, a few trades a day, at times through the working day in New York.
+      // Before the busy days, a few trades a day, at times through the working day in New York.
       const minutes: number[] = [];
-      const count = 1 + Math.floor(random() * (busy ? 4 : 2.6));
+      const count = 1 + Math.floor(random() * (busy ? shape.quiet.tradesAfterRace : shape.quiet.trades));
       for (let index = 0; index < count; index += 1) minutes.push(13 * 60 + Math.floor(random() * 10 * 60));
       minutes.sort((a, b) => a - b);
       let drift = 0;
@@ -685,10 +724,10 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
         const buyer = pick(buyers);
         // Mostly members selling to each other; now and then the stable or the trainer.
         const roll = random();
-        const insider = roll < 0.08 ? dana : roll < 0.12 ? reed : null;
+        const insider = roll < 0.08 ? stable : roll < 0.12 ? trainer : null;
         const others = members.filter((user) => user.id !== buyer.id);
         const seller = insider && insider.id !== buyer.id ? insider : pick(others);
-        const units = 1 + Math.floor(random() * 6);
+        const units = sized(1 + Math.floor(random() * 6));
         if (await trade(buyer, seller, units, price, at, random() < 0.5)) {
           trades += 1;
           lastPrice = price;
@@ -700,8 +739,8 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
     const seconds = Math.round((Date.now() - startedAt) / 1000);
     console.log(
       stoppedAt
-        ? `[seed] finished the sample trades in Soda Pop's shares that ${ownRun ? "this server's last try" : "a stopped server"} began: ${trades} more, in ${seconds} seconds; orders are waiting in the book`
-        : `[seed] ${trades} sample trades in Soda Pop's shares (practice market), in ${seconds} seconds`,
+        ? `[seed] finished the sample trades in ${market.name}'s shares that ${ownRun ? "this server's last try" : "a stopped server"} began: ${trades} more, in ${seconds} seconds; orders are waiting in the book`
+        : `[seed] ${trades} sample trades in ${market.name}'s shares (practice market), in ${seconds} seconds`,
     );
     return stoppedAt !== null || trades > 0;
   } catch (error) {

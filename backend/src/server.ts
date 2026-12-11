@@ -16,7 +16,8 @@ import { practiceMarketOn, reopenDueMarkets } from "./services/market.ts";
 import { pruneProgramAccess } from "./services/programs.ts";
 import { closeDueRaceVotes } from "./services/raceVotes.ts";
 import { seedDemo } from "./seed/demo.ts";
-import { demoMarketUnderWay, seedDemoMarket } from "./seed/demoMarket.ts";
+import { demoMarketUnderWay, seedDemoMarkets } from "./seed/demoMarket.ts";
+import { addSampleHorses } from "./seed/moreHorses.ts";
 import { startSampleTraders } from "./seed/sampleTraders.ts";
 
 loadDotEnv();
@@ -77,28 +78,33 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
     if (warning) console.warn(warning);
   }
 
-  // Sample trades for the practice market, once, on a site showing sample data.
+  // Sample trades for the practice market, once for each sample horse that trades, on a site showing sample data.
   // Once listening, so a large first run never holds up the health check, and a server that cannot listen makes none.
   void seedSampleTrades();
 });
 
 /**
- * Make the sample trades (seedDemoMarket). A run another server holds is
- * checked again each minute until it is done: one a server began and did not
- * finish, as when it restarted part way, is taken over (at once on the
- * embedded database, which only one server can have open; after a few
- * minutes unheard on a database server). A run that fails here, as when the
- * database connection drops, is tried again a minute later, and each minute
- * after while it fails: this server takes its own run over at once, and
- * carries on from where it stopped. A run cut off by the server shutting down
- * is not a failure, and is not reported.
+ * Add the sample horses a site seeded before they existed does not have yet
+ * (addSampleHorses, which reports its own failures and never throws), then
+ * make the sample trades of every horse that has none (seedDemoMarkets), one
+ * horse after another. A run another server holds is checked again each
+ * minute until it is done: one a server began and did not finish, as when it
+ * restarted part way, is taken over (at once on the embedded database, which
+ * only one server can have open; after a few minutes unheard on a database
+ * server). A run that fails here, as when the database connection drops, is
+ * tried again a minute later, and each minute after while it fails: this
+ * server takes its own run over at once, and carries on from where it
+ * stopped. A run cut off by the server shutting down is not a failure, and is
+ * not reported.
  */
 async function seedSampleTrades(): Promise<void> {
+  if (config.seedDemo) await addSampleHorses(ctx);
   let toldWaiting = false;
   let failures = 0;
   while (!stopping) {
     try {
-      if ((await seedDemoMarket(ctx)) || !(await demoMarketUnderWay(db))) return;
+      await seedDemoMarkets(ctx);
+      if (!(await demoMarketUnderWay(db))) return;
       if (!toldWaiting)
         console.log("[seed] another server is making the sample trades, or one stopped part way through: checking again every minute");
       toldWaiting = true;

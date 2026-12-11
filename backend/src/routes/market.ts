@@ -71,10 +71,11 @@ export function marketRoutes(ctx: AppContext): Router {
   router.post("/offerings/:id/orders", async (req, res) => {
     const user = requireUser(req);
     const input = parse(orderInputSchema, req.body);
-    // Until the sample history is in, its trades would meet members' orders.
-    if (await demoMarketUnderWay(ctx.db)) throw conflict(SAMPLE_TRADES_UNDER_WAY);
+    const offeringId = uuidParam(req, "id");
+    // Until this horse's sample history is in, its trades would meet members' orders. The other horses trade meanwhile.
+    if (await demoMarketUnderWay(ctx.db, offeringId)) throw conflict(SAMPLE_TRADES_UNDER_WAY);
     await settleDueRaceVotes(ctx);
-    res.status(201).json(await placeOrder(ctx, user, uuidParam(req, "id"), input, "web"));
+    res.status(201).json(await placeOrder(ctx, user, offeringId, input, "web"));
   });
 
   router.get("/orders", async (req, res) => {

@@ -207,8 +207,8 @@ export function tradeApiRoutes(ctx: AppContext): Router {
         const input = orderIn(req.body);
         const access = await findVisibleOffering(ctx.db, String(req.params.slug), caller.user);
         if (!access) throw noHorse();
-        // Until the sample history is in, its trades would meet members' orders.
-        if (await demoMarketUnderWay(ctx.db)) throw conflict(SAMPLE_TRADES_UNDER_WAY);
+        // Until this horse's sample history is in, its trades would meet members' orders. The other horses trade meanwhile.
+        if (await demoMarketUnderWay(ctx.db, access.row.id)) throw conflict(SAMPLE_TRADES_UNDER_WAY);
         await settleDueRaceVotes(ctx);
         res.status(201).json(await placeOrder(ctx, caller.user, access.row.id, input, "api"));
       }),
