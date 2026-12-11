@@ -33,7 +33,9 @@
  * only one server can have the data open, so a run that this server is not
  * making stopped with the server before, and is taken over at once; on a
  * database server it may be another server's, so it is taken over once it
- * has gone unheard for a few minutes. Earlier code marked a run "started",
+ * has gone unheard for a few minutes. A run this server gave up on, when a
+ * step failed (as when the database connection dropped), is taken over at once
+ * by its next try, on either database. Earlier code marked a run "started",
  * with no time; one of those is judged by the market's own record of its
  * latest order.
  */
@@ -86,6 +88,8 @@ const isRun = (mark: unknown): mark is Run => typeof mark === "object" && mark !
 
 /** The runs this server is making now. */
 const making = new Set<string>();
+/** The runs this server began and gave up on when a step failed, as when the database connection dropped: stopped. */
+const abandoned = new Set<string>();
 
 /** A new run's mark, named by $2. */
 const RUN_MARK = `jsonb_build_object('run', $2::text, 'startedAt', now(), 'beatAt', now())`;
@@ -111,13 +115,14 @@ const markNothing = (db: Queryable, seen: unknown, why: "no horse to trade" | "n
   swapMark(db, seen, "$2::jsonb", JSON.stringify(why));
 
 /**
- * Whether the run the mark shows stopped part way. On the embedded database,
- * which one server at a time has open, any run this server is not making.
- * Otherwise, one not heard from for STOPPED_AFTER; a run of earlier code,
- * marked "started", is judged by the latest order, trade or cancellation in
- * the horse's market.
+ * Whether the run the mark shows stopped part way. One this server gave up on,
+ * at once. On the embedded database, which one server at a time has open, any
+ * run this server is not making. Otherwise, one not heard from for
+ * STOPPED_AFTER; a run of earlier code, marked "started", is judged by the
+ * latest order, trade or cancellation in the horse's market.
  */
 async function runStopped(db: Db, mark: unknown, offeringId: string | null): Promise<boolean> {
+  if (isRun(mark) && abandoned.has(mark.run)) return true;
   if (db.kind === "pglite") return !(isRun(mark) && making.has(mark.run));
   const found = isRun(mark)
     ? await one(
@@ -205,7 +210,7 @@ async function forget(db: Queryable, orderId: string): Promise<void> {
 // --- the run --------------------------------------------------------------------------------------------
 
 /** Members' orders are refused with this while a run is not done (demoMarketUnderWay). */
-export const SAMPLE_TRADES_UNDER_WAY = "The practice market opens in a minute or two, once its sample trades are in.";
+export const SAMPLE_TRADES_UNDER_WAY = "The practice market opens once its sample trades are in, usually within a few minutes.";
 
 /**
  * Whether the mark names a run that is not done: one under way, here or on
@@ -263,6 +268,8 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
   const history = await loadValueHistory(db, row);
   if (!history) return false;
 
+  /** Whether this carries on a run of this server's that failed (runStopped), rather than another server's. */
+  const ownRun = isRun(mark) && abandoned.has(mark.run);
   const run = newId();
   if (!(await swapMark(db, mark, RUN_MARK, run))) return false;
   making.add(run);
@@ -693,12 +700,16 @@ export async function seedDemoMarket(ctx: AppContext): Promise<boolean> {
     const seconds = Math.round((Date.now() - startedAt) / 1000);
     console.log(
       stoppedAt
-        ? `[seed] finished the sample trades in Soda Pop's shares that a stopped server began: ${trades} more, in ${seconds} seconds; orders are waiting in the book`
+        ? `[seed] finished the sample trades in Soda Pop's shares that ${ownRun ? "this server's last try" : "a stopped server"} began: ${trades} more, in ${seconds} seconds; orders are waiting in the book`
         : `[seed] ${trades} sample trades in Soda Pop's shares (practice market), in ${seconds} seconds`,
     );
     return stoppedAt !== null || trades > 0;
   } catch (error) {
-    if (!(error instanceof RunTakenOver)) throw error;
+    if (!(error instanceof RunTakenOver)) {
+      // Nothing of this run goes on after this: the next try here takes it over at once (runStopped).
+      abandoned.add(run);
+      throw error;
+    }
     console.log("[seed] another server took over the sample trades because this one stopped checking in for a few minutes; this one stops");
     return false;
   } finally {

@@ -16,6 +16,7 @@ import { DEMO_ACCOUNTS, DEMO_LOGINS } from "../src/seed/accounts.ts";
 import { seedDemo } from "../src/seed/demo.ts";
 import { SAMPLE_TRADES_UNDER_WAY, seedDemoMarket } from "../src/seed/demoMarket.ts";
 import {
+  bargainReach,
   lastMarketView,
   newSampleTraderState,
   noteMarketView,
@@ -523,6 +524,8 @@ describe("sample members after the price moves a long way", () => {
   }, 120_000);
 
   it("trade on after the stable sells 150 shares down to $80", async () => {
+    // $80 is below the band, but close enough to it that what is left of the sale is taken (bargainReach).
+    expect(8_000).toBeGreaterThanOrEqual(bargainReach(await bookValue()).lowCents);
     const sold = await stable
       .post(`/api/offerings/${offeringId}/orders`)
       .send({ side: "sell", units: 150, limitPriceCents: 8_000 })
@@ -532,6 +535,59 @@ describe("sample members after the price moves a long way", () => {
     // What was left of the sale, below the band, has been taken.
     const left = await test.ctx.db.query(`SELECT status FROM market_orders WHERE id = $1`, [sold.body.order.id]);
     expect(left[0]!.status).toBe("filled");
+  }, 120_000);
+
+  it("leave a visitor's order far outside the band untaken, and trade on once it is gone", async () => {
+    const { db } = test.ctx;
+    const reach = bargainReach(await bookValue());
+    const before = await highestSeq("market_trades");
+    /** Take away every order waiting on one side, so a visitor's order there has nothing to meet. */
+    const clear = async (side: "buy" | "sell") => {
+      const waiting = await db.query(`SELECT id, user_id FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = $2`, [
+        offeringId,
+        side,
+      ]);
+      for (const order of waiting) await cancelOrder(test.ctx, (await findUserById(db, order.user_id))!, order.id);
+    };
+    /** The visitor's order waits through the sample members' turns, untouched, and is then taken away. */
+    const waitsUntaken = async (orderId: string) => {
+      await newSpan();
+      state.span = null;
+      state.nextTradeAt = 0;
+      const results = await turns(40, state, random);
+      expect(results.some((result) => result.acted && result.action === "trade")).toBe(false);
+      const order = (await db.query(`SELECT user_id, status, units_filled FROM market_orders WHERE id = $1`, [orderId]))[0]!;
+      expect(order).toMatchObject({ status: "open", units_filled: 0 });
+      await cancelOrder(test.ctx, (await findUserById(db, order.user_id))!, orderId);
+    };
+
+    // The stable offers shares at $1 with nothing bid.
+    await clear("buy");
+    const offer = await stable
+      .post(`/api/offerings/${offeringId}/orders`)
+      .send({ side: "sell", units: 10, limitPriceCents: 100 })
+      .expect(201);
+    expect(offer.body.unitsTraded).toBe(0);
+    expect(100).toBeLessThan(reach.lowCents);
+    await waitsUntaken(offer.body.order.id);
+
+    // The member visitors sign in as bids $500 with nothing offered.
+    await clear("sell");
+    const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
+    const bid = await member
+      .post(`/api/offerings/${offeringId}/orders`)
+      .send({ side: "buy", units: 2, limitPriceCents: 50_000, insiderRole: null })
+      .expect(201);
+    expect(bid.body.unitsTraded).toBe(0);
+    expect(50_000).toBeGreaterThan(reach.highCents);
+    await waitsUntaken(bid.body.order.id);
+
+    const outside = await db.query(
+      `SELECT COUNT(*) AS n FROM market_trades WHERE offering_id = $1 AND seq > $2 AND (price_cents < $3 OR price_cents > $4)`,
+      [offeringId, before, reach.lowCents, reach.highCents],
+    );
+    expect(Number(outside[0]!.n)).toBe(0);
+    await tradeOn();
   }, 120_000);
 });
 
@@ -562,20 +618,22 @@ describe("a first run of the sample history that stops part way", () => {
       // Several servers can share a database server, but only one at a time can have the embedded database open.
       const shared = db.kind !== "pglite";
 
-      // The server stops part way through its first run: here its database goes away after 300 steps.
-      let steps = 0;
-      const stopping: AppContext = {
-        ...other.ctx,
-        db: {
-          ...db,
-          tx: (work) => {
-            steps += 1;
-            if (steps > 300) throw new Error("The server stopped.");
-            return db.tx(work);
+      // The first run fails part way, as when the database connection drops: here after `after` steps.
+      const failing = (after: number): AppContext => {
+        let steps = 0;
+        return {
+          ...other.ctx,
+          db: {
+            ...db,
+            tx: (work) => {
+              steps += 1;
+              if (steps > after) throw new Error("The connection dropped.");
+              return db.tx(work);
+            },
           },
-        },
+        };
       };
-      await expect(seedDemoMarket(stopping)).rejects.toThrow("The server stopped.");
+      await expect(seedDemoMarket(failing(300))).rejects.toThrow("The connection dropped.");
       const made = await tradesMade();
       expect(made).toBeGreaterThan(100);
       expect(await ordersWaiting()).toBe(0);
@@ -607,11 +665,28 @@ describe("a first run of the sample history that stops part way", () => {
         .expect(200);
       expect(program.body.result).toMatchObject({ isError: true, content: [{ type: "text", text: SAMPLE_TRADES_UNDER_WAY }] });
 
-      // On a database server another start leaves the run alone while it may still be going on, and takes it over once
-      // nothing has been heard from it for minutes. On the embedded database it is taken over at once.
+      // The server tries again (server.ts), and takes its own run over at once, on either database: it knows the run
+      // stopped. Here that fails part way too.
+      const firstStopped = await lastTrade();
+      await expect(seedDemoMarket(failing(150))).rejects.toThrow("The connection dropped.");
+      const more = await tradesMade();
+      expect(more).toBeGreaterThan(made + 50);
+      const carried = await db.query(`SELECT traded_at FROM market_trades WHERE offering_id = $1 AND seq > $2`, [
+        sodaPop,
+        firstStopped.seq,
+      ]);
+      expect(carried).toHaveLength(more - made);
+      for (const trade of carried) expect(Date.parse(trade.traded_at)).toBeGreaterThan(Date.parse(firstStopped.traded_at));
+
+      // A run another server began, as one restarted part way leaves: on a database server another start leaves it alone
+      // while it may still be going on, and takes it over once nothing has been heard from it for minutes. On the
+      // embedded database it is taken over at once.
+      await db.query(`UPDATE platform_state SET value = jsonb_set(value, '{run}', to_jsonb('another server'::text)) WHERE key = $1`, [
+        "demo_market",
+      ]);
       if (shared) {
         expect(await seedDemoMarket(other.ctx)).toBe(false);
-        expect(await tradesMade()).toBe(made);
+        expect(await tradesMade()).toBe(more);
         await db.query(
           `UPDATE platform_state SET value = jsonb_set(value, '{beatAt}', to_jsonb(now() - interval '5 minutes')) WHERE key = $1`,
           ["demo_market"],
@@ -624,7 +699,7 @@ describe("a first run of the sample history that stops part way", () => {
       const all = await tradesMade();
       expect(all).toBeGreaterThan(made + 500);
       const added = await db.query(`SELECT traded_at FROM market_trades WHERE offering_id = $1 AND seq > $2`, [sodaPop, stopped.seq]);
-      expect(added).toHaveLength(all - made);
+      expect(added).toHaveLength(all - more);
       for (const trade of added) expect(Date.parse(trade.traded_at)).toBeGreaterThan(Date.parse(stopped.traded_at));
       expect(Date.now() - Date.parse((await lastTrade()).traded_at)).toBeLessThan(86_400_000);
       const since = Date.now() - 21 * 86_400_000;

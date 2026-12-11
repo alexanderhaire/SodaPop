@@ -22,24 +22,38 @@ function wrap(client: pg.Pool | pg.PoolClient): Queryable {
 
 export function createPostgresDb(connectionString: string): Db {
   const pool = new pg.Pool({ connectionString, max: 10, idleTimeoutMillis: 30_000 });
+  // A connection the pool was keeping lost, as when the database restarts: the pool replaces it. The message is enough;
+  // the error carries the whole client with it.
   pool.on("error", (error) => {
-    console.error("[db] idle client error", error);
+    console.error(`[db] idle client error: ${error.message}`);
   });
   return {
     kind: "postgres",
     ...wrap(pool),
     async tx(fn) {
       const client = await pool.connect();
+      // The pool listens for a lost connection only while a client is idle. Lost while this transaction has it, as when
+      // the database restarts, the client's 'error' event would end the process: here the transaction's next statement
+      // fails instead, and the client is thrown away.
+      let lost: Error | undefined;
+      const onError = (error: Error) => {
+        lost = error;
+      };
+      client.on("error", onError);
       try {
         await client.query("BEGIN");
         const result = await fn(wrap(client));
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
+        // A client that cannot roll back is not fit to go back to the pool either.
+        await client.query("ROLLBACK").catch((failed: Error) => {
+          lost ??= failed;
+        });
         throw error;
       } finally {
-        client.release();
+        client.removeListener("error", onError);
+        client.release(lost);
       }
     },
     async close() {

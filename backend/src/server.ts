@@ -82,8 +82,10 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
  * finish, as when it restarted part way, is taken over (at once on the
  * embedded database, which only one server can have open; after a few
  * minutes unheard on a database server). A run that fails here, as when the
- * database connection drops, is tried again each minute the same way: it
- * carries on from where it stopped.
+ * database connection drops, is tried again a minute later, and each minute
+ * after while it fails: this server takes its own run over at once, and
+ * carries on from where it stopped. A run cut off by the server shutting down
+ * is not a failure, and is not reported.
  */
 async function seedSampleTrades(): Promise<void> {
   let toldWaiting = false;
@@ -95,6 +97,8 @@ async function seedSampleTrades(): Promise<void> {
         console.log("[seed] another server is making the sample trades, or one stopped part way through: checking again every minute");
       toldWaiting = true;
     } catch (error) {
+      // Shutting down closes the database under the run: the next server carries it on.
+      if (stopping) return;
       failures += 1;
       // The whole error the first time; after that, a line each time.
       if (failures === 1) console.error("[seed] sample trades failed; trying again in a minute", error);

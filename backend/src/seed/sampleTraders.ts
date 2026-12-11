@@ -14,7 +14,8 @@
  * member's. Only sample members nobody signs in as take part: never an
  * account offered on the sign-in page or the administrator's. A visitor's own
  * waiting order can trade when a sample member's order meets it, as in any
- * market, and one priced better than the fair price is taken soon. When the
+ * market, and one priced better than the fair price is taken soon, unless it
+ * stands far outside the prices they trade at (bargainReach). When the
  * book value jumps (a race result, a payout), their orders left far from the
  * new price are taken away and placed again around it. Whatever the market
  * refuses is skipped until the next turn. SAMPLE_TRADERS=off stops them.
@@ -78,6 +79,8 @@ const FORGET_MS = 10 * 60_000;
 const STALE_STEPS = 6;
 /** A visitor's order better than the fair price is taken at most this many shares at a time. */
 const BARGAIN_SHARES = 10;
+/** And only this far beyond the band at most, as a share of its edge (bargainReach). */
+const BARGAIN_REACH = 0.1;
 /** Their cancelled orders that never traded are cleared away once this old, at most once an hour. */
 const PRUNE_AFTER = "3 days";
 const PRUNE_EVERY_MS = 60 * 60_000;
@@ -136,6 +139,17 @@ export function sampleBand(bookValueCents: number): { lowCents: number; highCent
     lowCents: Math.floor((bookValueCents * (1 + PREMIUM.lowest)) / STEP) * STEP - FURTHEST_STEPS * STEP,
     highCents: Math.ceil((bookValueCents * (1 + PREMIUM.highest)) / STEP) * STEP + FURTHEST_STEPS * STEP,
   };
+}
+
+/**
+ * The prices at which a visitor's order better than the fair price is taken:
+ * the band, and 10% beyond each of its edges. Further off, such as an offer at
+ * $1, it waits untaken, so nobody's order puts a price far from the book value
+ * on the chart.
+ */
+export function bargainReach(bookValueCents: number): { lowCents: number; highCents: number } {
+  const band = sampleBand(bookValueCents);
+  return { lowCents: Math.ceil(band.lowCents * (1 - BARGAIN_REACH)), highCents: Math.floor(band.highCents * (1 + BARGAIN_REACH)) };
 }
 
 // --- who is watching ----------------------------------------------------------------------------
@@ -599,12 +613,15 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
 
   // A visitor's order priced better than the fair price, an offer below it or a bid above it, is taken soon, a few
   // shares at a time, as it would be in any market: such as what is left of a large sale after it took every bid, or
-  // the stable's offer once a win lifts the price past it. Whatever the newest bar of shares traded holds.
+  // the stable's offer once a win lifts the price past it. Whatever the newest bar of shares traded holds, but only
+  // within reach of the band (bargainReach).
   const [bestBid, bestAsk] = [bids[0], asks[0]];
+  const reach = bargainReach(book);
+  const withinReach = (price: number) => price >= reach.lowCents && price <= reach.highCents;
   const bargain =
-    bestAsk && bestAsk.priceCents < fair && !ids.includes(bestAsk.orders[0]!.userId)
+    bestAsk && bestAsk.priceCents < fair && withinReach(bestAsk.priceCents) && !ids.includes(bestAsk.orders[0]!.userId)
       ? { level: bestAsk, buying: true }
-      : bestBid && bestBid.priceCents > fair && !ids.includes(bestBid.orders[0]!.userId)
+      : bestBid && bestBid.priceCents > fair && withinReach(bestBid.priceCents) && !ids.includes(bestBid.orders[0]!.userId)
         ? { level: bestBid, buying: false }
         : null;
   if (bargain && random() < 0.7) {
