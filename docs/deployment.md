@@ -70,17 +70,47 @@ in production:
 | `NODE_ENV` | `production` | Secure cookies, no sample data, correct handling of the proxy in front of the app. The Docker image sets it for you. |
 | `DATABASE_URL` | A Postgres connection string | Without it the server falls back to the embedded database, which is for development and demos. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your email and a password of 12 characters or more | Creates the first administrator at startup. If a member account with that email already exists, it is promoted, takes `ADMIN_PASSWORD` and is signed out everywhere, since anyone could have signed up with the address first. An existing administrator keeps its own password. |
-| `PORT` | Usually set by the host | The port the server listens on. Defaults to 4000. |
+| `PORT` | Usually set by the host | The port the server listens on. Defaults to 4000. If it cannot listen there, as when another program has the port, it logs a line starting `[server] cannot listen on`, with the address and the reason, and stops. |
 | `DATA_DIR` | A folder on a persistent disk | Uploaded files live in `DATA_DIR/uploads`. The Docker image uses `/app/data`. |
 | `PLACEMENT_FEE_BPS` | Leave at `0` until counsel says otherwise | A fee that grows with the amount raised is the kind of pay that needs a registered broker-dealer or funding portal. See the company plan. |
 | `SERVICING_FEE_MONTHLY_CENTS` | `7500` unless you change the price | SodaPop's flat monthly fee per horse, shown in every listing's costs. |
 | `TIME_ZONE` | `America/New_York` unless most of your racing is elsewhere | The one calendar SodaPop keeps: which day "today" is for the books, payouts, race dates and owners' votes, for every stable and member. Set it before launch; changing it later moves the line between one day and the next. |
 | `PUBLIC_URL` | The site's address, such as `https://sodapop.example`, with no path | Programs that sign in to a member's account through OAuth, Claude's apps among them, are told this address as the one that signs them in, and the links in assistants' answers start with it. Unset, it is read from each request, which works behind one proxy at one address. Set it once the site answers at more than one address, such as Railway's and your own domain. |
 | `PRACTICE_MARKET` | Leave it unset | Members can buy and sell shares with each other in a practice market only while the database holds sample data. On a site without sample data it never runs, whatever this says. `false` turns it off on a demonstration site too. |
-| `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. They slow down and then pause as the newest six-hour bar of shares traded nears the tallest recent one, and make no more than 1,500 trades a day. It is on wherever sample data loads; `off` stops them. |
+| `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. These trades slow down and then pause as the newest six-hour bar of shares traded nears a typical recent one: the 75th percentile of the 45 bars before it, times a factor from 0.8 to 1.4 chosen once for each span. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken soon, 1 to 10 shares at a time, however tall the bar is. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
 
 The server creates its tables, and applies any later changes to them, each time
 it starts. There is no separate migration step.
+
+On a site with sample data, the first start with the practice market on also
+makes the market's history once the server is listening: about 1,400 sample
+trades in Soda Pop's shares, then the orders waiting in its book. Until that is
+done, the API answers members' orders with a 409, and the member's MCP server
+refuses `place_order`, both saying "The practice market opens in a minute or
+two, once its sample trades are in." If the server stops part way, the run is
+taken over at once on the embedded database, which only one server can have
+open, and on Postgres once nothing has been heard from it for 3 minutes, so a
+run another server is still making is left alone. The server that takes it
+over keeps the trades already made and carries the history on from just after
+the last of them to a few minutes ago. A run that fails, as when the database
+connection drops, is tried again every minute. What the server logs about it:
+
+- `[seed] N sample trades in Soda Pop's shares (practice market), in S seconds`:
+  the history is in.
+- `[seed] another server is making the sample trades, or one stopped part way through: checking again every minute`:
+  a run is under way that this server cannot take over yet. It looks again
+  every minute.
+- `[seed] finished the sample trades in Soda Pop's shares that a stopped server began: N more, in S seconds; orders are waiting in the book`:
+  this server took over a run that had stopped, and finished it.
+- `[seed] another server took over the sample trades because this one stopped checking in for a few minutes; this one stops`:
+  on Postgres, this server's run went unheard for 3 minutes and another
+  server took it over.
+- `[seed] sample trades failed; trying again in a minute`:
+  the first failure, followed by the whole error. Each later one logs
+  `[seed] sample trades failed again (N times); trying again in a minute:`
+  and the error's message.
+- `[market] sample members trade in the practice market while someone watches it (SAMPLE_TRADERS=off stops them)`:
+  at each start, while the practice market and the sample members are on.
 
 ## Production build
 
@@ -161,8 +191,14 @@ where noted:
 - `PORT` is `8080`. `SEED_DEMO` is `true` and `DEMO_PASSWORD` is set, so the
   site shows the sample horses under a "Sample data" banner, and there is no
   administrator account of its own. Anyone given that password can sign in to
-  every sample account, the sample administrator included, and see anyone who
-  registers on the demonstration site.
+  the accounts the sign-in page lists, the sample administrator included, and
+  to `jo@sodapop.test` (a sample member whose identity has not been checked),
+  and see anyone who registers on the demonstration site. On a database
+  seeded by this version, the four sample members who trade on their own
+  (`ana@sodapop.test`, `marcus@sodapop.test`, `priya@sodapop.test` and
+  `reed@sodapop.test`) get random passwords nobody knows instead. A database
+  seeded by an earlier version, as this site's was on 10 December, keeps the
+  shared password on those four until it is reset.
 - The health check path is `/healthz`.
 - `PUBLIC_URL` and `PRACTICE_MARKET` are not set. The site has one address,
   so it reads it from each request, and the practice market runs on the
@@ -269,7 +305,9 @@ the horse's page.
 disconnect apps, under Account, Assistants and programs. A disconnected app
 loses its tokens at once. Each key made or revoked and each app connected,
 refused or disconnected is in the audit log, and so is each practice order
-placed or cancelled. Every six hours the server deletes tokens and approval
+placed or cancelled, except the sample members' own orders cancelled without
+trading, which are cleared away, with their lines in the log, once 3 days old
+(see `SAMPLE_TRADERS`). Every six hours the server deletes tokens and approval
 requests that have run out.
 
 **Update the site.** Deploy the new version. The server brings the database up
@@ -293,18 +331,18 @@ the launch checklist. In short, before a member pays for a share:
 
 ## What has and has not been tested
 
-Tested on 9 and 10 December 2026, in the sandbox this version was built in:
+Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (294 tests) against the in-memory database, on
-  10 December. The 82 API tests written before the licence helper also passed
+- The full test suite (309 tests) against the in-memory database, on
+  11 December. The 82 API tests written before the licence helper also passed
   against Postgres 16; the tests added since (licences, the news board, race
   votes, the fixes from the code review, shares in a stable, the value of a
-  share, the practice market, the sign-in for programs and the trading
-  screen's market orders, candles and figures) have run only on
-  the in-memory database so far. Every database migration up to the one for
-  shares in a stable has also run on PostgreSQL 18 on Railway (below). The two
-  since, for the practice market and for programs, have run only on the
-  embedded database.
+  share, the practice market, its sample history and its sample members, the
+  sign-in for programs and the trading screen's market orders, candles and
+  figures) have run only on the in-memory database so far. Every database
+  migration up to the one for shares in a stable has also run on PostgreSQL 18
+  on Railway (below). The two since, for the practice market and for
+  programs, have run only on the embedded database.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - A member's MCP server and its sign-in, on 10 December, with the web app in
@@ -392,19 +430,40 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
     placeholder on a horse whose offering is still open; a member buying two
     shares at the best price on offer, which traded at once; and the market,
     the trade box and the stable's pause control on a desktop and on a phone;
-  - the trading screen, on 10 December: the candle chart with its crosshair,
-    zoom and table view, the depth view and the list of markets, signed out,
-    as a member and as the horse's stable, on a desktop and on a phone; a
-    member buying at market, which traded at once, placing a limit order at
-    the best bid, which waited, and cancelling it, which moved it to the
-    finished orders; selling one share at market while the member's own bid
-    waited lower in the book, which traded with the better bid; and trying to
-    sell twenty, which the order box warned would reach the member's own bid
-    and the server refused, naming the eleven shares that could be sold; a
-    horse whose shares do not trade; the links from a horse's page and the
-    portfolio; a waiting bid that another sample member sold into, which
-    raised a notice on the screen within one refresh; Cancel all with its
-    confirm step; and the chart's span kept across a reload;
+  - the trading screen, on 10 December, before its phone layout was rebuilt:
+    the candle chart with its crosshair, zoom and table view, the depth view
+    and the list of markets, signed out, as a member and as the horse's
+    stable, on a desktop and on a phone; a member buying at market, which
+    traded at once, placing a limit order at the best bid, which waited, and
+    cancelling it, which moved it to the finished orders; selling one share
+    at market while the member's own bid waited lower in the book, which
+    traded with the better bid; and trying to sell twenty, which the order box
+    warned would reach the member's own bid and the server refused, naming the
+    eleven shares that could be sold; a horse whose shares do not trade; the
+    links from a horse's page and the portfolio; a waiting bid that another
+    sample member sold into, which raised a notice on the screen within one
+    refresh; Cancel all with its confirm step; and the chart's span kept
+    across a reload;
+  - the trading screen with its phone layout as rebuilt, on 11 December, on
+    phones 402, 360 and 320 pixels wide and on a desktop 1,280 pixels wide,
+    signed out and as a member: the bar along the top with its menu, markets,
+    help and notifications sheets; the Charts and Trade tabs; each chart type,
+    and the candles with every indicator; the order book, recent trades,
+    shares and open orders tabs; Buy, Sell and a price in the book opening
+    the order box; its limit and market orders on both sides, with its
+    warning when the book could not fill a market order; the Markets and
+    Order history pages, with both of the latter's tabs; and the screen while
+    SodaPop could not be reached, and with a market or a chart that could not
+    be loaded. All 195 states passed the automated accessibility check (axe,
+    with its WCAG 2.0, 2.1 and 2.2 A and AA rules), and no page scrolled
+    sideways at 320, 360 or 402 pixels wide or showed a script error. The
+    screen was walked through with the keyboard, and nothing the keyboard
+    reached was hidden by the bars that stay on screen, on a phone held
+    upright or on its side (874 by 402 and 844 by 390 pixels). With forced
+    colours the chosen tabs and side, the current page in the bar along the
+    bottom, and Buy and Sell kept visible marks, and out-of-date figures still
+    turned grey; with reduced motion nothing slid, glowed or glided; and with
+    wider text spacing nothing was cut off on a phone;
   - connecting an assistant, on 10 December: the account page's keys and
     connected apps, a key made and shown once with the command for Claude
     Code, and the approval page on a desktop and on a phone.
@@ -416,12 +475,15 @@ Tested on 9 and 10 December 2026, in the sandbox this version was built in:
   reserve box open, the member's portfolio and statement, each tab of the
   stable office's page and the review desk's queue), a racing horse's page
   with its chart, table view and market (signed out, as a member and as its
-  stable, on a desktop and on a phone), the trading screen (the same, with its
-  depth view, table view, list of markets, both kinds of order, the order
-  box's warnings and the finished orders), the account page's assistants and
-  programs, and the approval page passed an automated accessibility check
-  (axe, WCAG A and AA rules). A table too wide for the screen can be scrolled
-  from the keyboard.
+  stable, on a desktop and on a phone), the trading screen before its phone
+  layout was rebuilt (the same, with its depth view, table view, list of
+  markets, both kinds of order, the order box's warnings and the finished
+  orders), the account page's assistants and programs, and the approval page
+  passed an automated accessibility check (axe, WCAG A and AA rules). The
+  trading screen as rebuilt, with its sheets and the Markets and Order
+  history pages, passed it again on 11 December, with the WCAG 2.2 rules
+  added (above). A table too wide for the screen can be scrolled from the
+  keyboard.
 
 Not tested:
 

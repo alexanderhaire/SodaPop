@@ -156,11 +156,18 @@ real market:
 No money moves: a trade moves sample shares between sample accounts. On a site
 without sample data the market stays off. The sample data gives Soda Pop's
 market about 1,400 past trades: months of quiet trading, then three busy weeks
-with trades every 8 to 30 minutes from 7am to 11pm New York time. While someone
-has a market open, sample members keep trading in it, a share at a time, so its
-prices move as they watch. They slow down and then pause as the newest six-hour
-bar of shares traded nears the tallest recent one, and make no more than 1,500
-trades a day; `SAMPLE_TRADERS=off` stops them.
+with trades every 8 to 30 minutes from 7am to 11pm New York time. The first
+start makes them in the background. Until they are in, members' orders are
+refused, on the site (with a 409) and through an assistant, with "The practice
+market opens in a minute or two, once its sample trades are in."
+
+While someone has a market open, sample members keep trading in it, a share at
+a time, so its prices move as they watch. These trades slow down and then pause
+as the newest six-hour bar of shares traded nears a typical recent one. A
+visitor's order priced better than the fair price the sample members' orders
+gather around, an offer below it or a bid above it, is taken soon, 1 to 10
+shares at a time, however tall the bar is. They make no more than 1,500 trades
+a day, and `SAMPLE_TRADERS=off` stops them.
 
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
 with each horse's market named like a trading pair (Soda Pop's is
@@ -178,13 +185,16 @@ of markets), help on how the market works, and notifications of the member's
 orders that traded; a Charts tab with the price, a link to the horse's page, a
 star to watch the horse, the market's figures, the chart, and tabs for the
 order book, recent trades, the member's shares and their open orders, with Buy
-and Sell pinned at the bottom (under the chart instead on a screen 500 pixels
-tall or less, such as a phone on its side); a Trade tab with the order box and
-the best prices in the book under it; and a bar along the bottom to Markets,
-Trade, Portfolio and History. `/markets` lists every market, with search and a
-watchlist of the horses starred, and `/orders` the member's orders in every
-horse: Open orders lists every order still open, each with Cancel, and Order
-history the ones traded or cancelled among their latest 100 orders.
+and Sell pinned at the bottom; a Trade tab with the order box and the best
+prices in the book under it; and a bar along the bottom to Markets, Trade,
+Portfolio and History. The bar along the top and the Charts and Trade tabs stay
+at the top as the page scrolls. On a screen 500 pixels tall or less, such as a
+phone on its side, only the bar stays there, Buy and Sell sit under the chart,
+and the chart shrinks to fit between the bars. `/markets` lists every market,
+with search and a watchlist of the horses starred, and `/orders` the member's
+orders in every horse: Open orders lists every order still open, each with
+Cancel, and Order history the ones traded or cancelled among their latest 100
+orders.
 
 The chart draws a candle for each span with trades: 15 minutes, an hour, 4
 hours, 6 hours (where it starts), a day or a week. By default candles are
@@ -203,16 +213,17 @@ The screen refreshes itself every few seconds and says when one of the
 member's open orders trades. The order box takes its price from the book, the
 best price on the other side, when it opens and when the member changes side,
 until they type a price or pick one in the book or with Bid, Mid or Ask. It
-never changes the price by itself. If the last refresh failed, or no fresh
+never changes the price by itself. Its Buy and Sell and its Limit and Market
+choices work with the arrow keys too. If the last refresh failed, or no fresh
 answer has come for more than 10 seconds, a notice says the prices may be out
-of date, and the figures, chart, book and trades turn grey until fresh ones
-come. A market or a chart that cannot be loaded says so and why, with Try
-again, and while SodaPop cannot be reached the screen keeps asking, so the
-market comes back by itself. The chart's settings and the horses being watched
-are kept in the browser. The figures come from the web app's own API
-(`/api/markets`, `market` and `market/candles` under each horse, and
-`/api/orders` for the member's own orders), which is not versioned and may
-change.
+of date, and the figures (on a phone, the change in the bar along the top
+too), chart, book and trades turn grey until fresh ones come. A market or a
+chart that cannot be loaded says so and why, with Try again, and while SodaPop
+cannot be reached the screen keeps asking, so the market comes back by itself.
+The chart's settings and the horses being watched are kept in the browser. The
+figures come from the web app's own API (`/api/markets`, `market` and
+`market/candles` under each horse, and `/api/orders` for the member's own
+orders), which is not versioned and may change.
 
 **Members can connect an AI assistant to their own account.** Under Account,
 Assistants and programs, a member connects Claude, or any program that speaks
