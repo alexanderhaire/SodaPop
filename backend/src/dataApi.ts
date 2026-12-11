@@ -63,7 +63,9 @@ export function dataApiRoutes(ctx: AppContext): Router {
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: 900,
-      standardHeaders: "draft-8",
+      // Draft 7's headers name no partition key. Shared caches may keep these answers (they are public), and
+      // draft 8's key is a short hash of the visitor's address, which could be worked back to the address.
+      standardHeaders: "draft-7",
       legacyHeaders: false,
       skip: () => ctx.config.env === "test",
       message: { error: { code: "rate_limited", message: "Too many requests. Please slow down and try again shortly." } },

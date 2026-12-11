@@ -30,7 +30,7 @@ import {
   WATCH_MS,
   type SampleTraderState,
 } from "../src/seed/sampleTraders.ts";
-import { today } from "../src/lib/dates.ts";
+import { calendarTimeZone, isoRequired, today } from "../src/lib/dates.ts";
 import { cancelOrder, marketCandles, placeOrder } from "../src/services/market.ts";
 import { bookValuePerShare } from "../src/services/value.ts";
 import { ADMIN, createTestApp, signIn, type TestApp } from "./helpers.ts";
@@ -74,6 +74,21 @@ async function turns(count: number, state: SampleTraderState, random: () => numb
  */
 async function newSpan() {
   await test.ctx.db.query(`DELETE FROM platform_state WHERE key = $1`, [SPAN_KEY]);
+}
+
+/**
+ * Room in that span for every trade a test makes, at any time of day. Just after a span starts, with nothing
+ * traded in it yet, a first look lets only most of a typical bar trade at the usual pace, and a test is over
+ * long before the slower pace after that would let more through. The span starts as SPAN_START counts.
+ */
+const ROOMY_SPAN = 100_000;
+async function roomInSpan() {
+  const [span] = await test.ctx.db.query(
+    `SELECT (date_trunc('day', now() AT TIME ZONE $1::text)
+       + make_interval(hours => (floor(extract(hour FROM now() AT TIME ZONE $1::text) / 6) * 6)::int)) AT TIME ZONE $1::text AS start`,
+    [calendarTimeZone()],
+  );
+  await setState(test.ctx.db, SPAN_KEY, { start: isoRequired(span!.start), from: 0, typical: ROOMY_SPAN, size: ROOMY_SPAN });
 }
 
 beforeAll(async () => {
@@ -233,6 +248,7 @@ describe("sample members trading while someone watches", () => {
     const band = sampleBand((await bookValuePerShare(db, row))!);
 
     const state = newSampleTraderState();
+    await roomInSpan();
     const levels: number[] = [];
     const results = await turns(150, state, sequence(20_261_210), async () => {
       const sides = await db.query(
@@ -285,6 +301,9 @@ describe("sample members trading while someone watches", () => {
     levels.sort((a, b) => a - b);
     expect(levels[Math.floor(levels.length / 2)]).toBeGreaterThanOrEqual(12);
     expect(levels[Math.floor(levels.length / 2)]).toBeLessThanOrEqual(15);
+    // They went by the room made above: had the span been counted another way, a first look of their own would
+    // have replaced it, and the count of trades above would again turn on the time of day.
+    expect(state.span?.size).toBe(ROOMY_SPAN);
   });
 
   it("let a visitor's own waiting order trade when a sample member meets it", async () => {

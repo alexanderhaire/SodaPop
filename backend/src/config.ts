@@ -22,9 +22,10 @@ export interface Config {
   trustProxy: boolean | number;
   /**
    * The request header a proxy in front puts the visitor's own address in, lower case (CLIENT_IP_HEADER), or
-   * null to take it from the connection and X-Forwarded-For as `trustProxy` allows. The rate limits count
-   * visitors by this address. Railway's edge sends X-Real-IP and no X-Forwarded-For, so on Railway in
-   * production it is x-real-ip unless set otherwise.
+   * null to take it from the connection and X-Forwarded-For as `trustProxy` allows. The rate limits that count
+   * by address count this one. Railway's edge puts the visitor's address in X-Real-IP, and does not promise
+   * how the X-Forwarded-For it sends is laid out, so on Railway in production it is x-real-ip unless set
+   * otherwise.
    */
   clientIpHeader: string | null;
   /** Extra browser origins allowed to call the API. Normally empty: the web app is same-origin. */
@@ -87,21 +88,28 @@ function flag(value: string | undefined, fallback: boolean): boolean {
   return ["1", "true", "yes", "on"].includes(value.toLowerCase());
 }
 
+/** Words that turn CLIENT_IP_HEADER off. */
+const OFF_WORDS = ["off", "false", "no", "n", "none", "0", "disabled", "disable", "null"];
+
 /**
- * Where a visitor's address comes from (CLIENT_IP_HEADER): a header name, or "off" for the connection and
+ * Where a visitor's address comes from (CLIENT_IP_HEADER): a header name, or off for the connection and
  * X-Forwarded-For. Unset, it is x-real-ip in production on Railway, which sets RAILWAY_ENVIRONMENT_ID in every
- * deployment and whose edge puts the address it was reached from in X-Real-IP. Name only a header the proxy in
- * front always sets: one a visitor's own value could pass through would let them choose the address counted.
+ * deployment and whose edge puts the visitor's address in X-Real-IP. Name only a header the proxy in front
+ * replaces, on a site nobody can reach without passing through that proxy: a header a visitor's own value
+ * could get through would let them choose the address counted.
  */
 function clientIpHeader(source: NodeJS.ProcessEnv, env: RuntimeEnv): string | null {
-  const named = source.CLIENT_IP_HEADER?.trim().toLowerCase();
-  if (named === "off" || named === "false" || named === "none") return null;
-  if (named) {
-    if (!/^[a-z0-9-]+$/.test(named))
-      throw new Error(`CLIENT_IP_HEADER must be a header name, such as X-Real-IP, or off, got "${source.CLIENT_IP_HEADER}"`);
-    return named;
-  }
-  return env === "production" && source.RAILWAY_ENVIRONMENT_ID ? "x-real-ip" : null;
+  const given = source.CLIENT_IP_HEADER?.trim();
+  if (!given) return env === "production" && source.RAILWAY_ENVIRONMENT_ID ? "x-real-ip" : null;
+  const named = given.toLowerCase();
+  if (OFF_WORDS.includes(named)) return null;
+  // Every header that carries a visitor's address has a hyphen in its name (X-Real-IP, CF-Connecting-IP), so
+  // a name without one is a mistake, such as a word meant as "off" that the list above does not know.
+  if (!/^[a-z0-9]+(-[a-z0-9]+)+$/.test(named))
+    throw new Error(`CLIENT_IP_HEADER must be a header name, such as X-Real-IP, or off, got "${given}"`);
+  if (named === "x-forwarded-for")
+    throw new Error("CLIENT_IP_HEADER cannot be X-Forwarded-For, which holds a list: TRUST_PROXY_HOPS says how much of it to trust");
+  return named;
 }
 
 function integer(value: string | undefined, fallback: number, label: string, min: number, max: number): number {

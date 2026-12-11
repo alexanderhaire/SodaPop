@@ -76,7 +76,8 @@ in production:
 | `SERVICING_FEE_MONTHLY_CENTS` | `7500` unless you change the price | SodaPop's flat monthly fee per horse, shown in every listing's costs. |
 | `TIME_ZONE` | `America/New_York` unless most of your racing is elsewhere | The one calendar SodaPop keeps: which day "today" is for the books, payouts, race dates and owners' votes, for every stable and member. Set it before launch; changing it later moves the line between one day and the next. |
 | `PUBLIC_URL` | The site's address, such as `https://sodapop.example`, with no path | Programs that sign in to a member's account through OAuth, Claude's apps among them, are told this address as the one that signs them in, and the links in assistants' answers start with it. Unset, it is read from each request, which works behind one proxy at one address. Set it once the site answers at more than one address, such as Railway's and your own domain. |
-| `CLIENT_IP_HEADER` | Leave it unset on Railway | The header the proxy in front puts each visitor's address in, which every rate limit counts by. On Railway it is `X-Real-IP` without being set. Behind Cloudflare, `CF-Connecting-IP`. Unset elsewhere, the address comes from the connection and `X-Forwarded-For`, as `TRUST_PROXY_HOPS` allows; `off` turns the header off on Railway too. Name only a header the proxy always sets. |
+| `TRUST_PROXY_HOPS` | Leave it at `1` on Railway | How many proxies in front of the app add to `X-Forwarded-For`. The app trusts them to say that a visitor came over https, and, where `CLIENT_IP_HEADER` does not apply, for the visitor's address. See [Behind a proxy](#behind-a-proxy). |
+| `CLIENT_IP_HEADER` | Leave it unset on Railway, even behind Cloudflare | The header the proxy in front puts each visitor's address in, which the rate limits count by. On Railway it is `X-Real-IP` without being set; elsewhere, unset, the address comes from `X-Forwarded-For` as `TRUST_PROXY_HOPS` allows, or from the connection. `off` turns it off, on Railway too. Name a header only where the proxy in front replaces it and nobody can reach the app without going through that proxy. See [Behind a proxy](#behind-a-proxy). |
 | `PRACTICE_MARKET` | Leave it unset | Members can buy and sell shares with each other in a practice market only while the database holds sample data. On a site without sample data it never runs, whatever this says. `false` turns it off on a demonstration site too. |
 | `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. These trades slow down and then pause as the newest six-hour bar of shares traded nears a typical recent one: the 75th percentile of the 45 bars before it, times a factor from 0.8 to 1.4 chosen once for each span. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken soon, 1 to 10 shares at a time, however tall the bar is, if its price is no more than 10% beyond the band they trade in (from the book value less 4% and $4 to the book value plus 10% and $4); one further off, such as an offer at $1 or a bid at $500, waits untaken, and the other side of the book stays empty until it is cancelled. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
 
@@ -131,6 +132,42 @@ If the app's own role may create schemas, as on Railway, where it connects as
 `postgres`, `DROP SCHEMA public CASCADE` alone is enough, because a start
 makes the `public` schema again when no schema on the search path exists.
 
+### Behind a proxy
+
+In production the app trusts one proxy in front of it (`TRUST_PROXY_HOPS=1`,
+right for Railway) to say that a visitor came over https. The links in
+assistants' answers, and the check that a form was sent from the site itself,
+rely on that. With more proxies in front, each adding to `X-Forwarded-For` and
+none naming the visitor in a header of its own, raise it to their number.
+
+The rate limits count visitors by their own address, apart from a member's MCP
+server, which counts each key or connected app on its own and only requests
+without one by address. On Railway the app takes that address from the
+`X-Real-IP` header by itself (`CLIENT_IP_HEADER`), which Railway's
+documentation says its edge sends to identify the visitor. Railway does not
+promise how the `X-Forwarded-For` it sends is laid out, and counting by that,
+as earlier versions did, counted the machines at Railway's edge: everyone who
+came through the same one shared a count, and a few people watching a trading
+screen could use it up for all of them. Railway's staff say the edge replaces
+any `X-Real-IP` a visitor sends; [What has and has not been
+tested](#what-has-and-has-not-been-tested) says whether that was seen on the
+demonstration site. Requests that do not pass through the edge carry whatever
+`X-Real-IP` their sender chose: those from another service in the same Railway
+project, over the private network, and those through a TCP proxy. The
+demonstration site has neither.
+
+Leave `CLIENT_IP_HEADER` unset on Railway even with Cloudflare in front.
+Railway's staff say the edge fills `X-Real-IP` in from Cloudflare's
+`CF-Connecting-IP` when a request comes from Cloudflare, and anyone can send
+their own `CF-Connecting-IP` to the site's Railway address, which still
+answers. On a server of your own, name a header only where the proxy in front
+replaces it and nobody can reach the server without going through that proxy,
+such as `CF-Connecting-IP` behind a firewall that lets in only Cloudflare. The
+header must hold one bare address, with no port and no list: the server says
+once in its log when a request's header does not, and counts that request by
+the address it would have used without the header. On Railway, the server
+warns at each start when `CLIENT_IP_HEADER` names any header but `X-Real-IP`.
+
 ## Production build
 
 Without Docker:
@@ -151,20 +188,10 @@ HTTPS, so the site will not keep you signed in over plain `http://`.
 The public ones are on by default, read-only and need no settings:
 `/data/v1/...` for programs and `/mcp` for AI assistants (the README lists the
 addresses). They serve the public list only, and each has its own rate limit
-per address. In production the app trusts one proxy in front of it
-(`TRUST_PROXY_HOPS=1`) for the scheme and address a visitor used, so the
-links in answers use the public address.
-
-Every rate limit on the site counts visitors by their own address. Railway's
-edge sends it in the `X-Real-IP` header and sends no `X-Forwarded-For`, so on
-Railway the app reads that header by itself (`CLIENT_IP_HEADER`); without it,
-everyone who came through the same machine at Railway's edge would share one
-count, and a few people watching a trading screen would use it up for all of
-them. Behind another proxy, such as Cloudflare in front of Railway, set
-`CLIENT_IP_HEADER` to the header that proxy fills in (`CF-Connecting-IP` for
-Cloudflare), and keep visitors from reaching the site around it. Name only a
-header the proxy always sets: one a visitor's own value could get through
-would let them choose the address that is counted.
+per address ([Behind a proxy](#behind-a-proxy) says how a visitor's address is
+found). The data API's answers are public and may be kept by shared caches
+for up to 30 seconds, so its rate limit headers carry nothing worked out from
+the visitor's address.
 
 A member's own MCP server, at `/mcp/member`, needs no settings either. It
 answers to a key the member made on their account page, or to a token from the
@@ -233,6 +260,9 @@ where noted:
 - `PUBLIC_URL` and `PRACTICE_MARKET` are not set. The site has one address,
   so it reads it from each request, and the practice market runs on the
   sample data.
+- `CLIENT_IP_HEADER` and `TRUST_PROXY_HOPS` are not set: the app counts each
+  visitor by the address in the `X-Real-IP` header Railway's edge sends, and
+  trusts one proxy to say a visitor came over https ([Behind a proxy](#behind-a-proxy)).
 - The service deploys from `main`. Until the work was merged, it followed the
   working branch instead, so the demonstration could go up first.
 - On 11 December the version with the trading screens went live, and the
@@ -372,12 +402,12 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (311 tests, and one more that runs only on Postgres)
-  against the in-memory database, on 11 December, and the server's 186 tests,
-  that one included, against Postgres 16 the same day. Every database
-  migration up to the one for shares in a stable has also run on PostgreSQL 18
-  on Railway (below). The two since, for the practice market and for
-  programs, have run on the embedded database and on Postgres 16.
+- The full test suite (323 tests, and one more that runs only on Postgres)
+  against the in-memory database, on 11 December, and the server's tests
+  against Postgres 16 the same day, 186 of them then, that one included. The
+  12 added since, for visitors' addresses, have run on the in-memory database
+  only. Every database migration has also run on PostgreSQL 18 on Railway,
+  the last two on 11 December (below).
 - On Postgres 16, on 11 December: a server started on an emptied database
   made its tables, loaded the sample data and made its 1,414 sample trades
   (39 seconds, or 197 with about 2.7 ms added to each query), then kept
@@ -420,6 +450,26 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   (with a secure, HTTP-only cookie) and a member's portfolio all answered as
   they should, and a wrong password was turned away. The home page and the
   horses page showed no script errors.
+- The demonstration site on Railway, on 11 December, with the trading
+  screens, after its database was emptied and seeded again (above), in
+  Chromium and with curl. The trading screen on a phone 402 pixels wide,
+  beside the screenshots it was built from, with each candle span from 15
+  minutes to a week and each sheet; a limit order placed and cancelled, and a
+  market order for one share, which traded at once at $90.50; the same screen
+  on a desktop, signed out, and on a phone on its side. No page scrolled
+  sideways at 402 or 360 pixels wide or showed a script error, and the
+  automated accessibility check passed on a phone and on a desktop. The home
+  page, a horse's page, the Markets, Order history, My shares and account
+  pages as a member, the stable office as a stable and the review desk as
+  staff each opened with no script errors and no failed requests. The health
+  check, the list of markets, a market and its candles, a member's orders, the
+  public MCP server and its tools, the sign-in's descriptions, which gave the
+  site's own https address, and the member's MCP server, which turned a
+  request without a key away and named the way to sign in, all answered as
+  they should, and the four sample members who trade on their own turned the
+  demonstration password away. The logs showed no server errors after the
+  restart. These checks found that the rate limits counted visitors by the
+  machine at Railway's edge they came through ([Behind a proxy](#behind-a-proxy)).
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
@@ -531,17 +581,29 @@ Not tested:
 
 - The real site on Railway, with an administrator account and without sample
   data. The demonstration site is the only deployment so far.
-- The stable office, the review desk and the member pages on the deployed
-  site. They were clicked through only on a local copy (above).
-- The chart, the practice market, the trading screen and connecting
-  assistants on the deployed site. They have not been deployed yet.
+- Working through the stable office, the review desk and the member pages on
+  the deployed site. There they were only opened (above); they were clicked
+  through on a local copy.
+- Connecting an assistant on the deployed site. Its MCP servers and sign-in
+  descriptions answered there (above), but no assistant has signed in through
+  them.
 - Claude's own apps and Claude Code connecting to a member's account. The
   sign-in was run with a script that follows the MCP specification, not with
-  Claude, which needs a public address to reach. Try both against the
-  demonstration site once it has this version.
+  Claude, which needs a public address to reach. The demonstration site has
+  had the version with this sign-in since 11 December, so both can be tried
+  against it.
+- Whether Railway's edge replaces an `X-Real-IP` header a visitor sends, on
+  the demonstration site. Railway's staff say it does; Railway's documentation
+  does not say. Once the version that reads the header is live, send
+  `/api/markets` two requests with different made-up `X-Real-IP` values and
+  one without: the key named in each answer's `RateLimit-Policy` header
+  (`pk=`) should be the same for all three, the one worked out from the
+  sender's own address.
+- The deployed site over a whole day, including the change of trading day at
+  midnight in New York.
 - Real payments, identity checks and email. None are connected.
 - Load. The server has rate limits and should be comfortable with a pilot's
   worth of traffic, but nobody has measured it.
-- Browsers other than Chromium, and screen readers in use. The automated
-  accessibility check catches only part of what a person with a screen reader
-  would run into.
+- Browsers other than Chromium, Safari on an iPhone among them, and screen
+  readers in use. The automated accessibility check catches only part of what
+  a person with a screen reader would run into.
