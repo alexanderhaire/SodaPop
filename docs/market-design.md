@@ -483,4 +483,28 @@ For counsel, added to the questions in section 10 of the plan: whether a stable 
 own horse's shares by a published rule; whether a horse's account may buy shares back; whether a free forecast
 league with perks is outside the law on betting; and what form a part of SodaPop for the first stables should take.
 
+## 7. What a review of the sums left open
+
+The same week the practice market's rules, the money sums, the sample members and the trading screen's figures were
+reviewed for mistakes and for ways to game them. What was wrong is fixed and tested. These are the gaps that need a
+decision first, because each fix changes a rule members or stables would notice.
+
+| Gap | What can be done with it today | A fix to consider |
+|---|---|---|
+| One share traded between two accounts sets the last price | The 24-hour figures, the newest candle and the order of the markets list follow it. The charts no longer flatten, and the sample members ignore a last trade far from the book value | A limit on how far a trade may be from a price one share cannot move, such as the last auction's or the book value: beyond it the market pauses a few minutes and reopens through the auction |
+| A visitor can buy every share the sample members offer | In a test, four sweeps of their waiting offers took all 276 shares in 29 minutes. Before the fixes one order took them in 12 | The same limit, and the practice balance of section 4, so that bids are backed. The pool of section 3 replaces the sample members altogether |
+| A large bid inside the range the sample members trade in | Their offers cannot form under it, so their trading thins out while it stands and picks up again when it is cancelled | A cap on the size of one waiting order in the practice market |
+| Orders placed during a pause can be seen and cancelled before the reopening auction | An order shown and then withdrawn can steer what others expect the reopening price to be | No cancelling in the last minutes before a planned reopening, or an end time drawn at random within a minute |
+| A stable's pause for news has no end | A stable can keep its own horse's market closed | A longest pause, after which SodaPop must extend it, and a count of each stable's pauses on its record |
+| A stable can call a pause and lift it with no news posted | Members' orders wait for nothing | Lifting takes a posted note, shown with the pause |
+| A stable's own shares do not vote, but shares it sells just before opening a vote do | A stable can move shares to a friendly account and open the vote | Shares count on a vote's roll once held for a set number of days |
+| A receipt for one share rounds the fee for each share; the closing statement rounds once on the total | The two differ by up to half a cent a share: $498.40 at the most, on 99,681 shares | Choose which is the record, and show the other as an estimate |
+| Each deduction from a purse is rounded on its own | Ten lines of 10% can leave the net 5 cents under zero | Round on the total, or let the last line take the difference |
+| A stable that has sold shares in itself sells shares in a new horse | The sale money goes to the stable's principals and not to the stable's account | Whose money this is belongs in the stable's own agreement: a question for counsel |
+| Waiting orders never expire | An order forgotten for months still trades | An expiry a member chooses, with a default |
+
+Measured and left alone, because nothing is slow at today's size: the roll-up of trades into days for the value
+chart takes 88 ms at 50,000 trades and 1.1 seconds at 600,000; loading the sample data takes about 58,000 statements
+and 25 seconds, once for each database.
+
 † General knowledge that was not rechecked against a primary source for this note. Check it before relying on it.

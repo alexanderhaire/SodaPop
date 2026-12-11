@@ -416,12 +416,25 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (326 tests, and one more that runs only on Postgres)
+- The full test suite (474 tests, and one more that runs only on Postgres)
   against the in-memory database, on 11 December, and the server's tests
-  against Postgres 16 the same day, 186 of them then, that one included. The
-  15 added since, for visitors' addresses and how the rate limits count, have
-  run on the in-memory database only. Every database migration has also run on
-  PostgreSQL 18 on Railway, the last two on 11 December (below).
+  against Postgres 16 the same day: 254 of them, that one included. The 13
+  that follow the sample members over simulated hours and days always use the
+  in-memory database, whose clock they move. Every database migration has also
+  run on PostgreSQL 18 on Railway, the last two on 11 December (below).
+- A review of the arithmetic, on 11 December: the practice market's rules, the
+  money sums, the sample members and the trading screen's figures. Each
+  finding was reproduced in a test or in a browser before it was fixed, and
+  the fix checked the same way after. In Chromium, at 1440 and 390 pixels
+  wide, after the fixes: a share traded at $110.00 against others near $91 was
+  on every chart at once with nothing cut; one traded at a cent ran off the
+  bottom of the plot with an arrowhead and the words for it, and no axis went
+  below zero; the horse page's chart kept its scale through both; the pill in
+  a phone's top bar fitted a change under 0.01% beside the horse's whole name
+  (54 checks, no script errors). Amounts typed into money and number fields
+  were read as typed: "12,50" was not read as $1,250, and "1e3" was not read
+  as a number. The sample data loaded line for line as before the money fixes
+  (216 lines compared).
 - On Postgres 16, on 11 December: a server started on an emptied database
   made its tables, loaded the sample data and made its 1,414 sample trades
   (39 seconds, or 197 with about 2.7 ms added to each query), then kept
