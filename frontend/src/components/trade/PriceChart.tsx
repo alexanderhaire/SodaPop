@@ -893,6 +893,8 @@ export const CandleChart = memo(function CandleChart({
   const from = Math.max(start - 1, 0);
   let bookPath = "";
   let averagePath = "";
+  let averagePoints = 0;
+  let averageLast: { cx: number; cy: number } | null = null;
   let closePath = "";
   for (let index = from; index < end; index += 1) {
     const book = books[index];
@@ -901,12 +903,17 @@ export const CandleChart = memo(function CandleChart({
       bookPath += `H${x(index) + slot / 2}`;
     }
     const average = averages[index];
-    if (showAverage && average !== null && average !== undefined)
+    if (showAverage && average !== null && average !== undefined) {
       averagePath += `${averagePath === "" ? "M" : "L"}${x(index)},${y(average)}`;
+      averagePoints += 1;
+      averageLast = { cx: x(index), cy: y(average) };
+    }
     if (style === "line") closePath += `${closePath === "" ? "M" : "L"}${x(index)},${y(candles[index]!.closeCents)}`;
   }
   // A line needs two closes; a lone one, as in a market's first candle, is drawn as a dot.
   const loneClose = style === "line" && end - from === 1 ? candles[from] : undefined;
+  // So does the average: with exactly 20 candles it has a single point, also drawn as a dot.
+  const loneAverage = averagePoints === 1 ? averageLast : null;
 
   // The last price keeps its line and tag while the chart pans back, as long as it is within the scale.
   const lastPixel = lastPriceCents === null || n === 0 ? null : Math.round(y(lastPriceCents)) + 0.5;
@@ -1245,15 +1252,19 @@ export const CandleChart = memo(function CandleChart({
                 )}
 
                 {/* the moving average */}
-                {averagePath && (
-                  <path
-                    d={averagePath}
-                    fill="none"
-                    stroke="var(--color-ink-soft)"
-                    strokeWidth={1.5}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  />
+                {loneAverage ? (
+                  <circle cx={loneAverage.cx} cy={loneAverage.cy} r={2} fill="var(--color-ink-soft)" />
+                ) : (
+                  averagePath && (
+                    <path
+                      d={averagePath}
+                      fill="none"
+                      stroke="var(--color-ink-soft)"
+                      strokeWidth={1.5}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                  )
                 )}
               </g>
 

@@ -422,7 +422,16 @@ async function matchIncoming(db: Queryable, config: Config, row: Row, rule: Resa
       continue;
     }
     const units = Math.min(Number(order.units) - Number(order.units_filled), Number(counter.units) - Number(counter.units_filled));
-    await executeTrade(db, row, buying ? order : counter, buying ? counter : order, units, Number(counter.limit_price_cents), order.side, at);
+    await executeTrade(
+      db,
+      row,
+      buying ? order : counter,
+      buying ? counter : order,
+      units,
+      Number(counter.limit_price_cents),
+      order.side,
+      at,
+    );
     traded += units;
   }
   return traded;
@@ -457,7 +466,9 @@ export async function placeOrder(
     if (!pause) await runAuction(tx, ctx.config, row, rule, at);
     const type = input.type ?? "limit";
     if (type === "market" && pause) {
-      throw conflict("Trading in this horse is paused, so a market order cannot trade now. A limit order waits, and trades when trading reopens.");
+      throw conflict(
+        "Trading in this horse is paused, so a market order cannot trade now. A limit order waits, and trades when trading reopens.",
+      );
     }
 
     const insider = await insiderKindOf(tx, row, user.id);
@@ -523,7 +534,8 @@ export async function placeOrder(
       }
       limitPriceCents = marketOrderLimit(input.side, Number(best.limit_price_cents));
     } else {
-      if (input.limitPriceCents === undefined) throw new HttpError(400, "bad_request", "Enter a price.", { limitPriceCents: "Enter a price" });
+      if (input.limitPriceCents === undefined)
+        throw new HttpError(400, "bad_request", "Enter a price.", { limitPriceCents: "Enter a price" });
       limitPriceCents = input.limitPriceCents;
     }
 
@@ -564,7 +576,13 @@ export async function placeOrder(
 
     // A buyer who works with the horse says so, as at a reservation, and is then counted as an insider.
     if (input.side === "buy" && input.insiderRole && (await declareInsider(tx, row.id, user.id, input.insiderRole))) {
-      await audit(tx, { actorUserId: user.id, action: "insider.declare", entity: "offering", entityId: row.id, detail: { role: input.insiderRole } });
+      await audit(tx, {
+        actorUserId: user.id,
+        action: "insider.declare",
+        entity: "offering",
+        entityId: row.id,
+        detail: { role: input.insiderRole },
+      });
     }
 
     const id = newId();
@@ -615,7 +633,13 @@ export async function cancelOrder(ctx: AppContext, user: AuthUser, orderId: stri
     const order = await one(tx, `SELECT status FROM market_orders WHERE id = $1`, [orderId]);
     if (order?.status !== "open") throw conflict("This order is no longer waiting: it has traded or was cancelled.");
     await closeOrder(tx, orderId, "Cancelled by you.");
-    await audit(tx, { actorUserId: user.id, action: "market.cancel", entity: "offering", entityId: found.offering_id, detail: { orderId } });
+    await audit(tx, {
+      actorUserId: user.id,
+      action: "market.cancel",
+      entity: "offering",
+      entityId: found.offering_id,
+      detail: { orderId },
+    });
     const saved = await one(tx, `${ORDER_SELECT} WHERE mo.id = $1`, [orderId]);
     return toOrderDto(saved!);
   });
@@ -657,15 +681,21 @@ export async function reopenDueMarkets(ctx: AppContext): Promise<void> {
 
 /** When a partnership ends, its waiting orders go with it. */
 export async function cancelOpenOrders(db: Queryable, offeringId: string, reason: string): Promise<void> {
-  await db.query(`UPDATE market_orders SET status = 'cancelled', closed_at = now(), cancel_reason = $2 WHERE offering_id = $1 AND status = 'open'`, [
-    offeringId,
-    reason,
-  ]);
+  await db.query(
+    `UPDATE market_orders SET status = 'cancelled', closed_at = now(), cancel_reason = $2 WHERE offering_id = $1 AND status = 'open'`,
+    [offeringId, reason],
+  );
 }
 
 // --- pauses a person starts ----------------------------------------------------------------------
 
-export async function pauseMarket(ctx: AppContext, user: AuthUser, offeringId: string, kind: "news" | "sodapop", note: string): Promise<MarketPauseDto> {
+export async function pauseMarket(
+  ctx: AppContext,
+  user: AuthUser,
+  offeringId: string,
+  kind: "news" | "sodapop",
+  note: string,
+): Promise<MarketPauseDto> {
   return ctx.db.tx(async (tx) => {
     const row = await lockOffering(tx, offeringId);
     if (kind === "news" ? ownerOf(row) !== user.id && user.role !== "admin" : user.role !== "admin") throw notFound("That horse");
@@ -760,15 +790,16 @@ function toTradeDto(row: Row): MarketTradeDto {
   };
 }
 
-/** Each calendar day's trades in one line, for the chart. */
+/** Each calendar day's trades in one line, for the chart: the latest MAX_CANDLES days with trades. */
 async function tradeDays(db: Queryable, offeringId: string): Promise<MarketDayDto[]> {
   const rows = await db.query(
-    `SELECT to_char((traded_at AT TIME ZONE $2)::date, 'YYYY-MM-DD') AS day,
+    `${latestSpans(CANDLE_BUCKETS["1d"])}
+     SELECT to_char((traded_at AT TIME ZONE $2)::date, 'YYYY-MM-DD') AS day,
             (ARRAY_AGG(price_cents ORDER BY traded_at DESC, seq DESC))[1] AS last_cents,
             MIN(price_cents) AS low_cents, MAX(price_cents) AS high_cents, SUM(units) AS units, COUNT(*) AS trades
-       FROM market_trades WHERE offering_id = $1
+       FROM market_trades WHERE offering_id = $1 AND traded_at >= (SELECT start FROM since)
       GROUP BY 1 ORDER BY 1`,
-    [offeringId, calendarTimeZone()],
+    [offeringId, calendarTimeZone(), MAX_CANDLES],
   );
   return rows.map((day) => ({
     date: day.day,
@@ -847,20 +878,35 @@ const CANDLE_BUCKETS: Record<CandleInterval, string> = {
 /** The most candles one answer holds: the latest ones. */
 export const MAX_CANDLES = 300;
 
+/**
+ * Where the latest $3 spans with trades begin, as a CTE named since (null
+ * with no trades), for spans given as SQL over traded_at (CANDLE_BUCKETS).
+ * It steps back from the latest trade one span at a time along the trades'
+ * index, so the trades before them are never read: the chart shows no more.
+ */
+const latestSpans = (bucket: string) => /* sql */ `
+  WITH RECURSIVE back (start, n) AS (
+      (SELECT ${bucket}, 1 FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC LIMIT 1)
+    UNION ALL
+      SELECT (SELECT ${bucket} FROM market_trades WHERE offering_id = $1 AND traded_at < back.start ORDER BY traded_at DESC LIMIT 1), back.n + 1
+        FROM back WHERE back.start IS NOT NULL AND back.n < $3::int),
+  since AS (SELECT MIN(start) AS start FROM back)`;
+
 /** The trades in each span of time, oldest first, for the price chart. A span with no trade has no candle. */
 export async function marketCandles(db: Queryable, offeringId: string, interval: CandleInterval): Promise<MarketCandleDto[]> {
   const rows = await db.query(
-    `SELECT span_start AS start,
+    `${latestSpans(CANDLE_BUCKETS[interval])}
+     SELECT span_start AS start,
             (ARRAY_AGG(price_cents ORDER BY traded_at, seq))[1] AS open_cents,
             MAX(price_cents) AS high_cents,
             MIN(price_cents) AS low_cents,
             (ARRAY_AGG(price_cents ORDER BY traded_at DESC, seq DESC))[1] AS close_cents,
             SUM(units) AS units, SUM(units * price_cents) AS value_cents, COUNT(*) AS trades
        FROM (SELECT ${CANDLE_BUCKETS[interval]} AS span_start, price_cents, units, traded_at, seq
-               FROM market_trades WHERE offering_id = $1) spans
+               FROM market_trades WHERE offering_id = $1 AND traded_at >= (SELECT start FROM since)) spans
       GROUP BY span_start
       ORDER BY span_start DESC
-      LIMIT $3`,
+      LIMIT $3::int`,
     [offeringId, calendarTimeZone(), MAX_CANDLES],
   );
   return rows.reverse().map((candle) => ({
@@ -993,7 +1039,9 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
       buyBlocked:
         insiderBlocked ??
         buyProblem ??
-        (roomToBuy === 0 ? `One member may hold up to ${limit.maxUnits} shares in this horse, and your shares and bids come to that.` : null),
+        (roomToBuy === 0
+          ? `One member may hold up to ${limit.maxUnits} shares in this horse, and your shares and bids come to that.`
+          : null),
       sellBlocked:
         insiderBlocked ??
         (units.owned === 0

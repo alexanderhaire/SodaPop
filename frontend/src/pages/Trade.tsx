@@ -58,10 +58,14 @@ import {
   ChangePercent,
   dayChange,
   direction,
+  FADE,
+  FADED,
   marketTicker,
   POLL_MS,
   rememberLastMarket,
+  REQUEST_TIMEOUT_MS,
   useRemembered,
+  useShortScreen,
   useTerminalPage,
   useWatchlist,
   useWideScreen,
@@ -84,9 +88,6 @@ import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ti
 import { Button, cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
 import { api, ApiError, errorMessage } from "../lib/api.ts";
 import { count, plural, usd2 } from "../lib/format.ts";
-
-/** How long a request for the market may take before it is given up, so one that hangs cannot stop the polls. */
-const REQUEST_TIMEOUT_MS = 10_000;
 
 /** How long the market on screen may go without a fresh answer before the screen says it may be out of date. */
 const STALE_MS = 10_000;
@@ -138,7 +139,11 @@ function useFillNotes(orders: readonly MarketOrderDto[] | undefined, horse: stri
     const gone = new Map([...before].filter(([id, order]) => order.open && !now.has(id)).map(([id, order]) => [id, order.unitsFilled]));
     if (gone.size > 0) {
       queryClient
-        .fetchQuery({ queryKey: MY_ORDERS_KEY, queryFn: () => api.get<MarketOrderDto[]>("/orders?which=all"), staleTime: 0 })
+        .fetchQuery({
+          queryKey: MY_ORDERS_KEY,
+          queryFn: ({ signal }) => api.get<MarketOrderDto[]>("/orders?which=all", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
+          staleTime: 0,
+        })
         .then((all) => note(all, (id) => gone.get(id)))
         .catch(() => {});
     }
@@ -225,13 +230,6 @@ function useStale(queryKey: QueryKey): boolean {
   }, [queryClient, queryKey]);
   return stale;
 }
-
-/**
- * Figures that may be out of date, and a chart still loading a new span, are greyed out. They lose their colour but
- * not their contrast, so every word stays as easy to read (fading them back would take the faintest below 4.5:1).
- */
-const FADE = "transition-[filter] duration-300 motion-reduce:transition-none";
-const FADED = "grayscale";
 
 /** Says so while the market on screen may be out of date. The status area stays on the page, so the words are read out as they appear. */
 function StaleNotice({ stale, className }: { stale: boolean; className?: string }) {
@@ -486,6 +484,11 @@ function MarketPicker({
           <span className="sr-only">. Markets</span>
         </span>
       </button>
+      {open && (
+        // Over the page while the list is open: a click outside closes the list without acting on what it falls on, and
+        // no control is left half under the list.
+        <div className="fixed inset-0 z-30" aria-hidden onMouseDown={() => setOpen(false)} />
+      )}
       {open && (
         <div
           id={`${baseId}-list`}
@@ -890,24 +893,27 @@ const PINNED_BOTTOM = `calc(${NAV_TOP} + 0.75rem)`;
 
 /**
  * Keeps a control that takes keyboard focus clear of what stays on screen over the page: the page scrolls it out
- * from under the header at the top, and from under Buy and Sell and the floating bar at the bottom.
+ * from under the top bar and, when they stay on screen too (`tabsStay`), the tabs under it; and from under Buy and
+ * Sell and the floating bar at the bottom (`bottom`, a CSS length).
  */
-function useScrollPadding(header: RefObject<HTMLElement | null>, bottom: string) {
+function useScrollPadding(topBar: RefObject<HTMLElement | null>, tabs: RefObject<HTMLElement | null>, tabsStay: boolean, bottom: string) {
   useEffect(() => {
     const root = document.documentElement;
-    const element = header.current;
-    if (!element) return;
+    const bar = topBar.current;
+    const under = tabs.current;
+    if (!bar || !under) return;
     const measure = () => {
-      root.style.scrollPaddingTop = `${element.offsetHeight + 8}px`;
+      root.style.scrollPaddingTop = `${bar.offsetHeight + (tabsStay ? under.offsetHeight : 0) + 8}px`;
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    observer.observe(bar);
+    observer.observe(under);
     return () => {
       observer.disconnect();
       root.style.scrollPaddingTop = "";
     };
-  }, [header]);
+  }, [topBar, tabs, tabsStay]);
   useEffect(() => {
     const root = document.documentElement;
     root.style.scrollPaddingBottom = bottom;
@@ -963,8 +969,13 @@ function PhoneScreen({
   const [lower, setLower] = useRemembered<LowerTab>("lower", LOWER_TABS, "book");
   const horse = offering.horse.name;
   const openOrders = market.viewer.orders.filter((order) => order.status === "open").length;
-  const header = useRef<HTMLDivElement>(null);
-  useScrollPadding(header, tab === "charts" ? `calc(${PINNED_BOTTOM} + 3rem)` : `calc(${NAV_TOP} + 0.5rem)`);
+  // On a short screen, such as a phone on its side, only the top bar stays on screen at the top, and Buy and Sell sit
+  // under the chart, which is no taller than the room between the bars, instead of over the page.
+  const short = useShortScreen();
+  const pinned = tab === "charts" && !short;
+  const topBar = useRef<HTMLDivElement>(null);
+  const tabsBar = useRef<HTMLDivElement>(null);
+  useScrollPadding(topBar, tabsBar, !short, pinned ? `calc(${PINNED_BOTTOM} + 3rem)` : `calc(${NAV_TOP} + 0.5rem)`);
 
   // The handlers given to the book stay the same from one poll to the next, so the book need not draw again for them.
   // They read the market as it is when they run.
@@ -1008,13 +1019,35 @@ function PhoneScreen({
     [choosePrice],
   );
 
+  const buySell = (
+    <>
+      <button
+        type="button"
+        onClick={() => pickSide("buy")}
+        className="press h-9 flex-1 cursor-pointer rounded-md bg-term-buy text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
+      >
+        Buy
+      </button>
+      <button
+        type="button"
+        onClick={() => pickSide("sell")}
+        className="press h-9 flex-1 cursor-pointer rounded-md bg-term-sell-text text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
+      >
+        Sell
+      </button>
+    </>
+  );
+
   return (
     <>
-      <div ref={header} className="sticky top-0 z-30 bg-term-bg">
+      <div ref={topBar} className="sticky top-0 z-30 bg-term-bg">
         <PhoneTopBar
-          market={{ slug: offering.horse.slug, horseName: horse, stableName: offering.stable.name, stats: market.stats }}
+          market={{ slug: offering.horse.slug, horseName: horse, stableName: offering.stable.name, stats: market.stats, stale }}
           horseLink={horseLink}
         />
+      </div>
+      {/* Stays on screen under the top bar, except on a short screen. */}
+      <div ref={tabsBar} className={cx("z-30 bg-term-bg", short ? "relative" : "sticky top-15")}>
         <UnderlineTabs
           fill
           label="Charts or trade"
@@ -1035,8 +1068,8 @@ function PhoneScreen({
 
       <main
         id="trade-main"
-        className={cx("w-full flex-1", tab === "trade" && NAV_CLEARANCE)}
-        style={tab === "charts" ? { paddingBottom: `calc(${PINNED_BOTTOM} + 2.25rem + 1.5rem)` } : undefined}
+        className={cx("w-full flex-1", !pinned && NAV_CLEARANCE)}
+        style={pinned ? { paddingBottom: `calc(${PINNED_BOTTOM} + 2.25rem + 1.5rem)` } : undefined}
       >
         <h1 className="sr-only">
           {horse}: shares, priced in US dollars ({marketTicker(offering.horse.slug)})
@@ -1059,10 +1092,13 @@ function PhoneScreen({
                   FADE,
                   chartFaded(settings, chart, stale) && FADED,
                 )}
+                // On a short screen the chart fits between the top bar and the floating bar, with room to spare.
+                style={short ? { height: `min(22.125rem, max(10rem, calc(100dvh - 3.75rem - ${NAV_TOP} - 1rem)))` } : undefined}
                 aria-busy={chart.loading || undefined}
               >
                 <ChartArea settings={settings} offering={offering} market={market} chart={chart} />
               </div>
+              {short && <div className="flex gap-4 px-5 pt-3 pb-1">{buySell}</div>}
 
               <div>
                 <UnderlineTabs
@@ -1116,31 +1152,14 @@ function PhoneScreen({
           </div>
         </div>
 
-        {tab === "charts" && (
+        {pinned && (
           // Solid, 36px tall with a light rim, 16px apart and 20px from the sides, 12px over the floating bar.
           <div className="fixed inset-x-5 z-30 flex gap-4" style={{ bottom: PINNED_BOTTOM }}>
-            <button
-              type="button"
-              onClick={() => pickSide("buy")}
-              className="press h-9 flex-1 cursor-pointer rounded-md bg-term-buy text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
-            >
-              Buy
-            </button>
-            <button
-              type="button"
-              onClick={() => pickSide("sell")}
-              className="press h-9 flex-1 cursor-pointer rounded-md bg-term-sell-text text-sm font-semibold text-term-bg inset-ring inset-ring-ink/25 hover:brightness-110"
-            >
-              Sell
-            </button>
+            {buySell}
           </div>
         )}
 
-        <FillNoteList
-          fills={fills}
-          className="inset-x-3"
-          style={{ bottom: tab === "charts" ? `calc(${PINNED_BOTTOM} + 3.25rem)` : PINNED_BOTTOM }}
-        />
+        <FillNoteList fills={fills} className="inset-x-3" style={{ bottom: pinned ? `calc(${PINNED_BOTTOM} + 3.25rem)` : PINNED_BOTTOM }} />
       </main>
 
       <BottomNav active="trade" />
@@ -1201,10 +1220,16 @@ export function Trade() {
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });
-  const candlesError = useKeptError(candlesQuery.error, candlesQuery.data !== undefined, `${slug}?${inviteQuery}&${interval}`);
+  // The last span's candles stand in only while the new span's first answer is on its way. Once the new span fails,
+  // its error stays on screen through the retries until candles come, rather than the last span greying back in.
+  const candlesError = useKeptError(
+    candlesQuery.error,
+    candlesQuery.data !== undefined && !candlesQuery.isPlaceholderData,
+    `${slug}?${inviteQuery}&${interval}`,
+  );
   const chart: ChartData = {
-    candles: candlesQuery.data,
-    loading: candlesQuery.isPlaceholderData,
+    candles: candlesError && candlesQuery.isPlaceholderData ? undefined : candlesQuery.data,
+    loading: candlesQuery.isPlaceholderData && !candlesError,
     error: candlesError,
     retry: candlesQuery.refetch,
   };

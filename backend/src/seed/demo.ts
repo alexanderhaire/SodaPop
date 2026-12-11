@@ -8,6 +8,7 @@
  * rehearsal of the whole life of a listing.
  */
 
+import { randomBytes } from "node:crypto";
 import {
   costProfileFromTier,
   findJurisdictionPreset,
@@ -112,6 +113,10 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   // --- people ------------------------------------------------------------------
   const person = (email: string, fullName: string, extra: Partial<Parameters<typeof createUser>[1]> = {}) =>
     createUser(db, { email, password, fullName, kycStatus: "verified", country: "US", ...extra });
+  // The members who trade in the practice market on their own (sampleTraders.ts) are never signed in as: each gets a
+  // password nobody knows, so a visitor cannot place orders for them that they would then move.
+  const sampleTrader = (email: string, fullName: string, extra: Partial<Parameters<typeof createUser>[1]> = {}) =>
+    person(email, fullName, { ...extra, password: randomBytes(24).toString("base64url") });
 
   let admin: AuthUser;
   const existingAdmin = await one(db, "SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1");
@@ -123,12 +128,12 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   const dana = await person(DEMO_ACCOUNTS.stable, "Dana Whitlock", { region: "KY" });
   const luis = await person(DEMO_ACCOUNTS.secondStable, "Luis Ortega", { region: "NY" });
   const sam = await person(DEMO_ACCOUNTS.member, "Sam Rivera", { region: "OH", accreditationStatus: "self_certified" });
-  const ana = await person("ana@sodapop.test", "Ana Kowalczyk", { region: "IL", accreditationStatus: "verified" });
-  const marcus = await person("marcus@sodapop.test", "Marcus Bell", { region: "TN", accreditationStatus: "self_certified" });
-  const priya = await person("priya@sodapop.test", "Priya Nair", { region: "NJ" });
+  const ana = await sampleTrader("ana@sodapop.test", "Ana Kowalczyk", { region: "IL", accreditationStatus: "verified" });
+  const marcus = await sampleTrader("marcus@sodapop.test", "Marcus Bell", { region: "TN", accreditationStatus: "self_certified" });
+  const priya = await sampleTrader("priya@sodapop.test", "Priya Nair", { region: "NJ" });
   await person("jo@sodapop.test", "Jo Lindqvist", { region: "MN", kycStatus: "not_started" });
   // Soda Pop's trainer, who owns a few shares in him and said so when he reserved.
-  const reed = await person("reed@sodapop.test", "Reed Holloway", { region: "KY" });
+  const reed = await sampleTrader("reed@sodapop.test", "Reed Holloway", { region: "KY" });
 
   // --- stables -----------------------------------------------------------------
   const cherryFizzSilks: Silks = {
@@ -164,8 +169,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   const rootBeer = await createStable(ctx, luis, {
     name: "Root Beer Stables",
     location: "Elmont, New York",
-    about:
-      "New York-breds bought at the yearling sales and raced on the NYRA circuit. (Sample stable for demonstration.)",
+    about: "New York-breds bought at the yearling sales and raced on the NYRA circuit. (Sample stable for demonstration.)",
     licenseInfo: "Sample: licensed owner, New York",
     silks: rootBeerSilks,
   });
@@ -232,7 +236,9 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     }
   };
 
-  const race = (input: Partial<RaceResultInput> & Pick<RaceResultInput, "raceDate" | "track" | "purseCents" | "fieldSize" | "finishPosition">): RaceResultInput => ({
+  const race = (
+    input: Partial<RaceResultInput> & Pick<RaceResultInput, "raceDate" | "track" | "purseCents" | "fieldSize" | "finishPosition">,
+  ): RaceResultInput => ({
     raceName: null,
     raceClass: "allowance",
     surface: "dirt",
@@ -341,8 +347,20 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await closeOffering(ctx, dana, sodaPop.id, { asOf: new Date(`${dateAt(5, 1)}T14:00:00Z`) });
 
   await monthlyBills(dana, sodaPop.id, 5, [
-    { category: "professional_fees", day: 3, amount: 1_850, memo: "Co-ownership agreement and entity filing", payee: "Bluegrass Equine Law (sample)" },
-    { category: "veterinary", day: 4, amount: 600, memo: "Pre-offering veterinary examination and X-rays", payee: "Dr. P. Amara, DVM (sample)" },
+    {
+      category: "professional_fees",
+      day: 3,
+      amount: 1_850,
+      memo: "Co-ownership agreement and entity filing",
+      payee: "Bluegrass Equine Law (sample)",
+    },
+    {
+      category: "veterinary",
+      day: 4,
+      amount: 600,
+      memo: "Pre-offering veterinary examination and X-rays",
+      payee: "Dr. P. Amara, DVM (sample)",
+    },
   ]);
   for (const monthsBack of [5, 4, 3, 2, 1]) {
     const resting = monthsBack === 2;
@@ -350,7 +368,13 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
       { category: "insurance", day: 1, amount: 200, memo: "Mortality insurance, monthly instalment", payee: "Paddock Mutual (sample)" },
       { category: "platform_fee", day: 1, amount: 75, memo: "SodaPop servicing fee", payee: "SodaPop" },
       { category: "farrier", day: 12, amount: 150, memo: "Shoeing", payee: "T. Brandt, farrier (sample)" },
-      { category: "veterinary", day: 20, amount: resting ? 240 : 410, memo: resting ? "Routine care at the farm" : "Routine care, joint maintenance", payee: "Dr. P. Amara, DVM (sample)" },
+      {
+        category: "veterinary",
+        day: 20,
+        amount: resting ? 240 : 410,
+        memo: resting ? "Routine care at the farm" : "Routine care, joint maintenance",
+        payee: "Dr. P. Amara, DVM (sample)",
+      },
       ...(resting
         ? ([
             { category: "training", day: 28, amount: 1_000, memo: "Training, 10 days at $100", payee: "Reed Holloway Racing (sample)" },
@@ -389,7 +413,8 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await submitStableFund(ctx, dana, cherryFizzShares.id);
   await reviewStableFund(ctx, admin, cherryFizzShares.id, {
     decision: "approve",
-    notes: "Private offering to accredited members the stable already knows. Counsel's structure: the stable manages and is the largest owner of each horse.",
+    notes:
+      "Private offering to accredited members the stable already knows. Counsel's structure: the stable manages and is the largest owner of each horse.",
     securitiesPath: "reg_d_506b",
   });
   const fundInvite = await one(db, "SELECT invite_code FROM stable_funds WHERE id = $1", [cherryFizzShares.id]);
@@ -417,10 +442,64 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     new Date(`${dateAt(5, 20)}T15:00:00Z`),
   ]);
 
-  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(5, 25), track: "Ellis Park", raceClass: "allowance_optional_claiming", purseCents: dollars(52_000), fieldSize: 9, finishPosition: 3, jockeyName: "C. Marlow (sample)" }));
-  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(4, 22), track: "Ellis Park", raceClass: "allowance", purseCents: dollars(55_000), fieldSize: 8, finishPosition: 6, jockeyName: "C. Marlow (sample)", notes: "Broke slowly and was wide throughout." }));
-  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(3, 19), track: "Churchill Downs", raceClass: "allowance_optional_claiming", purseCents: dollars(48_000), fieldSize: 8, finishPosition: 1, jockeyName: "C. Marlow (sample)", notes: "Sat second, took over at the eighth pole, won by a length and a quarter." }));
-  await recordRace(ctx, dana, sodaPop.id, race({ raceDate: dateAt(1, 14), track: "Churchill Downs", raceClass: "allowance", purseCents: dollars(60_000), fieldSize: 10, finishPosition: 5, jockeyName: "C. Marlow (sample)" }));
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(5, 25),
+      track: "Ellis Park",
+      raceClass: "allowance_optional_claiming",
+      purseCents: dollars(52_000),
+      fieldSize: 9,
+      finishPosition: 3,
+      jockeyName: "C. Marlow (sample)",
+    }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(4, 22),
+      track: "Ellis Park",
+      raceClass: "allowance",
+      purseCents: dollars(55_000),
+      fieldSize: 8,
+      finishPosition: 6,
+      jockeyName: "C. Marlow (sample)",
+      notes: "Broke slowly and was wide throughout.",
+    }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(3, 19),
+      track: "Churchill Downs",
+      raceClass: "allowance_optional_claiming",
+      purseCents: dollars(48_000),
+      fieldSize: 8,
+      finishPosition: 1,
+      jockeyName: "C. Marlow (sample)",
+      notes: "Sat second, took over at the eighth pole, won by a length and a quarter.",
+    }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(1, 14),
+      track: "Churchill Downs",
+      raceClass: "allowance",
+      purseCents: dollars(60_000),
+      fieldSize: 10,
+      finishPosition: 5,
+      jockeyName: "C. Marlow (sample)",
+    }),
+  );
   const sodaPopDistribution = await declareDistribution(ctx, dana, sodaPop.id, {
     declaredOn: dateAt(2, 5),
     totalCents: dollars(6_000),
@@ -447,12 +526,55 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   // Every month's fee is on the books except this month's, which is not over yet.
   for (const { month } of feeMonths.slice(0, -1)) await chargeStableFee(ctx, dana, cherryFizzShares.id, month);
 
-  await update(dana, sodaPop.id, dateAt(5, 2), "general", "Welcome to the Soda Pop partnership", "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.");
-  await update(dana, sodaPop.id, dateAt(5, 26), "race_result", "Third at Ellis Park", "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.");
-  await update(dana, sodaPop.id, dateAt(3, 20), "race_result", "Winner at Churchill Downs!", "Everything went right. He broke sharply, sat second and wore down the leader inside the final furlong. After the jockey, the trainer, the barn and my management fee, most of the purse reached the operating account. I am proposing a distribution once the reserve is back to twelve months.");
-  await update(dana, sodaPop.id, dateAt(2, 9), "health", "Three weeks at the farm", "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.");
-  await update(dana, sodaPop.id, dateAt(2, 12), "owners_note", "Visiting him at the farm", "Stonewall Farm is happy to have owners visit on Saturday mornings while he is turned out. Reply to this note and I will set it up.", "owners");
-  await update(dana, sodaPop.id, dateAt(1, 15), "race_result", "Fifth at Churchill Downs", "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.");
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(5, 2),
+    "general",
+    "Welcome to the Soda Pop partnership",
+    "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(5, 26),
+    "race_result",
+    "Third at Ellis Park",
+    "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(3, 20),
+    "race_result",
+    "Winner at Churchill Downs!",
+    "Everything went right. He broke sharply, sat second and wore down the leader inside the final furlong. After the jockey, the trainer, the barn and my management fee, most of the purse reached the operating account. I am proposing a distribution once the reserve is back to twelve months.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(2, 9),
+    "health",
+    "Three weeks at the farm",
+    "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(2, 12),
+    "owners_note",
+    "Visiting him at the farm",
+    "Stonewall Farm is happy to have owners visit on Saturday mornings while he is turned out. Reply to this note and I will set it up.",
+    "owners",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(1, 15),
+    "race_result",
+    "Fifth at Churchill Downs",
+    "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.",
+  );
 
   // Owners chose his last race, and passed over the trainer's pick to do it. He ran fifth.
   const optionIds = async (voteId: string) =>
@@ -633,15 +755,58 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
       { category: "platform_fee", day: 1, amount: 75, memo: "SodaPop servicing fee", payee: "SodaPop" },
       { category: "farrier", day: 11, amount: 140, memo: "Shoeing", payee: "T. Brandt, farrier (sample)" },
       { category: "veterinary", day: 19, amount: 330, memo: "Routine care", payee: "Dr. P. Amara, DVM (sample)" },
-      { category: "training", day: 28, amount: monthsBack === 6 ? 1_400 : 2_130, memo: monthsBack === 6 ? "Training to the day she was claimed, day rate $70" : "Training, day rate $70", payee: "Reed Holloway Racing (sample)" },
+      {
+        category: "training",
+        day: 28,
+        amount: monthsBack === 6 ? 1_400 : 2_130,
+        memo: monthsBack === 6 ? "Training to the day she was claimed, day rate $70" : "Training, day rate $70",
+        payee: "Reed Holloway Racing (sample)",
+      },
       { category: "supplies", day: 25, amount: 90, memo: "Supplements", payee: "Reed Holloway Racing (sample)" },
     ]);
   }
   const claiming = { raceClass: "claiming" as const, surface: "synthetic" as const, distance: "1 mile" };
-  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(9, 14), track: "Turfway Park", purseCents: dollars(22_000), fieldSize: 10, finishPosition: 5 }));
-  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(8, 18), track: "Turfway Park", purseCents: dollars(21_000), fieldSize: 9, finishPosition: 2 }));
-  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(7, 23), track: "Churchill Downs", surface: "dirt", purseCents: dollars(24_000), fieldSize: 11, finishPosition: 7 }));
-  await recordRace(ctx, dana, creamSoda.id, race({ ...claiming, raceDate: dateAt(6, 20), track: "Churchill Downs", surface: "dirt", purseCents: dollars(24_000), fieldSize: 9, finishPosition: 4, notes: "Claimed out of the race for $16,000." }));
+  await recordRace(
+    ctx,
+    dana,
+    creamSoda.id,
+    race({ ...claiming, raceDate: dateAt(9, 14), track: "Turfway Park", purseCents: dollars(22_000), fieldSize: 10, finishPosition: 5 }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    creamSoda.id,
+    race({ ...claiming, raceDate: dateAt(8, 18), track: "Turfway Park", purseCents: dollars(21_000), fieldSize: 9, finishPosition: 2 }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    creamSoda.id,
+    race({
+      ...claiming,
+      raceDate: dateAt(7, 23),
+      track: "Churchill Downs",
+      surface: "dirt",
+      purseCents: dollars(24_000),
+      fieldSize: 11,
+      finishPosition: 7,
+    }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    creamSoda.id,
+    race({
+      ...claiming,
+      raceDate: dateAt(6, 20),
+      track: "Churchill Downs",
+      surface: "dirt",
+      purseCents: dollars(24_000),
+      fieldSize: 9,
+      finishPosition: 4,
+      notes: "Claimed out of the race for $16,000.",
+    }),
+  );
   await addLedgerEntry(ctx, dana, creamSoda.id, {
     entryDate: dateAt(6, 20),
     category: "sale_proceeds",
@@ -679,9 +844,30 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     note: "Cream Soda was claimed for $16,000 out of her fourth start for the partnership. The claim price and the unspent reserve were paid out to owners in full and the co-ownership is closed.",
     effectiveOn: dateAt(6, 20),
   });
-  await update(dana, creamSoda.id, dateAt(8, 19), "race_result", "Second at Turfway", "She ran her race and just got run down late. Second money is on the ledger.");
-  await update(dana, creamSoda.id, dateAt(6, 21), "general", "Cream Soda has been claimed", "She was claimed for $16,000 yesterday. That is the risk of running where she belongs. The claim price is in the operating account; once the last bills are in I will pay out everything that is left and close the partnership.");
-  await update(dana, creamSoda.id, dateAt(5, 7), "financial", "Final distribution paid", "The final accounts are attached to the ledger. Owners put in more than they got back on this one, and the statement shows exactly where it went. Thank you for being part of it.");
+  await update(
+    dana,
+    creamSoda.id,
+    dateAt(8, 19),
+    "race_result",
+    "Second at Turfway",
+    "She ran her race and just got run down late. Second money is on the ledger.",
+  );
+  await update(
+    dana,
+    creamSoda.id,
+    dateAt(6, 21),
+    "general",
+    "Cream Soda has been claimed",
+    "She was claimed for $16,000 yesterday. That is the risk of running where she belongs. The claim price is in the operating account; once the last bills are in I will pay out everything that is left and close the partnership.",
+  );
+  await update(
+    dana,
+    creamSoda.id,
+    dateAt(5, 7),
+    "financial",
+    "Final distribution paid",
+    "The final accounts are attached to the ledger. Owners put in more than they got back on this one, and the statement shows exactly where it went. Thank you for being part of it.",
+  );
 
   // --- 3. Iron Comet: open, partly reserved ------------------------------------------
   const ironComet = await createListing(
@@ -733,8 +919,7 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
         closesOn: daysFromNow(45),
         saleCarryBps: 1_500,
         perks: "Saratoga and Belmont paddock access for owners, quarterly owners' breakfast at the barn.",
-        riskNotes:
-          "He is lightly raced and unproven beyond state-bred company. New York day rates are among the highest in the country.",
+        riskNotes: "He is lightly raced and unproven beyond state-bred company. New York day rates are among the highest in the country.",
       },
       racingAssumptions: {
         startsPerYear: 6,
@@ -751,7 +936,14 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
   await buy(ana, luis, ironComet.id, 29);
   await buy(marcus, luis, ironComet.id, 25, false);
   await buy(priya, luis, ironComet.id, 10, false);
-  await update(luis, ironComet.id, daysFromNow(-6), "training", "Half-mile breeze in 48 and change", "He worked in company on the training track this morning and finished well in hand. Imani is pointing him at a state-bred allowance next month.");
+  await update(
+    luis,
+    ironComet.id,
+    daysFromNow(-6),
+    "training",
+    "Half-mile breeze in 48 and change",
+    "He worked in company on the training track this morning and finished well in hand. Imani is pointing him at a state-bred allowance next month.",
+  );
 
   // --- 4. Thunder Bolt: newly listed, accredited investors only -------------------------
   const thunderBolt = await createListing(
@@ -945,7 +1137,8 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     minUnitsToClose: 150,
     maxUnitsPerMember: 30,
     closesOn: daysFromNow(60),
-    riskNotes: "New York day rates are among the highest in the country, so the stable's part of its horses' bills is large for the size of its string.",
+    riskNotes:
+      "New York day rates are among the highest in the country, so the stable's part of its horses' bills is large for the size of its string.",
   });
   await submitStableFund(ctx, luis, rootBeerShares.id);
 

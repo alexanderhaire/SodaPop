@@ -11,7 +11,7 @@ import { loadConfig, loadDotEnv } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { createDb } from "./db/index.ts";
 import { migrate } from "./db/migrate.ts";
-import { reopenDueMarkets } from "./services/market.ts";
+import { practiceMarketOn, reopenDueMarkets } from "./services/market.ts";
 import { pruneProgramAccess } from "./services/programs.ts";
 import { closeDueRaceVotes } from "./services/raceVotes.ts";
 import { seedDemo } from "./seed/demo.ts";
@@ -50,6 +50,9 @@ if (config.seedDemo) {
   const seeded = await seedDemo(ctx);
   if (seeded) console.log("[seed] loaded sample stables and horses (demo mode)");
 }
+// Whether the practice market runs here: on sample data, unless PRACTICE_MARKET turns it off.
+const practiceOn = await practiceMarketOn(db, config);
+let stopping = false;
 const app = createApp(ctx);
 // Express 5 hands a failure to listen (the port already in use, say) to this callback instead of throwing it.
 const server = app.listen(config.port, config.host, (error?: Error) => {
@@ -58,7 +61,7 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
       (error as NodeJS.ErrnoException).code === "EADDRINUSE"
         ? "another program is using that port. Stop it, or set PORT to a free port."
         : error.message;
-    console.error(`[server] Cannot listen on ${config.host}:${config.port}: ${reason}`);
+    console.error(`[server] cannot listen on ${config.host}:${config.port}: ${reason}`);
     void shutdown(null, 1);
     return;
   }
@@ -74,26 +77,37 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
 });
 
 /**
- * Make the sample trades (seedDemoMarket). A run another start holds is looked
- * at again each minute until it is done: one a server began and did not
- * finish, as when it restarted part way, is taken over once it has gone
- * unheard for a few minutes.
+ * Make the sample trades (seedDemoMarket). A run another server holds is
+ * checked again each minute until it is done: one a server began and did not
+ * finish, as when it restarted part way, is taken over (at once on the
+ * embedded database, which only one server can have open; after a few
+ * minutes unheard on a database server). A run that fails here, as when the
+ * database connection drops, is tried again each minute the same way: it
+ * carries on from where it stopped.
  */
 async function seedSampleTrades(): Promise<void> {
-  try {
-    for (let looks = 0; !(await seedDemoMarket(ctx)) && (await demoMarketUnderWay(db)) && !stopping; looks += 1) {
-      if (looks === 0) console.log("[seed] another start is making the sample trades, or stopped part way: looking again each minute");
-      await new Promise((resolve) => setTimeout(resolve, 60_000).unref());
+  let toldWaiting = false;
+  let failures = 0;
+  while (!stopping) {
+    try {
+      if ((await seedDemoMarket(ctx)) || !(await demoMarketUnderWay(db))) return;
+      if (!toldWaiting)
+        console.log("[seed] another server is making the sample trades, or one stopped part way through: checking again every minute");
+      toldWaiting = true;
+    } catch (error) {
+      failures += 1;
+      // The whole error the first time; after that, a line each time.
+      if (failures === 1) console.error("[seed] sample trades failed; trying again in a minute", error);
+      else console.error(`[seed] sample trades failed again (${failures} times); trying again in a minute: ${(error as Error).message}`);
     }
-  } catch (error) {
-    console.error("[seed] sample trades failed", error);
+    await new Promise((resolve) => setTimeout(resolve, 60_000).unref());
   }
 }
 
 // Sample members keep trading in the practice market while someone watches it, once those trades are in.
 // Their first turn comes 6 to 20 seconds from now, well after the server is listening.
 const sampleTraders = config.sampleTraders ? startSampleTraders(ctx) : null;
-if (sampleTraders) {
+if (sampleTraders && practiceOn) {
   console.log("[market] sample members trade in the practice market while someone watches it (SAMPLE_TRADERS=off stops them)");
 }
 
@@ -105,8 +119,6 @@ const sweep = async () => {
 };
 void sweep();
 setInterval(sweep, 6 * 60 * 60 * 1000).unref();
-
-let stopping = false;
 
 // Count owners' race votes as they close, so each result reaches everyone at
 // close of voting whether or not anyone has the page open. Pages also close

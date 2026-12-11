@@ -40,7 +40,17 @@ import { hashToken, isUuid } from "./lib/security.ts";
 import { answer, dollars, READ_ONLY, refusal, registerHorseTools } from "./mcp.ts";
 import { protectedResourceMetadataUrl } from "./oauth.ts";
 import { buildOfferingDetail, buildPortfolio, resolveOffering, type OfferingAccess } from "./offerings/read.ts";
-import { buildMarket, cancelOrder, currentPause, insiderKindOf, listMyOrders, placeOrder, practiceMarketOn, reopenDueMarkets } from "./services/market.ts";
+import {
+  buildMarket,
+  cancelOrder,
+  currentPause,
+  insiderKindOf,
+  listMyOrders,
+  placeOrder,
+  practiceMarketOn,
+  reopenDueMarkets,
+} from "./services/market.ts";
+import { demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY } from "./seed/demoMarket.ts";
 import { programFromToken, type ProgramCaller } from "./services/programs.ts";
 import { settleDueRaceVotes } from "./services/raceVotes.ts";
 
@@ -50,7 +60,8 @@ const PLACES = { readOnlyHint: false, destructiveHint: false, idempotentHint: fa
 const CANCELS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const NOT_VISIBLE = "There is no horse by that name that you can see on SodaPop. Use list_horses or my_shares to see horses and their slugs.";
+const NOT_VISIBLE =
+  "There is no horse by that name that you can see on SodaPop. Use list_horses or my_shares to see horses and their slugs.";
 const PRACTICE =
   "A practice market on a demonstration site: sample accounts and sample horses, no money and no real shares. A real market in shares would need a registered trading system.";
 
@@ -81,7 +92,10 @@ function plural(count: number, word: string): string {
 function insiderName(kind: InsiderKind): string {
   if (kind === "stable") return "the managing stable";
   if (kind === "sodapop_staff") return "SodaPop staff";
-  return INSIDER_LABELS[kind].replace(/^Its /, "its ").replace(/^The /, "the ").replace(/^Others /, "others ");
+  return INSIDER_LABELS[kind]
+    .replace(/^Its /, "its ")
+    .replace(/^The /, "the ")
+    .replace(/^Others /, "others ");
 }
 
 function orderLine(order: MarketOrderDto): string {
@@ -210,7 +224,10 @@ async function attempt(work: () => Promise<ReturnType<typeof answer> | ReturnTyp
 
 export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: ProgramCaller): McpServer {
   const { user } = caller;
-  const server = new McpServer({ name: "sodapop-member", title: "SodaPop (your account)", version: "1.0.0" }, { instructions: instructions(caller) });
+  const server = new McpServer(
+    { name: "sodapop-member", title: "SodaPop (your account)", version: "1.0.0" },
+    { instructions: instructions(caller) },
+  );
 
   /** A horse this member may know about: the public list, plus any they were invited to or manage. */
   const visible = async (slug: string): Promise<OfferingAccess | null> => {
@@ -303,7 +320,10 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
               (holding.bookValuePerShare ? ` Book value ${holding.bookValuePerShare} a share.` : "") +
               (holding.lastPracticeTrade ? ` Last practice trade ${holding.lastPracticeTrade}.` : ""),
           ),
-          ...reservations.map((reservation) => `Reserved, awaiting payment: ${plural(reservation.shares, "share")} in ${reservation.horse}, ${reservation.amount}.`),
+          ...reservations.map(
+            (reservation) =>
+              `Reserved, awaiting payment: ${plural(reservation.shares, "share")} in ${reservation.horse}, ${reservation.amount}.`,
+          ),
           ...portfolio.orders.map((order) => `Waiting: ${orderLine(order)}`),
           ...stableShares.map((stake) => `${stake.stable}: ${plural(stake.sharesHeld, "share")} of ${stake.sharesInStable} in the stable.`),
         ];
@@ -315,7 +335,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
     "my_orders",
     {
       title: "My orders",
-      description: "The member's practice orders, newest first: those still waiting, or with which set to all, finished ones as well. Each has an id for cancel_order.",
+      description:
+        "The member's practice orders, newest first: those still waiting, or with which set to all, finished ones as well. Each has an id for cancel_order.",
       inputSchema: {
         which: z.enum(["open", "all"]).optional().describe("open (the default): orders still waiting. all: finished ones too."),
         horse: z.string().min(1).max(120).optional().describe("Only this horse, by its slug."),
@@ -331,7 +352,11 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
           offeringId = access.row.id;
         }
         const orders = await listMyOrders(ctx.db, user.id, which ?? "open", offeringId);
-        const text = orders.length ? orders.map(orderLine).join("\n") : which === "all" ? "You have placed no orders." : "You have no orders waiting.";
+        const text = orders.length
+          ? orders.map(orderLine).join("\n")
+          : which === "all"
+            ? "You have placed no orders."
+            : "You have no orders waiting.";
         return answer({ orders: orders.map(orderView) }, text);
       }),
   );
@@ -442,7 +467,9 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
           .positive()
           .max(MAX_SHARE_PRICE_CENTS / 100)
           .optional()
-          .describe("Limit orders: US dollars a share, such as 92.50. For a buy, the most to pay; for a sell, the least to accept. Leave out for a market order."),
+          .describe(
+            "Limit orders: US dollars a share, such as 92.50. For a buy, the most to pay; for a sell, the least to accept. Leave out for a market order.",
+          ),
         works_with_horse: z
           .enum(["no", ...workRoles])
           .optional()
@@ -460,7 +487,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
         const type = order_type ?? "limit";
         let cents: number | undefined;
         if (type === "limit") {
-          if (limit_price === undefined) return refusal("A limit order needs limit_price: the most to pay a share for a buy, the least to accept for a sell.");
+          if (limit_price === undefined)
+            return refusal("A limit order needs limit_price: the most to pay a share for a buy, the least to accept for a sell.");
           cents = Math.round(limit_price * 100);
           if (Math.abs(limit_price * 100 - cents) > 1e-6) return refusal("Prices are in whole cents, such as 92.50.");
         } else if (limit_price !== undefined) {
@@ -486,6 +514,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
           ...(cents === undefined ? {} : { limitPriceCents: cents }),
           ...(side === "buy" ? { insiderRole } : {}),
         });
+        // Until the sample history is in, its trades would meet members' orders.
+        if (await demoMarketUnderWay(ctx.db)) return refusal(SAMPLE_TRADES_UNDER_WAY);
         await settleDueRaceVotes(ctx);
         const { order, unitsTraded } = await placeOrder(ctx, user, access.row.id, input, "mcp");
         const paused = order.status === "open" ? await currentPause(ctx.db, access.row.id) : null;
@@ -501,8 +531,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
             : order.status === "cancelled"
               ? (order.cancelReason ?? "Nothing traded, and the order was cancelled.")
               : paused
-              ? `Trading in ${name} is paused (${paused.note}). The order waits for the auction that reopens it.`
-              : `Nothing matched yet. The order waits in the book.`;
+                ? `Trading in ${name} is paused (${paused.note}). The order waits for the auction that reopens it.`
+                : `Nothing matched yet. The order waits in the book.`;
         return answer({ order: orderView(order), sharesTradedNow: unitsTraded, practice: PRACTICE }, `${outcome}\n${orderLine(order)}`);
       }),
   );
@@ -511,7 +541,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
     "cancel_order",
     {
       title: "Cancel an order",
-      description: "Cancel one of the member's waiting practice orders, by its id from my_orders, get_market or my_shares. Shares already traded stay traded.",
+      description:
+        "Cancel one of the member's waiting practice orders, by its id from my_orders, get_market or my_shares. Shares already traded stay traded.",
       inputSchema: { order_id: z.string().min(1).max(60).describe("The order's id.") },
       annotations: CANCELS,
     },
@@ -552,7 +583,10 @@ async function signIn(ctx: AppContext, req: Request, res: Response, origin: stri
   if (!caller) {
     res
       .status(401)
-      .set("WWW-Authenticate", `Bearer error="invalid_token", error_description="The key or token is not valid, has expired or was revoked.", ${metadata}`)
+      .set(
+        "WWW-Authenticate",
+        `Bearer error="invalid_token", error_description="The key or token is not valid, has expired or was revoked.", ${metadata}`,
+      )
       .json({ error: "invalid_token", error_description: "The key or token is not valid, has expired or was revoked." });
     return null;
   }
@@ -599,7 +633,10 @@ export function memberMcpRoutes(ctx: AppContext): Router {
 
   // Stateless: there is no stream to open and no session to end.
   router.all("/", (_req, res) => {
-    res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Use POST." }, id: null });
+    res
+      .status(405)
+      .set("Allow", "POST")
+      .json({ jsonrpc: "2.0", error: { code: -32000, message: "Use POST." }, id: null });
   });
 
   return router;

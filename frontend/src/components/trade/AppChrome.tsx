@@ -47,8 +47,11 @@ import { cx, ErrorNotice, Spinner } from "../ui.tsx";
 import {
   dayChange,
   direction,
+  FADE,
+  FADED,
   lastMarketSlug,
   marketTicker,
+  REQUEST_TIMEOUT_MS,
   useRemembered,
   useTerminalPage,
   useWatchlist,
@@ -75,7 +78,7 @@ export const NAV_CLEARANCE = "pb-[calc(max(1.3125rem,env(safe-area-inset-bottom)
 function useMarkets(enabled = true) {
   return useQuery({
     queryKey: ["markets"],
-    queryFn: () => api.get<MarketSummaryDto[]>("/markets"),
+    queryFn: ({ signal }) => api.get<MarketSummaryDto[]>("/markets", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
     enabled,
     refetchInterval: 15_000,
   });
@@ -103,8 +106,11 @@ function changeWords(stats: MarketStatsDto): string {
   return `${way} ${Math.abs(change.percent).toFixed(2)}% in 24 hours`;
 }
 
-/** The change over 24 hours as a percentage on a tinted pill: green with "+" when up, red with "−" when down. */
-function ChangePill({ stats, className }: { stats: MarketStatsDto; className?: string }) {
+/**
+ * The change over 24 hours as a percentage on a tinted pill: green with "+" when up, red with "−" when down. It greys
+ * out with the screen's other figures while they may be out of date (`stale`).
+ */
+function ChangePill({ stats, stale = false, className }: { stats: MarketStatsDto; stale?: boolean; className?: string }) {
   const change = dayChange(stats);
   const way = direction(change?.cents);
   const sign = way === "up" ? "+" : way === "down" ? "−" : "";
@@ -115,6 +121,8 @@ function ChangePill({ stats, className }: { stats: MarketStatsDto; className?: s
         way === "up" && "bg-term-buy/20 text-term-buy-text",
         way === "down" && "bg-term-sell/20 text-term-sell-text",
         way === "flat" && "bg-term-raised text-ink-soft",
+        FADE,
+        stale && FADED,
         className,
       )}
     >
@@ -465,7 +473,8 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
 export function useMyOrders(enabled: boolean) {
   return useQuery({
     queryKey: ["my-orders", "all"],
-    queryFn: () => api.get<MarketOrderDto[]>("/orders?which=all"),
+    // Each request gives up after a while, and stops when react-query no longer needs it, as the trading screen's do.
+    queryFn: ({ signal }) => api.get<MarketOrderDto[]>("/orders?which=all", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
     enabled,
     refetchInterval: 15_000,
   });
@@ -475,7 +484,7 @@ export function useMyOrders(enabled: boolean) {
 export function useMyOpenOrders(enabled: boolean) {
   return useQuery({
     queryKey: ["my-orders", "open"],
-    queryFn: () => api.get<MarketOrderDto[]>("/orders"),
+    queryFn: ({ signal }) => api.get<MarketOrderDto[]>("/orders", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
     enabled,
     refetchInterval: 15_000,
   });
@@ -720,7 +729,8 @@ export function PhoneTopBar({
   title,
   horseLink,
 }: {
-  market?: { slug: string; horseName: string; stableName: string; stats: MarketStatsDto } | null;
+  /** The market on screen; `stale` while its figures may be out of date, which greys its change out. */
+  market?: { slug: string; horseName: string; stableName: string; stats: MarketStatsDto; stale?: boolean } | null;
   /** Shown in the middle when there is no market. Visual only: the page has the same words in its h1. */
   title?: string;
   /** The horse's page, for a link in the help. */
@@ -755,7 +765,7 @@ export function PhoneTopBar({
                   just below shows the same change. */}
               <span className="truncate text-sm font-semibold text-ink">{ticker}</span>
               <span className="sr-only">, </span>
-              <ChangePill stats={market.stats} className="text-[0.625rem]! max-[360px]:sr-only" />
+              <ChangePill stats={market.stats} stale={market.stale} className="text-[0.625rem]! max-[360px]:sr-only" />
               <span className="sr-only">, {market.horseName}. Markets</span>
               <ChevronDown className="size-4 shrink-0 text-ink" strokeWidth={2.5} aria-hidden />
             </button>

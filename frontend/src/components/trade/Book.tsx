@@ -38,9 +38,9 @@ function yoursWords(yours: number, units: number): string {
   return `, ${count(yours)} of them yours`;
 }
 
-/** What a price button in the book says to a screen reader. */
+/** What a price button in the book says to a screen reader. It starts with the figure the button shows, "92.25". */
 function priceLabel(level: MarketLevelDto, side: OrderSide, yours: number): string {
-  return `${usd2(level.priceCents)}, ${plural(level.units, "share")} ${side === "buy" ? "wanted" : "offered"}${yoursWords(yours, level.units)}. Use this price for your order.`;
+  return `${dollars(level.priceCents)} dollars, ${plural(level.units, "share")} ${side === "buy" ? "wanted" : "offered"}${yoursWords(yours, level.units)}. Use this price for your order.`;
 }
 
 function PanelTitle({ id, children, aside, hidden }: { id: string; children: string; aside?: ReactNode; hidden?: boolean }) {
@@ -288,7 +288,8 @@ export const PairBook = memo(function PairBook({
     // The bar's length is a share of the half, measured from the middle; it runs on under the amount.
     const share = Math.max(level.units / most, 0.02);
     return (
-      <td {...glow(level, side)} className="relative p-0">
+      // The price, in its side's colour over the bar of depth, glows fainter than the amount, so it stays readable.
+      <td data-flash={levelKey(level, side)} data-flash-tone={side === "buy" ? "up-text" : "down-text"} className="relative p-0">
         <span
           aria-hidden
           className={cx("pointer-events-none absolute inset-y-px -z-10", side === "buy" ? "right-0" : "left-0")}

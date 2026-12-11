@@ -18,6 +18,16 @@ export function marketTicker(slug: string): string {
 /** How often the book and the trades are fetched again while a market is open on screen. */
 export const POLL_MS = 3_000;
 
+/** How long a request for the market may take before it is given up, so one that hangs cannot stop the polls. */
+export const REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Figures that may be out of date, and a chart still loading a new span, are greyed out. They lose their colour but
+ * not their contrast, so every word stays as easy to read (fading them back would take the faintest below 4.5:1).
+ */
+export const FADE = "transition-[filter] duration-300 motion-reduce:transition-none";
+export const FADED = "grayscale";
+
 const zonedFormats = new WeakMap<Intl.DateTimeFormatOptions, Map<string, Intl.DateTimeFormat>>();
 
 /**
@@ -155,10 +165,15 @@ export function ChangePercent({ stats, className }: { stats: MarketStatsDto; cla
 
 // --- rows that glow when they change --------------------------------------------------------------
 
-/** A row's glow at its brightest: the buy colour, the sell colour, or the ink, faint. */
+/**
+ * A row's glow at its brightest: the buy colour, the sell colour, or the ink, faint. Figures in the buy or sell colour
+ * keep 4.5:1 over it at its brightest, on either screen; one over a bar of depth glows fainter ("up-text", "down-text").
+ */
 const GLOW = {
   up: "rgb(43 181 160 / 0.3)",
-  down: "rgb(201 74 82 / 0.38)",
+  down: "rgb(201 74 82 / 0.3)",
+  "up-text": "rgb(43 181 160 / 0.12)",
+  "down-text": "rgb(201 74 82 / 0.1)",
   none: "rgb(245 247 250 / 0.12)",
 } as const;
 
@@ -190,7 +205,7 @@ export function useRowFlash(container: RefObject<HTMLElement | null>, rows: read
       if (before.get(key) === shows) continue;
       for (const element of box.querySelectorAll<HTMLElement>(`[data-flash="${CSS.escape(key)}"]`)) {
         const tone = element.dataset.flashTone;
-        const glow = tone === "up" || tone === "down" ? GLOW[tone] : GLOW.none;
+        const glow = tone && tone in GLOW ? GLOW[tone as keyof typeof GLOW] : GLOW.none;
         element.animate([{ backgroundColor: glow }, { backgroundColor: "transparent" }], { duration: ROW_FLASH_MS, easing: "ease-out" });
       }
     }
@@ -272,6 +287,28 @@ function subscribeWide(notify: () => void): () => void {
   const query = window.matchMedia(WIDE);
   query.addEventListener("change", notify);
   return () => query.removeEventListener("change", notify);
+}
+
+/**
+ * A phone on its side, or any screen this short below the desktop layout's width: too short for the bars that stay
+ * on screen in portrait. The phone screen then keeps only its top bar at the top, and Buy and Sell sit under the
+ * chart instead of over the page.
+ */
+const SHORT = "(max-height: 500px)";
+
+function subscribeShort(notify: () => void): () => void {
+  const query = window.matchMedia(SHORT);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+}
+
+/** True on a screen 500px tall or less, such as a phone on its side. */
+export function useShortScreen(): boolean {
+  return useSyncExternalStore(
+    subscribeShort,
+    () => window.matchMedia(SHORT).matches,
+    () => false,
+  );
 }
 
 /**
