@@ -7,6 +7,8 @@ import {
   formatBps,
   formatUsd,
   parseDollarsToCents,
+  parsePercentToBps,
+  parseTypedNumber,
   sumCents,
 } from "../src/money.ts";
 
@@ -140,6 +142,46 @@ describe("formatting and parsing", () => {
     expect(parseDollarsToCents(",250")).toBeNull();
     expect(parseDollarsToCents("0,500")).toBeNull();
     expect(parseDollarsToCents("1.2,5")).toBeNull();
+  });
+
+  it("reads a typed number as digits, never as code", () => {
+    expect(parseTypedNumber("1000")).toBe(1_000);
+    expect(parseTypedNumber("1,000")).toBe(1_000);
+    expect(parseTypedNumber(" 12.5 ")).toBe(12.5);
+    expect(parseTypedNumber(".5")).toBe(0.5);
+    expect(parseTypedNumber("12.")).toBe(12);
+    // Number() reads each of these as a number.
+    expect(parseTypedNumber("1e3")).toBeNull();
+    expect(parseTypedNumber("0x10")).toBeNull();
+    expect(parseTypedNumber("0b11")).toBeNull();
+    expect(parseTypedNumber("Infinity")).toBeNull();
+    expect(parseTypedNumber("-5")).toBeNull();
+    expect(parseTypedNumber("+5")).toBeNull();
+    expect(parseTypedNumber("")).toBeNull();
+    expect(parseTypedNumber(".")).toBeNull();
+    expect(parseTypedNumber("1.2.3")).toBeNull();
+    // A comma for the decimal point: "2,5" months must not become 25.
+    expect(parseTypedNumber("2,5")).toBeNull();
+    expect(parseTypedNumber("1,00")).toBeNull();
+    expect(parseTypedNumber("1,0000")).toBeNull();
+  });
+
+  it("reads a typed percentage into basis points", () => {
+    expect(parsePercentToBps("12.5")).toBe(1_250);
+    expect(parsePercentToBps("12.5%")).toBe(1_250);
+    expect(parsePercentToBps("10")).toBe(1_000);
+    expect(parsePercentToBps("0.01")).toBe(1);
+    expect(parsePercentToBps(".5")).toBe(50);
+    expect(parsePercentToBps("0")).toBe(0);
+    // From the digits: as a floating-point product 1.005 x 100 is 100.49999999999999.
+    expect(parsePercentToBps("1.005")).toBe(101);
+    expect(parsePercentToBps("1.004")).toBe(100);
+    expect(parsePercentToBps("2.675")).toBe(268);
+    expect(parsePercentToBps("1e2")).toBeNull();
+    expect(parsePercentToBps("0x10")).toBeNull();
+    expect(parsePercentToBps("12,5")).toBeNull();
+    expect(parsePercentToBps("-3")).toBeNull();
+    expect(parsePercentToBps("%")).toBeNull();
   });
 
   it("divides rounding up", () => {

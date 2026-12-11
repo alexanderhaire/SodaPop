@@ -345,6 +345,38 @@ describe("the day a stable's shares are issued", () => {
   });
 });
 
+describe("what a horse has spent since a stable's shares were issued", () => {
+  it("leaves out the correction of a bill from before they were issued", async () => {
+    const stable = await createVerifiedStable(test, admin, "since@example.test", "Since Stable");
+    const horse = await racingHorse(stable, "Old Bill", daysFromToday(-30));
+    const nell = await createVerifiedMember(test, admin, "nell@example.test", "Nell Member");
+    const postBill = async (entryDate: string, amountCents: number, memo: string): Promise<string> =>
+      (
+        await stable.agent
+          .post(`/api/manage/offerings/${horse.id}/ledger`)
+          .send({ entryDate, category: "veterinary", amountCents, memo, payee: null, documentUrl: null })
+          .expect(201)
+      ).body.id;
+    const billsSince = async (fundId: string): Promise<number> => {
+      const statement = (await nell.agent.get(`/api/portfolio/stables/${fundId}/statement`).expect(200)).body as StableShareStatementDto;
+      return statement.horses.find((part) => part.slug === horse.slug)!.billsSinceCents;
+    };
+
+    const earlier = await postBill(daysFromToday(-20), dollars(1_000), "The vet, before the stable's shares were issued");
+    const fundId = await issueShares(stable, nell, 100, fundTerms, noonOn(daysFromToday(-10)));
+    const later = await postBill(daysFromToday(-5), dollars(300), "The vet, after the stable's shares were issued");
+    expect(await billsSince(fundId)).toBe(dollars(300));
+
+    // The earlier bill is corrected today. The horse did not get $1,000 back since the shares were issued.
+    await stable.agent.post(`/api/manage/ledger/${earlier}/reverse`).send({}).expect(201);
+    expect(await billsSince(fundId)).toBe(dollars(300));
+
+    // A bill from after the issue and its correction cancel.
+    await stable.agent.post(`/api/manage/ledger/${later}/reverse`).send({}).expect(201);
+    expect(await billsSince(fundId)).toBe(0);
+  });
+});
+
 describe("the stable's fee, a month at a time", () => {
   // Issued on the last day of the month, twelve months before this one: 31 December for a test run in December.
   const thisMonth = today().slice(0, 7);

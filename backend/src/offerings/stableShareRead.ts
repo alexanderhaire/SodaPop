@@ -153,16 +153,23 @@ interface HorseMoney {
   billsCents: number;
 }
 
-/** Purses earned and bills paid on SodaPop, by horse, from a date on if one is given. */
+/**
+ * Purses earned and bills paid on SodaPop, by horse, from a date on if one is given.
+ *
+ * A reversal carries the day it was made, so it is counted by the date of the entry it reverses: the two always
+ * fall on the same side of the date and cancel. Otherwise correcting a bill from before the date would show as
+ * money the horse got back after it.
+ */
 async function horseMoney(db: Queryable, offeringIds: string[], since: string | null = null): Promise<Map<string, HorseMoney>> {
   if (offeringIds.length === 0) return new Map();
   const rows = await db.query(
-    `SELECT offering_id,
-            COALESCE(SUM(amount_cents) FILTER (WHERE category = ANY($2)), 0)  AS purses_cents,
-            COALESCE(-SUM(amount_cents) FILTER (WHERE category = ANY($3)), 0) AS bills_cents
-       FROM ledger_entries
-      WHERE offering_id = ANY($1) AND ($4::date IS NULL OR entry_date >= $4::date)
-      GROUP BY offering_id`,
+    `SELECT e.offering_id,
+            COALESCE(SUM(e.amount_cents) FILTER (WHERE e.category = ANY($2)), 0)  AS purses_cents,
+            COALESCE(-SUM(e.amount_cents) FILTER (WHERE e.category = ANY($3)), 0) AS bills_cents
+       FROM ledger_entries e
+       LEFT JOIN ledger_entries reversed ON reversed.id = e.reverses_entry_id
+      WHERE e.offering_id = ANY($1) AND ($4::date IS NULL OR COALESCE(reversed.entry_date, e.entry_date) >= $4::date)
+      GROUP BY e.offering_id`,
     [offeringIds, PURSE_CATEGORIES, BILL_CATEGORIES, since],
   );
   return new Map(

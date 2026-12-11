@@ -183,3 +183,31 @@ export function parseDollarsToCents(input: string): Cents | null {
   if (!Number.isSafeInteger(cents) || cents > MAX_CENTS) return null;
   return negative ? -cents : cents;
 }
+
+/**
+ * Parse a plain number a person typed ("1,000", "12.5"). Returns null when it is not one.
+ *
+ * Only digits count, with one point: "1e3" is not a thousand and "0x10" is not sixteen, as they are to Number().
+ * No sign either, because nothing typed this way can be negative. A comma only ever separates thousands, as in
+ * parseDollarsToCents: "2,5" is not read as 25.
+ */
+export function parseTypedNumber(input: string): number | null {
+  const typed = input.replace(/\s/g, "");
+  if (typed.includes(",") && !/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(typed)) return null;
+  const cleaned = typed.replace(/,/g, "");
+  if (!/^\d*(\.\d*)?$/.test(cleaned) || !/\d/.test(cleaned)) return null;
+  const number = Number(cleaned);
+  return Number.isFinite(number) ? number : null;
+}
+
+/**
+ * Parse a percentage a person typed ("12.5", "12.5%") into basis points (1250). Returns null when it is not one.
+ * Worked out from the digits, so "1.005" is 101 basis points: a third decimal of 5 or more rounds up.
+ */
+export function parsePercentToBps(input: string): Bps | null {
+  const typed = input.replace(/[%\s]/g, "");
+  if (parseTypedNumber(typed) === null) return null;
+  const [whole = "", fraction = ""] = typed.replace(/,/g, "").split(".");
+  const bps = Number(whole || "0") * 100 + Number(fraction.slice(0, 2).padEnd(2, "0")) + (Number(fraction[2] ?? "0") >= 5 ? 1 : 0);
+  return Number.isSafeInteger(bps) ? bps : null;
+}

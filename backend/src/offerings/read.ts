@@ -33,7 +33,7 @@ import {
 } from "@sodapop/shared";
 import type { AuthUser } from "../auth.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
-import { iso, today } from "../lib/dates.ts";
+import { calendarDate, iso, today } from "../lib/dates.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
 import { isInsiderRole, loadInsiders } from "../services/board.ts";
@@ -266,12 +266,16 @@ function totalsByCategory(entries: readonly LedgerEntryDto[]): CategoryTotalDto[
  * Average monthly spend on upkeep and administration over the last three full
  * calendar months (fewer if the offering closed more recently). Null until
  * there has been at least one full month on the books.
+ *
+ * Both dates are on SodaPop's calendar, the one ledger entries are dated on.
+ * On the evening of a month's last day it is already next month in UTC, and
+ * the month still running must not be counted as a full one.
  */
-function recentMonthlyBurn(entries: readonly LedgerEntryDto[], closedAt: string | null, now: Date): number | null {
-  if (!closedAt) return null;
-  const monthStart = (offset: number) =>
-    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1)).toISOString().slice(0, 10);
-  const closedOn = closedAt.slice(0, 10);
+export function recentMonthlyBurn(entries: readonly Pick<LedgerEntryDto, "entryDate" | "category" | "amountCents">[], closedOn: string | null, todayOn: string): number | null {
+  if (!closedOn) return null;
+  const year = Number(todayOn.slice(0, 4));
+  const month = Number(todayOn.slice(5, 7)) - 1;
+  const monthStart = (offset: number) => new Date(Date.UTC(year, month + offset, 1)).toISOString().slice(0, 10);
   const windowEnd = monthStart(0);
   // Count only months that began after the books opened.
   let months = 0;
@@ -295,7 +299,7 @@ export async function loadBooks(db: Queryable, offeringId: string, closedAt: str
     balanceCents: entries.reduce((sum, entry) => sum + entry.amountCents, 0),
     totalsByCategory: totalsByCategory(entries),
     entries,
-    recentMonthlyBurnCents: recentMonthlyBurn(entries, closedAt, new Date()),
+    recentMonthlyBurnCents: recentMonthlyBurn(entries, closedAt ? calendarDate(closedAt) : null, today()),
   };
 }
 

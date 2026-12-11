@@ -17,7 +17,7 @@ import {
 } from "react";
 import { CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { Link } from "react-router";
-import { parseDollarsToCents } from "@sodapop/shared";
+import { parseDollarsToCents, parsePercentToBps, parseTypedNumber } from "@sodapop/shared";
 import { errorMessage } from "../lib/api.ts";
 import { keystroke } from "../lib/typing.ts";
 
@@ -495,10 +495,7 @@ export function PercentField({ label, hint, error, optional, className, value, o
   const typed = useTypedNumber(
     value,
     (bps) => (bps / 100).toFixed(2).replace(/\.?0+$/, ""),
-    (text) => {
-      const number = Number(text.replace(/[%\s]/g, ""));
-      return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) : null;
-    },
+    (text) => parsePercentToBps(text),
   );
   return (
     <Field label={label} hint={hint} error={error} optional={optional} className={className}>
@@ -537,9 +534,11 @@ export function NumberField({
   const typed = useTypedNumber(
     value,
     (number) => (decimals > 0 ? String(number) : Math.round(number).toLocaleString("en-US")),
-    (text) => {
-      const number = Number(text.replace(/[,\s]/g, ""));
-      if (!Number.isFinite(number) || number < 0) return null;
+    (text, ours) => {
+      // As in MoneyField: the commas this field put in are only for reading, and one the user types has to group
+      // thousands, so "2,5" is not read as 25.
+      const number = parseTypedNumber(ours ? text.replace(/,/g, "") : text);
+      if (number === null) return null;
       return decimals > 0 ? Number(number.toFixed(decimals)) : Math.round(number);
     },
   );
