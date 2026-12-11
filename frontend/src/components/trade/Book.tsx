@@ -8,7 +8,7 @@
 import { Fragment, memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { InsiderKind, MarketDto, MarketLevelDto, MarketOrderDto, MarketTradeDto, OrderSide } from "@sodapop/shared";
-import { calendarDateOf, calendarZoneName, count, plural, todayIso, usd2 } from "../../lib/format.ts";
+import { calendarDateOf, calendarZoneName, count, percentSize, plural, todayIso, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
 import { useRowFlash, useWideScreen, zonedFormat } from "./common.tsx";
 
@@ -17,7 +17,10 @@ const dollars = (cents: number) => (cents / 100).toLocaleString("en-US", { minim
 /** Levels shown on each side of the ladder. */
 const LEVELS = 11;
 
-/** The most levels the server sends on each side (levels() in backend/src/services/market.ts), all of which the depth chart draws. */
+/**
+ * The most levels the server sends on each side (levels() in backend/src/services/market.ts). The depth chart draws
+ * the ones inside its window around the mid price and counts the rest in words.
+ */
 const SENT_LEVELS = 25;
 
 /** The viewer's own shares still waiting in the book, by side and price ("buy:9075"). */
@@ -71,6 +74,8 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
   const bestBid = bids[0]?.priceCents ?? null;
   const bestAsk = asks[0]?.priceCents ?? null;
   const spread = bestBid !== null && bestAsk !== null ? bestAsk - bestBid : null;
+  // While trading is paused a bid may wait above the best ask. The gap is then an overlap, not a spread below zero.
+  const overlap = spread !== null && spread < 0;
   const last = market.stats.lastPriceCents;
   const previous = market.trades[1]?.priceCents ?? null;
   const lastWay = last === null || previous === null || last === previous ? null : last > previous ? "up" : "down";
@@ -163,9 +168,12 @@ export function OrderBook({ market, onPrice, titled = true }: { market: MarketDt
                   </span>
                 </span>
                 <span className="text-xs text-ink-faint">
-                  Spread{" "}
+                  {overlap ? "Overlap" : "Spread"}
+                  {overlap && <span className="sr-only"> of the best bid over the best ask</span>}{" "}
                   <span className="figure text-ink-soft">
-                    {spread === null ? "–" : `${usd2(spread)} (${((spread / ((bestBid! + bestAsk!) / 2)) * 100).toFixed(2)}%)`}
+                    {spread === null
+                      ? "–"
+                      : `${usd2(Math.abs(spread))} (${percentSize((spread / ((bestBid! + bestAsk!) / 2)) * 100)})`}
                   </span>
                 </span>
               </span>

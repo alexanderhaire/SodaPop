@@ -236,6 +236,15 @@ shares traded and the value on the books, a phone with the shares traded
 alone. A table, the arrow keys and descriptions for screen readers give every
 figure.
 
+One share traded far from the rest does not flatten the chart. The price scale
+is fitted to the bulk of the candles in view and to the last price, as long as
+the last price is between half and twice the others. A price further off, such
+as one share sold for a cent, runs off the plot: the chart cuts it there with a
+small arrowhead and says so in words underneath, and the table keeps the true
+figure. The depth chart draws the orders within 15% of the middle of the book
+past each side's best price and counts the ones further out in words. No axis
+shows dollars below zero.
+
 The screen refreshes itself every few seconds and says when one of the
 member's open orders trades. The order box takes its price from the book, the
 best price on the other side, when it opens and when the member changes side,

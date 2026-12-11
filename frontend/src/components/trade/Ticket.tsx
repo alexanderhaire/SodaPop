@@ -149,9 +149,11 @@ export function Ticket({
     const before = paused ? 0 : opposite.slice(0, firstMine).reduce((sum, ahead) => sum + ahead.units, 0);
     return before >= units ? null : { priceCents: level.priceCents, before };
   })();
-  // What the order would trade now: with other members only.
+  // What the order would trade now: with other members only. While trading is paused that is nothing: every order
+  // waits, and trades at one price when trading reopens.
   const others = firstMine === -1 ? opposite : opposite.slice(0, firstMine);
-  const sweep = units !== null && units > 0 && reach !== null && reach > 0 ? sweepBook(side, others, units, reach) : null;
+  const sweep =
+    !paused && units !== null && units > 0 && reach !== null && reach > 0 ? sweepBook(side, others, units, reach) : null;
 
   // A market order is measured against the last price as well: one far-off order alone in the book is not taken.
   const measure =
@@ -442,12 +444,19 @@ export function Ticket({
                       : priceCents !== null &&
                         priceCents > 0 && (
                           <>
-                            <Line label="Trades now">
-                              {sweep && sweep.units > 0
-                                ? `${plural(sweep.units, "share")} at about ${usd2(sweep.averagePriceCents!)}`
-                                : "None"}
-                            </Line>
-                            <Line label="Waits in the book">{plural(units - (sweep?.units ?? 0), "share")}</Line>
+                            {paused ? (
+                              // During a pause the estimate promises no trade: all the shares wait.
+                              <Line label="Waits for trading to reopen">{plural(units, "share")}</Line>
+                            ) : (
+                              <>
+                                <Line label="Trades now">
+                                  {sweep && sweep.units > 0
+                                    ? `${plural(sweep.units, "share")} at about ${usd2(sweep.averagePriceCents!)}`
+                                    : "None"}
+                                </Line>
+                                <Line label="Waits in the book">{plural(units - (sweep?.units ?? 0), "share")}</Line>
+                              </>
+                            )}
                             <Line label={side === "buy" ? "At most" : "At least"} strong>
                               {usd2(units * priceCents)}
                             </Line>

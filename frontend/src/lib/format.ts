@@ -100,6 +100,44 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 
 export const count = (value: number) => value.toLocaleString("en-US");
 
+const PERCENT = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** What stands in for a percentage that is not zero but would round to 0.00%. */
+export const TINY_PERCENT = "under 0.01%";
+
+/**
+ * How big a change is, as a percentage without its sign: "0.55%", "1,104,871.27%". A change that is not zero but
+ * would round to 0.00% reads "under 0.01%", so a price that moved is never shown as one that did not.
+ */
+export function percentSize(percent: number): string {
+  const size = Math.abs(percent);
+  if (!Number.isFinite(size)) return "–";
+  const text = PERCENT.format(size);
+  return size > 0 && text === "0.00" ? TINY_PERCENT : `${text}%`;
+}
+
+/**
+ * The same with its sign: "+0.55%", "−0.55%", "0.00%". Beside a dollar change the words "under 0.01%" take no
+ * sign, as the dollars carry it for both: "+$0.01 (under 0.01%)". Where the percentage stands `alone` they keep
+ * it, with a space, "+ under 0.01%", so that the way the price moved does not rest on colour alone.
+ */
+export function percentSigned(percent: number, alone = false): string {
+  const size = percentSize(percent);
+  const sign = percent > 0 ? "+" : percent < 0 ? "−" : "";
+  if (size !== TINY_PERCENT) return `${sign}${size}`;
+  return alone ? `${sign} ${size}` : size;
+}
+
+/**
+ * The same where there is no room for words, such as the pill in a phone's top bar: "+0.55%", and "+<0.01%" for a
+ * change too small to show as a figure. Put the words beside it for a screen reader (percentSize).
+ */
+export function percentShort(percent: number): string {
+  const size = percentSize(percent);
+  const sign = percent > 0 ? "+" : percent < 0 ? "−" : "";
+  return size === TINY_PERCENT ? `${sign}<0.01%` : `${sign}${size}`;
+}
+
 /** A percentage of the horse: 0.1%, 2.5%, 12%. */
 export function percentOfHorse(percent: number): string {
   const digits = percent < 1 ? 2 : percent < 10 ? 1 : 0;

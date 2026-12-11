@@ -10,6 +10,7 @@
 import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { valueOn, type MarketDayDto, type ValueEventDto, type ValueHistoryDto, type ValuePoint } from "@sodapop/shared";
+import { niceStep } from "../lib/chartScale.ts";
 import { formatDate, plural, usd0, usd2, usdSigned } from "../lib/format.ts";
 import { cx, Segmented, TableScroll, TD, TD_NUM, TH, TH_NUM } from "./ui.tsx";
 
@@ -62,16 +63,9 @@ const EVENT_MARKS: Record<ValueEventDto["kind"], { letter: string; label: string
 };
 
 // --- scales ---------------------------------------------------------------------------------
-
-/** A round step in cents that cuts `span` into about `parts` pieces. */
-function niceStep(span: number, parts: number): number {
-  const raw = Math.max(span / parts, 1);
-  const power = 10 ** Math.floor(Math.log10(raw));
-  for (const factor of [1, 2, 2.5, 5, 10]) {
-    if (factor * power >= raw) return Math.max(Math.round(factor * power), 1);
-  }
-  return 10 * power;
-}
+//
+// The round step between the figures on the value axis is niceStep, in lib/chartScale.ts, shared with the trading
+// screen's charts.
 
 /** The width of an element, kept up to date; the ref can move between elements. */
 function useWidth(): [(element: HTMLElement | null) => void, number] {
@@ -208,18 +202,23 @@ function Plot({
   const plotBottom = PLOT_TOP + plotHeight;
   const height = plotBottom + markRows * MARK_ROW + (markRows ? 8 : 0) + 24;
 
-  // The value axis, from everything drawn: the value, the trades and the offering price.
+  // The value axis, from everything drawn: the value, each day's last trade and the offering price. A day's lowest
+  // and highest trades are in the words for the day pointed at and not on the chart, so they take no room: one
+  // share printed at a cent in the middle of a day does not flatten the lines.
   const values = [
     data.startValue.perShareCents,
     ...data.points.map((point) => point.perShareCents),
-    ...data.days.flatMap((day) => [day.lowPriceCents, day.highPriceCents]),
+    ...data.days.map((day) => day.lastPriceCents),
     offeringPriceCents,
   ];
   const low = Math.min(...values);
   const high = Math.max(...values);
   const pad = Math.max((high - low) * 0.12, Math.abs(high) * 0.04, 50);
   const step = niceStep(high - low + 2 * pad, narrow ? 3 : 4);
-  const yMin = Math.floor((low - pad) / step) * step;
+  // The room under the lowest figure stops at zero, unless a figure is itself below zero (a horse that owes more
+  // than it has): no price is, so the axis shows no dollars below zero for the room's sake.
+  const roomBelow = Math.floor((low - pad) / step) * step;
+  const yMin = low >= 0 ? Math.max(roomBelow, 0) : roomBelow;
   const yMax = Math.ceil((high + pad) / step) * step;
   const y = (cents: number) => PLOT_TOP + (1 - (cents - yMin) / (yMax - yMin)) * plotHeight;
   const yTicks: number[] = [];

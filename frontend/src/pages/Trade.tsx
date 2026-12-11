@@ -87,7 +87,7 @@ import {
 import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ticket.tsx";
 import { Button, cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
 import { api, ApiError, errorMessage } from "../lib/api.ts";
-import { count, plural, usd2 } from "../lib/format.ts";
+import { count, percentSize, plural, usd2 } from "../lib/format.ts";
 
 /** How long the market on screen may go without a fresh answer before the screen says it may be out of date. */
 const STALE_MS = 10_000;
@@ -523,7 +523,9 @@ function MarketPicker({
                     aria-current={entry.slug === slug ? "page" : undefined}
                     onClick={() => setOpen(false)}
                     className={cx(
-                      "grid grid-cols-[1fr_6rem_6rem] items-center px-3 py-2 hover:bg-paper-deep",
+                      // The change's column grows for a figure too long for it ("+1,104,871.27%"), and keeps a gap
+                      // on its left, so that it never runs into the price beside it.
+                      "grid grid-cols-[1fr_6rem_minmax(6rem,max-content)] items-center px-3 py-2 hover:bg-paper-deep",
                       entry.slug === slug && "bg-term-raised",
                     )}
                   >
@@ -537,7 +539,7 @@ function MarketPicker({
                     <span className="figure text-right text-sm">
                       {entry.stats.lastPriceCents === null ? "–" : usd2(entry.stats.lastPriceCents)}
                     </span>
-                    <span className="text-right">
+                    <span className="pl-2 text-right">
                       <ChangePercent stats={entry.stats} />
                     </span>
                   </Link>
@@ -780,7 +782,8 @@ function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailD
             {way === "up" && <ArrowUpRight className="size-3" aria-hidden />}
             {way === "down" && <ArrowDownRight className="size-3" aria-hidden />}
             <span className="sr-only">{way === "up" ? "Up " : way === "down" ? "Down " : "No change, "}</span>
-            {Math.abs(change.percent).toFixed(2)}%<span className="sr-only"> over the last 24 hours</span>
+            {percentSize(change.percent)}
+            <span className="sr-only"> over the last 24 hours</span>
           </>
         )}
       </p>
@@ -1250,6 +1253,19 @@ export function Trade() {
     }
     seenTradeAt.current = lastTradedAt;
   }, [lastTradedAt, queryClient, slug]);
+  // The book value over the chart comes with each poll of the market, and the line the chart draws from the
+  // offering's history of it, which is fetched once. So when the polled figure moves from one known value to
+  // another, that history is fetched again and the two agree. The first value seen for a horse is already in it.
+  const bookValue = trading?.bookValuePerShareCents ?? null;
+  const seenBookValue = useRef<{ slug: string; cents: number } | null>(null);
+  useEffect(() => {
+    if (bookValue === null) return;
+    const seen = seenBookValue.current;
+    if (seen && seen.slug === slug && seen.cents !== bookValue) {
+      void queryClient.invalidateQueries({ queryKey: ["offering", slug] });
+    }
+    seenBookValue.current = { slug, cents: bookValue };
+  }, [bookValue, queryClient, slug]);
 
   // The desktop screen lists the markets in its picker; a phone's bar fetches them when its list opens.
   const marketsQuery = useQuery({

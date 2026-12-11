@@ -40,7 +40,7 @@ import {
   type MarketSummaryDto,
 } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
-import { count, plural, usd2 } from "../../lib/format.ts";
+import { count, percentShort, percentSize, plural, usd2 } from "../../lib/format.ts";
 import { useSession, useSignOut } from "../../lib/session.tsx";
 import { Wordmark } from "../Layout.tsx";
 import { withNext } from "../member/next.ts";
@@ -104,17 +104,18 @@ function changeWords(stats: MarketStatsDto): string {
   if (!change) return "no 24-hour change yet";
   const way = direction(change.cents);
   if (way === "flat") return "no change in 24 hours";
-  return `${way} ${Math.abs(change.percent).toFixed(2)}% in 24 hours`;
+  return `${way} ${percentSize(change.percent)} in 24 hours`;
 }
 
 /**
- * The change over 24 hours as a percentage on a tinted pill: green with "+" when up, red with "−" when down. It greys
- * out with the screen's other figures while they may be out of date (`stale`).
+ * The change over 24 hours as a percentage on a tinted pill: green with "+" when up, red with "−" when down. A change
+ * too small to show as a figure reads "+<0.01%" here, where the words "under 0.01%" would push the horse's name out
+ * of a phone's top bar; a screen reader gets the words. It greys out with the screen's other figures while they may
+ * be out of date (`stale`).
  */
 function ChangePill({ stats, stale = false, className }: { stats: MarketStatsDto; stale?: boolean; className?: string }) {
   const change = dayChange(stats);
   const way = direction(change?.cents);
-  const sign = way === "up" ? "+" : way === "down" ? "−" : "";
   return (
     <span
       className={cx(
@@ -128,7 +129,7 @@ function ChangePill({ stats, stale = false, className }: { stats: MarketStatsDto
       )}
     >
       <span className="sr-only">{changeWords(stats)}</span>
-      <span aria-hidden>{change ? `${sign}${Math.abs(change.percent).toFixed(2)}%` : "–"}</span>
+      <span aria-hidden>{change ? percentShort(change.percent) : "–"}</span>
     </span>
   );
 }

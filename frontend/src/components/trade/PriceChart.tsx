@@ -24,7 +24,17 @@ import {
 } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { valueOn, type CandleInterval, type MarketCandleDto, type MarketLevelDto, type ValuePoint } from "@sodapop/shared";
-import { calendarDateOf, calendarZoneName, count, plural, usd2 } from "../../lib/format.ts";
+import {
+  depthWindow,
+  furtherOutWords,
+  offScaleWords,
+  plainDollars,
+  priceScale,
+  priceTicks,
+  ticks,
+  type OffScale,
+} from "../../lib/chartScale.ts";
+import { calendarDateOf, calendarZoneName, count, percentSigned, plural, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
 import { useWideScreen } from "./common.tsx";
 import { ChoiceMenu, type Choice } from "./controls.tsx";
@@ -155,48 +165,8 @@ export function useSize(): [(element: HTMLElement | null) => void, { width: numb
   return [ref, size];
 }
 
-/** A round step that cuts `span` into about `parts` pieces. */
-function niceStep(span: number, parts: number): number {
-  const raw = Math.max(span / parts, 1);
-  const power = 10 ** Math.floor(Math.log10(raw));
-  for (const factor of [1, 2, 2.5, 5, 10]) {
-    if (factor * power >= raw) return Math.max(Math.round(factor * power), 1);
-  }
-  return 10 * power;
-}
-
-function ticks(min: number, max: number, parts: number): number[] {
-  const step = niceStep(max - min, parts);
-  const out: number[] = [];
-  for (let value = Math.ceil(min / step) * step; value <= max; value += step) out.push(value);
-  return out;
-}
-
-/** Prices for grid lines about `gap` pixels apart over `pixels`, on round figures: 1, 2, 2.5 or 5 times a power of ten cents. */
-function priceTicks(low: number, high: number, pixels: number, gap: number): number[] {
-  const perPixel = (high - low) / Math.max(pixels, 1);
-  const power = 10 ** Math.floor(Math.log10(Math.max(perPixel * gap, 1)));
-  let step = Math.max(Math.round(power * 10), 1);
-  let best = Infinity;
-  for (const scale of [power / 10, power, power * 10]) {
-    for (const factor of [1, 2, 2.5, 5]) {
-      const candidate = Math.max(Math.round(factor * scale), 1);
-      const spacing = candidate / perPixel;
-      const miss = Math.abs(Math.log(spacing / gap));
-      if (spacing >= 30 && miss < best) {
-        best = miss;
-        step = candidate;
-      }
-    }
-  }
-  const out: number[] = [];
-  for (let value = Math.ceil(low / step) * step; value <= high; value += step) out.push(value);
-  return out;
-}
-
-// One formatter for every figure, as making one each time is slow.
-const DOLLARS = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const dollars = (cents: number) => DOLLARS.format(cents / 100);
+// The round steps, the scales and the figures on them are worked out in lib/chartScale.ts, apart from the drawing.
+const dollars = plainDollars;
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
 
@@ -529,6 +499,8 @@ const SLOTS_ACROSS = 52;
 /** How far the price scale reaches either side of the middle of what is in view, as a share of its span. */
 const PHONE_REACH = 0.675;
 const WIDE_REACH = 0.58;
+/** A price far off the scale is drawn no further than this many pixels past the plot, whose edge trims it. */
+const OFF_PLOT = 50_000;
 
 /**
  * How the chart is laid out on a phone and on a wide screen. On a phone it
@@ -696,6 +668,7 @@ export const CandleChart = memo(function CandleChart({
   const uid = useId();
   const liveId = `${uid}-live`;
   const tagWordsId = `${uid}-tag`;
+  const offWordsId = `${uid}-off`;
   const clipId = `chart-plot-${uid.replace(/[^\w-]/g, "")}`;
   const meta = intervalMeta(interval);
   const zone = calendarZoneName();
@@ -844,39 +817,72 @@ export const CandleChart = memo(function CandleChart({
   if (firstDate && !firstDate.dated && /^\d{1,2}$/.test(firstDate.text) && fits(firstDate.index, monthDay(firstDate.wall)))
     dates[0] = { ...firstDate, text: monthDay(firstDate.wall), dated: true };
 
-  // The price scale fits what is in view: the candles (or the closes for a line) and the lines drawn with them.
-  let low = Infinity;
-  let high = -Infinity;
-  const take = (cents: number | null | undefined) => {
-    if (cents === null || cents === undefined) return;
-    low = Math.min(low, cents);
-    high = Math.max(high, cents);
-  };
+  // The price scale fits the bulk of what is in view: the candles (or the closes for a line) and the book value
+  // drawn with them. A high or low far from the rest is left off it (priceScale in lib/chartScale.ts), so one
+  // far-off print cannot flatten the other candles; it runs off the plot, where it is cut with a mark and named in
+  // the words under the chart. The last price is fitted at once unless it is further off than any real move goes,
+  // so a horse's win shows on the chart as it happens. The scale never goes below zero.
+  const lows: number[] = [];
+  const highs: number[] = [];
+  const lines: number[] = [];
   for (let index = start; index < end; index += 1) {
     const candle = candles[index]!;
-    if (style === "line") take(candle.closeCents);
-    else {
-      take(candle.lowCents);
-      take(candle.highCents);
-    }
-    if (showBook) take(books[index]);
+    lows.push(style === "line" ? candle.closeCents : candle.lowCents);
+    highs.push(style === "line" ? candle.closeCents : candle.highCents);
+    const book = books[index];
+    if (showBook && book !== null && book !== undefined) lines.push(book);
   }
   const newestInView = n > 0 && end === n;
-  if (newestInView) take(lastPriceCents);
-  if (!Number.isFinite(low) || !Number.isFinite(high)) {
-    low = 95;
-    high = 105;
+  // The last price is the newest candle's, which may not have caught up with it yet.
+  if (newestInView && lastPriceCents !== null && lows.length > 0) {
+    lows[lows.length - 1] = Math.min(lows[lows.length - 1]!, lastPriceCents);
+    highs[highs.length - 1] = Math.max(highs[highs.length - 1]!, lastPriceCents);
   }
-  const middle = (low + high) / 2;
-  const span = Math.max(high - low, middle * 0.02, 4);
-  const reach = wide ? WIDE_REACH : PHONE_REACH;
-  const yMin = middle - span * reach;
-  const yMax = middle + span * reach;
+  const { min: yMin, max: yMax } = priceScale({
+    lows,
+    highs,
+    lines,
+    keep: newestInView ? lastPriceCents : null,
+    reach: wide ? WIDE_REACH : PHONE_REACH,
+    below: (plotBottom - priceBottom) / (priceBottom - priceTop),
+  });
   const y = (cents: number) => priceTop + ((yMax - cents) / (yMax - yMin)) * (priceBottom - priceTop);
+  // Where a price is drawn: one far off the scale is held just past the plot, whose edge trims it.
+  const yDrawn = (cents: number) => clamp(y(cents), plotTop - OFF_PLOT, plotBottom + OFF_PLOT);
   const priceAt = (pixel: number) => yMax - ((pixel - priceTop) / (priceBottom - priceTop)) * (yMax - yMin);
-  // Grid lines run the plot's whole height, over the bars of shares traded too.
+  // Grid lines run the plot's whole height, over the bars of shares traded too, and none is below zero.
   // An empty chart has no scale to show, only its message.
-  const gridPrices = n === 0 ? [] : priceTicks(priceAt(plotBottom), priceAt(plotTop), plotHeight, 48);
+  const gridPrices = n === 0 ? [] : priceTicks(Math.max(priceAt(plotBottom), 0), priceAt(plotTop), plotHeight, 48);
+
+  // What runs off the plot, for the marks at its edges and the words under it. Half a pixel over is not counted.
+  const offPlot = (cents: number): "below" | "above" | null => {
+    const at = y(cents);
+    return at > plotBottom + 0.5 ? "below" : at < plotTop - 0.5 ? "above" : null;
+  };
+  const cuts: { index: number; side: "below" | "above" }[] = [];
+  const off: OffScale = { below: null, above: null, last: null, book: null, average: null };
+  for (let index = start; index < end; index += 1) {
+    const candle = candles[index]!;
+    const candleLow = style === "line" ? candle.closeCents : candle.lowCents;
+    const candleHigh = style === "line" ? candle.closeCents : candle.highCents;
+    if (offPlot(candleLow) === "below") {
+      cuts.push({ index, side: "below" });
+      off.below = { count: (off.below?.count ?? 0) + 1, cents: Math.min(off.below?.cents ?? candleLow, candleLow) };
+    }
+    if (offPlot(candleHigh) === "above") {
+      cuts.push({ index, side: "above" });
+      off.above = { count: (off.above?.count ?? 0) + 1, cents: Math.max(off.above?.cents ?? candleHigh, candleHigh) };
+    }
+    const book = books[index];
+    if (showBook && book !== null && book !== undefined) off.book = offPlot(book) ?? off.book;
+    const average = averages[index];
+    if (showAverage && average !== null && average !== undefined) off.average = offPlot(average) ?? off.average;
+  }
+  if (newestInView && lastPriceCents !== null) {
+    const side = offPlot(lastPriceCents);
+    if (side) off.last = { side, cents: lastPriceCents };
+  }
+  const offWords = n === 0 ? "" : offScaleWords(style === "line", off);
 
   let mostUnits = 1;
   for (let index = start; index < end; index += 1) mostUnits = Math.max(mostUnits, candles[index]!.units);
@@ -900,16 +906,16 @@ export const CandleChart = memo(function CandleChart({
   for (let index = from; index < end; index += 1) {
     const book = books[index];
     if (showBook && book !== null && book !== undefined) {
-      bookPath += bookPath === "" ? `M${x(index) - slot / 2},${y(book)}` : `V${y(book)}`;
+      bookPath += bookPath === "" ? `M${x(index) - slot / 2},${yDrawn(book)}` : `V${yDrawn(book)}`;
       bookPath += `H${x(index) + slot / 2}`;
     }
     const average = averages[index];
     if (showAverage && average !== null && average !== undefined) {
-      averagePath += `${averagePath === "" ? "M" : "L"}${x(index)},${y(average)}`;
+      averagePath += `${averagePath === "" ? "M" : "L"}${x(index)},${yDrawn(average)}`;
       averagePoints += 1;
-      averageLast = { cx: x(index), cy: y(average) };
+      averageLast = { cx: x(index), cy: yDrawn(average) };
     }
-    if (style === "line") closePath += `${closePath === "" ? "M" : "L"}${x(index)},${y(candles[index]!.closeCents)}`;
+    if (style === "line") closePath += `${closePath === "" ? "M" : "L"}${x(index)},${yDrawn(candles[index]!.closeCents)}`;
   }
   // A line needs two closes; a lone one, as in a market's first candle, is drawn as a dot.
   const loneClose = style === "line" && end - from === 1 ? candles[from] : undefined;
@@ -929,7 +935,7 @@ export const CandleChart = memo(function CandleChart({
   const legendWay = legendChange > 0 ? "up" : legendChange < 0 ? "down" : "flat";
   const legendTone = legendWay === "up" ? "text-term-buy-text" : legendWay === "down" ? "text-term-sell-text" : "text-ink-soft";
   const legendSign = legendWay === "up" ? "+" : legendWay === "down" ? "−" : "";
-  const legendMove = `${legendSign}${dollars(Math.abs(legendChange))} (${legendSign}${legendBase ? Math.abs((legendChange / legendBase) * 100).toFixed(2) : "0.00"}%)`;
+  const legendMove = `${legendSign}${dollars(Math.abs(legendChange))} (${percentSigned(legendBase ? (legendChange / legendBase) * 100 : 0)})`;
   const legendBook = legendIndex === null ? null : (books[legendIndex] ?? null);
   const legendAverage = legendIndex === null ? null : (averages[legendIndex] ?? null);
   const legendRose = legendCandle ? legendCandle.closeCents >= legendCandle.openCents : true;
@@ -1051,7 +1057,7 @@ export const CandleChart = memo(function CandleChart({
           role="group"
           aria-roledescription="chart"
           aria-label={`Price of a share in ${horseName}: ${style === "line" ? "a point on the line" : "a candle"} for each ${meta.unit} with trades. Use the left and right arrow keys to move between candles, and plus and minus to zoom.`}
-          aria-describedby={showTagWords ? `${tagWordsId} ${liveId}` : liveId}
+          aria-describedby={[showTagWords && tagWordsId, offWords && offWordsId, liveId].filter(Boolean).join(" ")}
           onKeyDown={onKey}
           onFocus={(event) => {
             // A keyboard arrives on the newest candle in view; a click or a tap does not.
@@ -1205,7 +1211,7 @@ export const CandleChart = memo(function CandleChart({
                 {/* the price: a line through the closes, in ink so its colour says nothing of rise or fall, or candles */}
                 {style === "line" ? (
                   loneClose ? (
-                    <circle cx={x(from)} cy={y(loneClose.closeCents)} r={2.5} fill="var(--color-ink)" />
+                    <circle cx={x(from)} cy={yDrawn(loneClose.closeCents)} r={2.5} fill="var(--color-ink)" />
                   ) : (
                     closePath && (
                       <path
@@ -1225,15 +1231,15 @@ export const CandleChart = memo(function CandleChart({
                       const up = candle.closeCents >= candle.openCents;
                       const color = up ? "var(--color-term-buy)" : "var(--color-term-sell)";
                       const left = Math.round(x(index) - body / 2);
-                      const top = y(Math.max(candle.openCents, candle.closeCents));
-                      const bottom = y(Math.min(candle.openCents, candle.closeCents));
+                      const top = yDrawn(Math.max(candle.openCents, candle.closeCents));
+                      const bottom = yDrawn(Math.min(candle.openCents, candle.closeCents));
                       return (
                         <g key={candle.start}>
                           <line
                             x1={left + body / 2}
                             x2={left + body / 2}
-                            y1={y(candle.highCents)}
-                            y2={y(candle.lowCents)}
+                            y1={yDrawn(candle.highCents)}
+                            y2={yDrawn(candle.lowCents)}
                             stroke={color}
                             strokeWidth={1}
                           />
@@ -1271,6 +1277,25 @@ export const CandleChart = memo(function CandleChart({
                     />
                   )
                 )}
+
+                {/* a small arrowhead at the plot's edge where a candle, or the line, runs off the scale: in ink, so
+                    it says nothing of rise or fall, and edged in the chart's own colour to stand clear of the candle */}
+                {cuts.map(({ index, side }) => {
+                  const middle = style === "line" ? x(index) : Math.round(x(index) - body / 2) + body / 2;
+                  const tip = side === "below" ? plotBottom - 1 : plotTop + 1;
+                  const base = side === "below" ? tip - 6 : tip + 6;
+                  return (
+                    <path
+                      key={`${side}${candles[index]!.start}`}
+                      data-off-scale={side}
+                      d={`M${middle - 5},${base}H${middle + 5}L${middle},${tip}Z`}
+                      fill="var(--color-ink)"
+                      stroke={SURFACE}
+                      strokeWidth={1}
+                      strokeLinejoin="round"
+                    />
+                  );
+                })}
               </g>
 
               {/* the last price, across the plot to its tag on the axis */}
@@ -1361,7 +1386,7 @@ export const CandleChart = memo(function CandleChart({
                   {keyboard && (
                     <circle
                       cx={x(focused)}
-                      cy={y(candles[focused]!.closeCents)}
+                      cy={clamp(y(candles[focused]!.closeCents), plotTop, plotBottom)}
                       r={4}
                       fill="var(--color-ink)"
                       stroke={SURFACE}
@@ -1452,10 +1477,18 @@ export const CandleChart = memo(function CandleChart({
 
       {wide ? (
         <div className="flex items-center justify-between gap-x-4 border-t border-term-line px-3 py-1.5 text-xs text-ink-faint">
-          <p>
-            Practice trades on sample data, in {zoneWords} time. {meta.empty} with no trades are left out.
-            {showBook && " Book value is the estimate from the horse’s books."}
-          </p>
+          <div className="min-w-0">
+            {/* What the scale cuts comes first, in a stronger ink than the standing line under it. */}
+            {offWords && (
+              <p id={offWordsId} className="text-ink-soft">
+                {offWords}
+              </p>
+            )}
+            <p>
+              Practice trades on sample data, in {zoneWords} time. {meta.empty} with no trades are left out.
+              {showBook && " Book value is the estimate from the horse’s books."}
+            </p>
+          </div>
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
@@ -1482,10 +1515,17 @@ export const CandleChart = memo(function CandleChart({
       ) : (
         // A phone's line under the chart takes the size of its other figures, so the key to the candles fits at its end.
         <div className="flex items-start justify-between gap-x-2 px-3 pb-1 text-[0.6875rem] leading-4 text-ink-faint">
-          <p className="min-w-0">
-            Practice trades, {zoneWords} time. Empty spans are left out.
-            {showBook && " Book value is the estimate from the horse’s books."}
-          </p>
+          <div className="min-w-0">
+            {offWords && (
+              <p id={offWordsId} className="text-ink-soft">
+                {offWords}
+              </p>
+            )}
+            <p>
+              Practice trades, {zoneWords} time. Empty spans are left out.
+              {showBook && " Book value is the estimate from the horse’s books."}
+            </p>
+          </div>
           {style !== "line" && n > 0 && <CandleKey hollow={style === "hollow"} compact />}
         </div>
       )}
@@ -1788,31 +1828,42 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
   } | null>(null);
   const [keyboard, setKeyboard] = useState(false);
   const liveId = useId();
+  const furtherOutId = useId();
   const buySteps = useMemo(() => cumulative(bids), [bids]);
   const sellSteps = useMemo(() => cumulative(asks), [asks]);
-  const bestBid = bids[0]?.priceCents ?? null;
-  const bestAsk = asks[0]?.priceCents ?? null;
-  const mid = bestBid !== null && bestAsk !== null ? (bestBid + bestAsk) / 2 : (bestBid ?? bestAsk);
+  // The chart draws a window around the mid price, so one far-off order cannot flatten the rest (depthWindow in
+  // lib/chartScale.ts). The orders beyond it are counted in the words under the chart.
+  const frame = useMemo(
+    () =>
+      depthWindow(
+        bids.map((level) => level.priceCents),
+        asks.map((level) => level.priceCents),
+      ),
+    [bids, asks],
+  );
 
   const plotLeft = 8;
   const plotRight = Math.max(width - DEPTH_AXIS_WIDTH, plotLeft + 40);
   const top = 26;
   const bottom = Math.max(height - X_AXIS_HEIGHT, top + 40);
 
-  if (mid === null) {
+  if (frame === null) {
     return (
       <div className="flex h-full min-h-[var(--chart-min,15rem)] items-center justify-center px-6 text-center text-sm text-ink-soft">
         No orders are waiting on either side.
       </div>
     );
   }
-  const lowest = buySteps.at(-1)?.priceCents ?? mid;
-  const highest = sellSteps.at(-1)?.priceCents ?? mid;
-  const half = Math.max(mid - lowest, highest - mid, mid * 0.02) * 1.08;
-  const xMin = mid - half;
-  const xMax = mid + half;
+  const { mid, min: xMin, max: xMax } = frame;
+  // Each side's steps inside the window, best first. The totals at each step are of that price and better, so
+  // leaving out the far ones changes none of them.
+  const shownBuys = buySteps.slice(0, frame.bids);
+  const shownSells = sellSteps.slice(0, frame.asks);
+  const furtherOut = [furtherOutWords("buy", bids.slice(frame.bids)), furtherOutWords("sell", asks.slice(frame.asks))]
+    .filter(Boolean)
+    .join(" ");
   const x = (cents: number) => plotLeft + ((cents - xMin) / (xMax - xMin)) * (plotRight - plotLeft);
-  const most = Math.max(buySteps.at(-1)?.total ?? 0, sellSteps.at(-1)?.total ?? 0, 1);
+  const most = Math.max(shownBuys.at(-1)?.total ?? 0, shownSells.at(-1)?.total ?? 0, 1);
   const yTop = most * 1.12;
   const y = (units: number) => bottom - (units / yTop) * (bottom - top);
   const unitTicks = ticks(0, yTop, Math.max(Math.round((bottom - top) / 50), 2)).filter((tick) => tick > 0);
@@ -1838,18 +1889,18 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
   };
 
   const stops: { side: "buy" | "sell"; index: number; price: number }[] = [
-    ...buySteps.map((step, index) => ({
+    ...shownBuys.map((step, index) => ({
       side: "buy" as const,
       index,
       price: step.priceCents,
     })),
-    ...sellSteps.map((step, index) => ({
+    ...shownSells.map((step, index) => ({
       side: "sell" as const,
       index,
       price: step.priceCents,
     })),
   ].sort((a, b) => a.price - b.price);
-  const focusedStep = focus ? (focus.side === "buy" ? buySteps[focus.index] : sellSteps[focus.index]) : undefined;
+  const focusedStep = focus ? (focus.side === "buy" ? shownBuys[focus.index] : shownSells[focus.index]) : undefined;
 
   const describe = (side: "buy" | "sell", step: Step) =>
     side === "buy"
@@ -1858,15 +1909,15 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
 
   const nearest = (pixel: number) => {
     const price = xMin + ((pixel - plotLeft) / (plotRight - plotLeft)) * (xMax - xMin);
-    if (price <= mid && buySteps.length > 0) {
+    if (price <= mid && shownBuys.length > 0) {
       // The deepest bid level at or above this price.
       let index = 0;
-      for (const [i, step] of buySteps.entries()) if (step.priceCents >= price) index = i;
+      for (const [i, step] of shownBuys.entries()) if (step.priceCents >= price) index = i;
       return { side: "buy" as const, index };
     }
-    if (sellSteps.length > 0) {
+    if (shownSells.length > 0) {
       let index = 0;
-      for (const [i, step] of sellSteps.entries()) if (step.priceCents <= price) index = i;
+      for (const [i, step] of shownSells.entries()) if (step.priceCents <= price) index = i;
       return { side: "sell" as const, index };
     }
     return null;
@@ -1913,7 +1964,7 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
         role="group"
         aria-roledescription="chart"
         aria-label={`Orders waiting in ${horseName}: how many shares buyers want at each price or more, and sellers offer at each price or less. The order book lists the best of the same orders. Use the left and right arrow keys to move between prices.`}
-        aria-describedby={liveId}
+        aria-describedby={furtherOut ? `${furtherOutId} ${liveId}` : liveId}
         onKeyDown={onKey}
         onBlur={() => keyboard && setFocus(null)}
         onPointerMove={(event) => {
@@ -1954,20 +2005,20 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
             <text x={width - 6} y={top - 12} textAnchor="end" fontSize={11} fill="var(--color-ink-faint)">
               Shares
             </text>
-            <path d={area(buySteps, xMin)} fill="var(--color-term-buy)" opacity={0.22} />
-            <path d={area(sellSteps, xMax)} fill="var(--color-term-sell)" opacity={0.24} />
-            <path d={line(buySteps, xMin)} fill="none" stroke="var(--color-term-buy)" strokeWidth={2} strokeLinejoin="round" />
-            <path d={line(sellSteps, xMax)} fill="none" stroke="var(--color-term-sell)" strokeWidth={2} strokeLinejoin="round" />
+            <path d={area(shownBuys, xMin)} fill="var(--color-term-buy)" opacity={0.22} />
+            <path d={area(shownSells, xMax)} fill="var(--color-term-sell)" opacity={0.24} />
+            <path d={line(shownBuys, xMin)} fill="none" stroke="var(--color-term-buy)" strokeWidth={2} strokeLinejoin="round" />
+            <path d={line(shownSells, xMax)} fill="none" stroke="var(--color-term-sell)" strokeWidth={2} strokeLinejoin="round" />
             <line x1={x(mid)} x2={x(mid)} y1={top - 6} y2={bottom} stroke="var(--color-ink-faint)" strokeDasharray="3 3" strokeWidth={1} />
             <text x={x(mid)} y={top - 12} textAnchor="middle" className="figure" fontSize={11} fill="var(--color-ink-soft)">
               Mid {dollars(Math.round(mid))}
             </text>
-            {buySteps.length > 0 && (
+            {shownBuys.length > 0 && (
               <text x={plotLeft + 6} y={top + 8} fontSize={11.5} fontWeight={600} fill="var(--color-ink-soft)">
                 Buyers
               </text>
             )}
-            {sellSteps.length > 0 && (
+            {shownSells.length > 0 && (
               <text x={plotRight - 6} y={top + 8} textAnchor="end" fontSize={11.5} fontWeight={600} fill="var(--color-ink-soft)">
                 Sellers
               </text>
@@ -2009,9 +2060,15 @@ export const DepthChart = memo(function DepthChart({ bids, asks, horseName }: De
           {keyboard && focus && focusedStep ? describe(focus.side, focusedStep) : ""}
         </p>
       </div>
-      <p className="px-3 pt-1.5 pb-2 text-xs text-ink-faint lg:border-t lg:border-term-line">
-        Each side adds up the shares waiting at its best price and beyond. Practice orders on sample data.
-      </p>
+      <div className="px-3 pt-1.5 pb-2 text-xs text-ink-faint lg:border-t lg:border-term-line">
+        {/* The orders the window leaves out come first, in a stronger ink than the standing line under them. */}
+        {furtherOut && (
+          <p id={furtherOutId} className="text-ink-soft">
+            {furtherOut}
+          </p>
+        )}
+        <p>Each side adds up the shares waiting at its best price and beyond. Practice orders on sample data.</p>
+      </div>
     </div>
   );
 });

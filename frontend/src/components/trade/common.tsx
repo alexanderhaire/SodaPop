@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { MarketStatsDto } from "@sodapop/shared";
-import { usd2 } from "../../lib/format.ts";
+import { percentSigned, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
 
 /** A horse's market named like a trading pair: its name in capitals, priced in US dollars. */
@@ -117,7 +117,10 @@ export function direction(cents: number | null | undefined): "up" | "down" | "fl
   return cents > 0 ? "up" : "down";
 }
 
-/** The 24-hour change in dollars and as a percentage, with an arrow. */
+/**
+ * The 24-hour change in dollars and as a percentage, with an arrow. A change too small to show as a percentage
+ * reads "+$0.01 (under 0.01%)": the dollars keep the sign and the arrow.
+ */
 export function Change({ stats, className }: { stats: MarketStatsDto; className?: string }) {
   const change = dayChange(stats);
   if (!change) return <span className={cx("text-ink-faint", className)}>–</span>;
@@ -137,8 +140,7 @@ export function Change({ stats, className }: { stats: MarketStatsDto; className?
       {way === "down" && <ArrowDown className="size-3.5" aria-hidden />}
       <span className="sr-only">{way === "up" ? "Up" : way === "down" ? "Down" : "No change,"}</span>
       {sign}
-      {usd2(Math.abs(change.cents))} ({sign}
-      {Math.abs(change.percent).toFixed(2)}%)
+      {usd2(Math.abs(change.cents))} ({percentSigned(change.percent)})
     </span>
   );
 }
@@ -159,8 +161,7 @@ export function ChangePercent({ stats, className }: { stats: MarketStatsDto; cla
       )}
     >
       <span className="sr-only">{way === "up" ? "Up " : way === "down" ? "Down " : "No change, "}</span>
-      {way === "up" ? "+" : way === "down" ? "−" : ""}
-      {Math.abs(change.percent).toFixed(2)}%
+      {percentSigned(change.percent, true)}
     </span>
   );
 }
