@@ -502,16 +502,19 @@ the demonstration site before real money depends on them:
   included, and who may buy follows the route the shares were sold under: under Regulation A, anyone at once; under
   Regulation Crowdfunding, accredited investors only in the first year; under Regulation D, nobody in the first year;
   under any other route, nobody until counsel says how;
-- trading pauses for a race the owners chose, from the start of race day until the result is posted, when the stable
-  says news is coming, and when SodaPop pauses it, and each pause ends with an auction at one price;
+- trading pauses when the stable says news is coming, when SodaPop pauses it, and for a race the owners chose, from the
+  start of race day until the result is posted or, at the latest, the end of the next day. While it is paused only
+  limit orders can be placed, and each pause ends with an auction at one price;
 - people who work with the horse cannot trade while it is paused or a chosen race is pending, and their trades are
   shown by group, never by name;
 - each order records whether it came from the website, an AI assistant or a program.
 
-**The trading screen.** Each horse that trades has a screen laid out like an exchange's advanced view: the last price
-and the day's change, candles with the shares traded and the value on the books, the depth of the book, the order book,
-the latest trades, an order box and the member's own orders, refreshed every few seconds. It is what members will
-expect of the real market, built on the practice market so it can be tried first.
+**The trading screen.** Each horse that trades has a trading screen: the last price and its change over 24 hours,
+candles with the shares traded and, as the member chooses, the value on the books, the depth of the book, the order
+book, the recent trades, an order box and the member's own orders, refreshed every few seconds, with a notice and
+greyed figures when the prices may be out of date. A phone gets its own layout, with Charts and Trade tabs, and pages
+list every market, with a watchlist, and each member's orders in every horse. It is what members will expect of the
+real market, built on the practice market so it can be tried first.
 
 **Assistants.** A member connects Claude to their own account, with OAuth for Claude's apps or a key for Claude Code,
 and chooses separately whether it may trade. The server tells the assistant to place only orders the member asked

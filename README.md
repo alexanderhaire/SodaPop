@@ -139,9 +139,11 @@ real market:
 - A buyer passes the same checks as at a reservation, and who may buy follows
   the route the shares were sold under. Shares sold under Regulation D, for one,
   do not trade in their first year.
-- Trading pauses on the day of a race the owners chose, until its result is
-  posted, and when the stable says news is coming, until the news is posted.
-  It reopens with an auction at one price.
+- Trading pauses when the stable says news is coming, until the news is
+  posted, and for a race the owners chose, from the start of race day until
+  its result is posted or, at the latest, the end of the next day. SodaPop can
+  pause it too. While it is paused only limit orders can be placed, and it
+  reopens with an auction at one price.
 - People who work with the horse cannot trade while it is paused or a race the
   owners chose is pending. Their trades are shown by group, never by name.
 - Each day's last trade is drawn on the chart beside the value on the books,
@@ -161,20 +163,56 @@ bar of shares traded nears the tallest recent one, and make no more than 1,500
 trades a day; `SAMPLE_TRADERS=off` stops them.
 
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
-laid out like an exchange's advanced view, with each horse's market named like
-a trading pair (Soda Pop's is SODAPOP-USD): a pair selector with search, the
-last price, its change over 24 hours and the 24 hours' volume, high and low; a
-candle chart by the hour, four hours, day or week, with the shares traded under
-it and the value on the books across it, and the depth of the book; the order
-book and the latest trades, side by side as tabs; an order box for limit and
-market orders that shows what an order would trade now; and the member's open
-orders (with Cancel all), order history and shares. It refreshes itself every
-few seconds, says when a waiting order trades, and remembers the chart's
-settings. Rising candles are hollow and falling ones filled, so colour is
-never the only cue, and a table, the arrow keys and descriptions for screen
-readers give every figure. Its figures come from the web app's own API
-(`/api/markets`, and `market` and `market/candles` under each horse), which is
-not versioned and may change.
+with each horse's market named like a trading pair (Soda Pop's is
+SODAPOP-USD). On a screen at least 1,024 pixels wide, such as a desktop's, it
+shows a bar with links to the markets, the horse's page and the member's
+shares and orders; a market selector with search; the last price, its change
+over 24 hours, the 24 hours' volume, high and low, and the value on the books;
+a chart; the order book and the recent trades, as two tabs; an order box for
+limit and market orders that shows what an order would trade now; and the
+member's open orders (with Cancel all), order history and shares.
+
+A narrower screen, such as a phone's, gets its own layout: a bar along the top
+with the menu, the market and its change over 24 hours (which opens the list
+of markets), help on how the market works, and notifications of the member's
+orders that traded; a Charts tab with the price, a link to the horse's page, a
+star to watch the horse, the market's figures, the chart, and tabs for the
+order book, recent trades, the member's shares and their open orders, with Buy
+and Sell pinned at the bottom (under the chart instead on a screen 500 pixels
+tall or less, such as a phone on its side); a Trade tab with the order box and
+the best prices in the book under it; and a bar along the bottom to Markets,
+Trade, Portfolio and History. `/markets` lists every market, with search and a
+watchlist of the horses starred, and `/orders` the member's orders in every
+horse: Open orders lists every order still open, each with Cancel, and Order
+history the ones traded or cancelled among their latest 100 orders.
+
+The chart draws a candle for each span with trades: 15 minutes, an hour, 4
+hours, 6 hours (where it starts), a day or a week. By default candles are
+filled whichever way the price went, and only their colour tells a rise from a
+fall; the member can pick hollow candles instead, which are hollow when the
+price rose. A key names the colours, Rose and Fell: over the chart on a desktop,
+under it on a phone. The member can also pick a line through the closes, the
+depth of the book, or the candles as a table, newest first. The shares traded
+are drawn under the price, and the value on the books and a 20-candle moving
+average across it, each as the member chooses: a desktop starts with the
+shares traded and the value on the books, a phone with the shares traded
+alone. A table, the arrow keys and descriptions for screen readers give every
+figure.
+
+The screen refreshes itself every few seconds and says when one of the
+member's open orders trades. The order box takes its price from the book, the
+best price on the other side, when it opens and when the member changes side,
+until they type a price or pick one in the book or with Bid, Mid or Ask. It
+never changes the price by itself. If the last refresh failed, or no fresh
+answer has come for more than 10 seconds, a notice says the prices may be out
+of date, and the figures, chart, book and trades turn grey until fresh ones
+come. A market or a chart that cannot be loaded says so and why, with Try
+again, and while SodaPop cannot be reached the screen keeps asking, so the
+market comes back by itself. The chart's settings and the horses being watched
+are kept in the browser. The figures come from the web app's own API
+(`/api/markets`, `market` and `market/candles` under each horse, and
+`/api/orders` for the member's own orders), which is not versioned and may
+change.
 
 **Members can connect an AI assistant to their own account.** Under Account,
 Assistants and programs, a member connects Claude, or any program that speaks
