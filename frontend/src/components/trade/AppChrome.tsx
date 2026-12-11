@@ -33,6 +33,7 @@ import {
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
   MARKET_ORDER_BAND_BPS,
+  MARKET_ORDER_REFERENCE_BAND_BPS,
   MAX_OPEN_ORDERS_PER_HORSE,
   type MarketOrderDto,
   type MarketStatsDto,
@@ -432,7 +433,9 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
         </HelpTopic>
         <HelpTopic title="Market orders">
           A market order takes the best prices on offer at once, going no more than {MARKET_ORDER_BAND_BPS / 100}% past the best one.
-          Whatever does not trade at once is cancelled, never left waiting.
+          Whatever does not trade at once is cancelled, never left waiting. When the best price is itself more than{" "}
+          {MARKET_ORDER_REFERENCE_BAND_BPS / 100}% from the last price, a market order is refused: a limit order trades at the price you
+          name.
         </HelpTopic>
         <HelpTopic title="Which order trades first">The best price trades first. At the same price, the order placed first does.</HelpTopic>
         <HelpTopic title="Your own orders">
@@ -442,7 +445,7 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
           Trading pauses on race day for a race the owners chose, until the result is posted or, at the latest, the end of the next day, and
           when the stable says news is coming, until the news is posted. SodaPop can pause trading too. While it is paused only limit orders
           can be placed. They wait, and trading reopens with an auction: every order that can trade does, at one price. People who work with
-          the horse cannot trade while a race the owners chose is pending or trading is paused.
+          the horse cannot trade while a race the owners chose is pending or trading is paused, and take no part in that auction.
         </HelpTopic>
         <HelpTopic title="Who may buy">
           That depends on how the shares were first sold. Shares sold under Regulation Crowdfunding, for example, can be resold in their

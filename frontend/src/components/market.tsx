@@ -595,7 +595,8 @@ export function MarketBoard({ offering, market }: { offering: OfferingDetailDto;
         </p>
         <p>
           <strong className="font-semibold text-ink">People who work with the horse</strong> say so when they buy. Their trades are marked
-          by what they do, and they cannot trade while trading is paused or a chosen race is pending.
+          by what they do. They cannot trade while trading is paused or a chosen race is pending, and take no part in the auction that
+          reopens trading.
         </p>
         <p>
           <strong className="font-semibold text-ink">From an AI assistant.</strong> Members can connect Claude or another assistant to

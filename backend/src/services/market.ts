@@ -2,7 +2,8 @@
  * The practice market: members buy and sell shares in a racing horse with
  * each other, matched by price and then by time. A limit order waits in the
  * book for its price; a market order trades at once within a band of the
- * best price on offer, and what it cannot trade is cancelled.
+ * best price on offer, and what it cannot trade is cancelled. It is refused
+ * when the best price is itself a long way from the last one.
  *
  * It runs only while the site holds sample data. Shares in a horse are
  * securities, and a real market in them belongs to a registered
@@ -20,8 +21,8 @@
  *     reopens with an auction at one price;
  *   - people who work with the horse (the stable, its trainer's side, staff,
  *     vet, riders, SodaPop staff) cannot trade while a race the owners chose is
- *     pending or the market is paused, and their trades are published by group,
- *     never by name.
+ *     pending or the market is paused, take no part in the auction that
+ *     reopens it, and their trades are published by group, never by name.
  *
  * A trade moves shares between members in the cap table. No money moves.
  */
@@ -30,7 +31,9 @@ import {
   auctionPrice,
   formatUsd,
   MARKET_ORDER_BAND_BPS,
+  MARKET_ORDER_REFERENCE_BAND_BPS,
   marketOrderLimit,
+  marketOrderTooFar,
   MAX_OPEN_ORDERS_PER_HORSE,
   resaleRule,
   addCalendarDays,
@@ -113,36 +116,48 @@ export function marketAvailability(row: Row, practiceOn: boolean, todayIso: stri
 /** Race day and the day after: the longest a race holds trading up when no result is posted. */
 const RACE_PAUSE_DAYS = 1;
 
+interface ChosenRace {
+  raceDate: string;
+  track: string;
+}
+
 /**
- * The race the owners chose, until its result is posted: recorded in the books,
- * or posted as news on or after race day (a result, or word that the horse
- * did not run). A result is public at the track within minutes, so if the
- * stable has posted nothing by the end of the day after the race, the race no
- * longer holds trading up.
+ * The races the owners chose whose results are still to come, earliest first.
+ * Owners can choose the race after next before the next one is run, so there
+ * can be more than one.
+ *
+ * A race stops counting when its result is recorded in the books, when the
+ * stable posts a race result as news on or after race day (which is also how
+ * it says the horse did not run), or when the stable keeps the horse out of
+ * it before race day (the stop on its vote). No other news ends it: word that
+ * another vote has opened is not a result. A result is public at the track
+ * within minutes, so if nothing has been posted by the end of the day after
+ * the race, the race no longer holds trading up.
  */
-async function pendingChosenRace(db: Queryable, offeringId: string): Promise<{ raceDate: string; track: string } | null> {
-  const race = await one(
-    db,
-    `SELECT o.race_date, o.track
-       FROM race_votes v
-       JOIN race_vote_options o ON o.vote_id = v.id AND o.id = v.winner_option_id
-      WHERE v.offering_id = $1 AND v.status = 'closed' AND v.stop_reason IS NULL
-        AND NOT EXISTS (SELECT 1 FROM races r WHERE r.offering_id = v.offering_id AND r.race_date = o.race_date AND r.voided_at IS NULL)
-      ORDER BY o.race_date DESC
-      LIMIT 1`,
-    [offeringId],
-  );
-  if (!race) return null;
-  const raceDate = String(race.race_date);
-  if (addCalendarDays(raceDate, RACE_PAUSE_DAYS) < today()) return null;
-  const posted = await one(
-    db,
-    `SELECT 1 FROM updates
-      WHERE offering_id = $1 AND visibility = 'public' AND kind IN ('race_result', 'race_entry') AND created_at >= $2
-      LIMIT 1`,
-    [offeringId, startOfDayIn(calendarTimeZone(), raceDate)],
-  );
-  return posted ? null : { raceDate, track: race.track };
+async function pendingChosenRaces(db: Queryable, offeringId: string): Promise<ChosenRace[]> {
+  const [races, result] = await Promise.all([
+    db.query(
+      `SELECT o.race_date, o.track
+         FROM race_votes v
+         JOIN race_vote_options o ON o.vote_id = v.id AND o.id = v.winner_option_id
+        WHERE v.offering_id = $1 AND v.status = 'closed' AND v.stop_reason IS NULL AND o.race_date >= $2
+          AND NOT EXISTS (SELECT 1 FROM races r WHERE r.offering_id = v.offering_id AND r.race_date = o.race_date AND r.voided_at IS NULL)
+        ORDER BY o.race_date, v.closed_at`,
+      [offeringId, addCalendarDays(today(), -RACE_PAUSE_DAYS)],
+    ),
+    one(db, `SELECT MAX(created_at) AS posted_at FROM updates WHERE offering_id = $1 AND visibility = 'public' AND kind = 'race_result'`, [
+      offeringId,
+    ]),
+  ]);
+  const postedAt = result?.posted_at ? new Date(result.posted_at).getTime() : null;
+  return races
+    .map((race) => ({ raceDate: String(race.race_date), track: String(race.track) }))
+    .filter((race) => postedAt === null || postedAt < startOfDayIn(calendarTimeZone(), race.raceDate).getTime());
+}
+
+/** The first of them: the race people who work with the horse are waiting on. */
+async function pendingChosenRace(db: Queryable, offeringId: string): Promise<ChosenRace | null> {
+  return (await pendingChosenRaces(db, offeringId))[0] ?? null;
 }
 
 export async function currentPause(db: Queryable, offeringId: string): Promise<MarketPauseDto | null> {
@@ -152,8 +167,9 @@ export async function currentPause(db: Queryable, offeringId: string): Promise<M
   );
   const first = paused[0];
   if (first) return { kind: first.kind as PauseKind, since: isoRequired(first.started_at), note: first.note, id: first.id };
-  const race = await pendingChosenRace(db, offeringId);
-  if (race && race.raceDate <= today()) {
+  const day = today();
+  const race = (await pendingChosenRaces(db, offeringId)).find((chosen) => chosen.raceDate <= day);
+  if (race) {
     return {
       kind: "race_day",
       since: race.raceDate,
@@ -241,14 +257,46 @@ async function unitsOf(db: Queryable, offeringId: string, userId: string) {
 /**
  * Whether a resting order may still trade when it is matched. Orders are
  * checked when placed; this catches what changed since: an identity check
- * withdrawn, an insider's window closing, a call for money falling due.
+ * withdrawn, an insider's window closing, a limit falling as a licence runs
+ * out, a call for money falling due.
+ *
+ * `reopening` is the auction that ends a pause. People who work with the
+ * horse take no part in it: the price there is set on news they had first,
+ * and a waiting order they could cancel or leave as the news suited them.
  */
-async function restingOrderProblem(db: Queryable, config: Config, row: Row, rule: ResaleRule, order: Row): Promise<string | null> {
+async function restingOrderProblem(
+  db: Queryable,
+  config: Config,
+  row: Row,
+  rule: ResaleRule,
+  order: Row,
+  reopening = false,
+): Promise<string | null> {
   if (await insiderKindOf(db, row, order.user_id)) {
+    if (reopening) {
+      return "Cancelled when trading reopened: people who work with the horse take no part in the auction that reopens it. You can place the order again now.";
+    }
     const blocked = await insiderBlock(db, row.id, null);
     if (blocked) return blocked;
   }
-  if (order.side === "buy") return buyerProblem(db, config, row, rule, order.user_id);
+  if (order.side === "buy") {
+    const problem = await buyerProblem(db, config, row, rule, order.user_id);
+    if (problem) return problem;
+    const { maxUnits: cap } = await memberLimit(db, row, row.horse_breed, order.user_id);
+    if (cap === null) return null;
+    const { owned } = await unitsOf(db, row.id, order.user_id);
+    const left = Number(order.units) - Number(order.units_filled);
+    if (owned + left > cap) {
+      return `One member may hold up to ${cap} shares in this horse, and with the shares you hold this order would now pass that. Place a smaller one.`;
+    }
+    try {
+      await checkHorseLimitThroughStable(db, row, order.user_id, owned, left, cap);
+    } catch (error) {
+      if (error instanceof HttpError) return error.message;
+      throw error;
+    }
+    return null;
+  }
   const units = await unitsOf(db, row.id, order.user_id);
   if (units.callDue) return "Your share of an open call for money on this horse is due. Pay it before selling.";
   if (units.owned < order.units - order.units_filled) return "You no longer own the shares this order offered.";
@@ -257,11 +305,13 @@ async function restingOrderProblem(db: Queryable, config: Config, row: Row, rule
 
 // --- placing and matching ---------------------------------------------------------------------
 
-async function closeOrder(db: Queryable, orderId: string, reason: string): Promise<void> {
-  await db.query(`UPDATE market_orders SET status = 'cancelled', closed_at = now(), cancel_reason = $2 WHERE id = $1 AND status = 'open'`, [
-    orderId,
-    reason,
-  ]);
+/** Cancel a waiting order. `at` is the moment of the trade or order that caused it; the database's clock when left out. */
+async function closeOrder(db: Queryable, orderId: string, reason: string, at: Date | null = null): Promise<void> {
+  await db.query(
+    `UPDATE market_orders SET status = 'cancelled', closed_at = COALESCE($3::timestamptz, now()), cancel_reason = $2
+      WHERE id = $1 AND status = 'open'`,
+    [orderId, reason, at],
+  );
 }
 
 async function fillOrder(db: Queryable, orderId: string, units: number, at: Date): Promise<void> {
@@ -331,11 +381,14 @@ async function openOrders(db: Queryable, offeringId: string, side: "buy" | "sell
   );
 }
 
-async function referencePrice(db: Queryable, row: Row): Promise<number | null> {
+/** The price a horse's market measures from: its last trade, or the value on the books while nothing has traded. */
+async function referencePrice(db: Queryable, row: Row): Promise<{ cents: number; from: "last_trade" | "books" } | null> {
   const last = await one(db, `SELECT price_cents FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 1`, [
     row.id,
   ]);
-  return last ? Number(last.price_cents) : bookValuePerShare(db, row);
+  if (last) return { cents: Number(last.price_cents), from: "last_trade" };
+  const books = await bookValuePerShare(db, row);
+  return books === null ? null : { cents: books, from: "books" };
 }
 
 /**
@@ -357,9 +410,9 @@ async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleR
     ];
     let dropped = false;
     for (const order of crossing) {
-      const problem = await restingOrderProblem(db, config, row, rule, order);
+      const problem = await restingOrderProblem(db, config, row, rule, order, true);
       if (problem) {
-        await closeOrder(db, order.id, problem);
+        await closeOrder(db, order.id, problem, at);
         dropped = true;
       }
     }
@@ -369,7 +422,7 @@ async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleR
     const price = auctionPrice(
       bids.map((bid) => ({ limitPriceCents: Number(bid.limit_price_cents), units: left(bid) })),
       asks.map((ask) => ({ limitPriceCents: Number(ask.limit_price_cents), units: left(ask) })),
-      await referencePrice(db, row),
+      (await referencePrice(db, row))?.cents ?? null,
     );
     if (!price) return traded;
     const buyers = bids.filter((bid) => Number(bid.limit_price_cents) >= price.priceCents);
@@ -382,7 +435,7 @@ async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleR
       const sell = sellers[s]!;
       if (buy.user_id === sell.user_id) {
         // Never trade a member with themselves: the later order gives way.
-        await closeOrder(db, Number(buy.seq) > Number(sell.seq) ? buy.id : sell.id, "Cancelled: it would have traded with your own order.");
+        await closeOrder(db, Number(buy.seq) > Number(sell.seq) ? buy.id : sell.id, "Cancelled: it would have traded with your own order.", at);
         break;
       }
       const units = Math.min(toFill, left(buy), left(sell));
@@ -413,12 +466,12 @@ async function matchIncoming(db: Queryable, config: Config, row: Row, rule: Resa
     if (!counter) break;
     if (counter.user_id === order.user_id) {
       // placeOrder refuses an order that would reach the member's own; should one get here, it gives way.
-      await closeOrder(db, order.id, "Cancelled: it would have traded with your own order.");
+      await closeOrder(db, order.id, "Cancelled: it would have traded with your own order.", at);
       break;
     }
     const problem = await restingOrderProblem(db, config, row, rule, counter);
     if (problem) {
-      await closeOrder(db, counter.id, problem);
+      await closeOrder(db, counter.id, problem, at);
       continue;
     }
     const units = Math.min(Number(order.units) - Number(order.units_filled), Number(counter.units) - Number(counter.units_filled));
@@ -471,7 +524,8 @@ export async function placeOrder(
       );
     }
 
-    const insider = await insiderKindOf(tx, row, user.id);
+    // A buyer who says in this very order that they work with the horse counts as one for it.
+    const insider = (await insiderKindOf(tx, row, user.id)) ?? (input.side === "buy" ? (input.insiderRole ?? null) : null);
     if (insider) {
       const blocked = await insiderBlock(tx, row.id, pause);
       if (blocked) throw conflict(blocked);
@@ -523,7 +577,7 @@ export async function placeOrder(
         if (!best || best.user_id === user.id) break;
         const problem = await restingOrderProblem(tx, ctx.config, row, rule, best);
         if (!problem) break;
-        await closeOrder(tx, best.id, problem);
+        await closeOrder(tx, best.id, problem, at);
       }
       if (!best) {
         throw conflict(
@@ -532,7 +586,20 @@ export async function placeOrder(
             : "Nobody is bidding right now, so a market order has nobody to sell to. A limit order waits in the book for a buyer.",
         );
       }
-      limitPriceCents = marketOrderLimit(input.side, Number(best.limit_price_cents));
+      // One far-off order alone in a thin book is still the best price: the last price is the second measure.
+      const bestCents = Number(best.limit_price_cents);
+      const reference = await referencePrice(tx, row);
+      if (reference && marketOrderTooFar(input.side, bestCents, reference.cents)) {
+        const far = `more than ${MARKET_ORDER_REFERENCE_BAND_BPS / 100}% ${input.side === "buy" ? "above" : "below"} ${
+          reference.from === "last_trade" ? "the last price" : "the value on the books"
+        } (${formatUsd(reference.cents, { cents: "always" })})`;
+        throw conflict(
+          input.side === "buy"
+            ? `The lowest price on offer is ${formatUsd(bestCents, { cents: "always" })}, ${far}. A market order does not buy that far from it. To buy at that price, place a limit order.`
+            : `The highest bid is ${formatUsd(bestCents, { cents: "always" })}, ${far}. A market order does not sell that far from it. To sell at that price, place a limit order.`,
+        );
+      }
+      limitPriceCents = marketOrderLimit(input.side, bestCents);
     } else {
       if (input.limitPriceCents === undefined)
         throw new HttpError(400, "bad_request", "Enter a price.", { limitPriceCents: "Enter a price" });
@@ -618,6 +685,7 @@ export async function placeOrder(
           : unitsTraded > 0
             ? `No buyer bid for the other ${rest} ${band}, so they were not sold.`
             : `No buyer was left bidding ${band}, so nothing was sold.`,
+        at,
       );
     }
     const saved = await one(tx, `${ORDER_SELECT} WHERE mo.id = $1`, [id]);

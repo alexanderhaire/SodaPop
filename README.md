@@ -133,19 +133,25 @@ the company plan). On a site showing sample data, members can try one: a
 practice market in each racing horse's shares. Limit orders wait in the book
 and are matched by price and then by time. Market orders trade at once at the
 best prices on offer, going no more than 5% past the best one, and whatever
-cannot trade at once is cancelled. It keeps the rules the plan sets for the
-real market:
+cannot trade at once is cancelled. A market order is refused when the best
+price is itself more than 20% from the last price, so one far-off order alone
+in a thin book is never taken by one. It keeps the rules the plan sets for
+the real market:
 
 - A buyer passes the same checks as at a reservation, and who may buy follows
   the route the shares were sold under. Shares sold under Regulation D, for one,
-  do not trade in their first year.
+  do not trade in their first year. A waiting order is checked again when it
+  is matched: a bid that no longer fits its member's limit is cancelled.
 - Trading pauses when the stable says news is coming, until the news is
   posted, and for a race the owners chose, from the start of race day until
-  its result is posted or, at the latest, the end of the next day. SodaPop can
-  pause it too. While it is paused only limit orders can be placed, and it
-  reopens with an auction at one price.
+  its result is posted or, at the latest, the end of the next day. Only a
+  result ends a race-day pause: other news, such as the next vote opening,
+  does not. SodaPop can pause it too. While it is paused only limit orders can
+  be placed, and it reopens with an auction at one price.
 - People who work with the horse cannot trade while it is paused or a race the
-  owners chose is pending. Their trades are shown by group, never by name.
+  owners chose is pending, from the order in which they first say so, and they
+  take no part in the auction that reopens trading. Their trades are shown by
+  group, never by name.
 - Each day's last trade is drawn on the chart beside the value on the books,
   and while a horse trades, anyone who can see it can see its books, as a buyer
   would need to.

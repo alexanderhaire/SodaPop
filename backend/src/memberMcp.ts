@@ -456,7 +456,7 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
     {
       title: "Place an order",
       description:
-        "Place a practice order to buy or sell shares in a horse. A limit order (the default) names a price limit: it trades at once with any order it meets, at that order's price, and otherwise waits in the book until it trades or is cancelled. A market order takes the best prices on offer at once, going no more than 5% past the best one, and whatever it cannot trade is cancelled. Only place an order the member asked for, after saying its terms back to them.",
+        "Place a practice order to buy or sell shares in a horse. A limit order (the default) names a price limit: it trades at once with any order it meets, at that order's price, and otherwise waits in the book until it trades or is cancelled. A market order takes the best prices on offer at once, going no more than 5% past the best one, and whatever it cannot trade is cancelled; it is refused when the best price is more than 20% from the last price, and a limit order is the way to trade there. Only place an order the member asked for, after saying its terms back to them.",
       inputSchema: {
         slug: z.string().min(1).max(120).describe("The horse's slug."),
         side: z.enum(["buy", "sell"]),

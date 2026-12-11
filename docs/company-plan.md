@@ -501,18 +501,22 @@ races nobody re-values the horse (section 8 and question 20).
 the demonstration site before real money depends on them:
 
 - limit orders, matched by price and then by time, each trade at the price of the order that was waiting, and
-  market orders, which trade at once at the best prices on offer but go no more than 5% past the best one, so a thin
-  book cannot fill one at any price;
+  market orders, which trade at once at the best prices on offer but go no more than 5% past the best one, and are
+  refused when the best price is itself more than 20% from the last price (or from the value on the books while
+  nothing has traded), so a thin book cannot fill one at any price;
 - nobody trades with themselves: an order that would reach the member's own order is refused;
 - a buyer passes the checks of a reservation, the per-member limit, licences and shares held through a stable
   included, and who may buy follows the route the shares were sold under: under Regulation A, anyone at once; under
   Regulation Crowdfunding, accredited investors only in the first year; under Regulation D, nobody in the first year;
-  under any other route, nobody until counsel says how;
+  under any other route, nobody until counsel says how. The checks are made again when a waiting order is matched: a
+  bid that no longer fits its member's limit, because a licence ran out, is cancelled and not filled;
 - trading pauses when the stable says news is coming, when SodaPop pauses it, and for a race the owners chose, from the
-  start of race day until the result is posted or, at the latest, the end of the next day. While it is paused only
-  limit orders can be placed, and each pause ends with an auction at one price;
-- people who work with the horse cannot trade while it is paused or a chosen race is pending, and their trades are
-  shown by group, never by name;
+  start of race day until the result is posted or, at the latest, the end of the next day. Every race the owners have
+  chosen counts, not only the latest, and only a result ends a race-day pause: word that the next vote has opened does
+  not. While it is paused only limit orders can be placed, and each pause ends with an auction at one price;
+- people who work with the horse cannot trade while it is paused or a chosen race is pending, from the very order in
+  which they say they work with it, and they take no part in the auction that ends a pause: the price there is set on
+  news they had first. Their trades are shown by group, never by name;
 - each order records whether it came from the website, an AI assistant or a program.
 
 **The trading screen.** Each horse that trades has a trading screen: the last price and its change over 24 hours,

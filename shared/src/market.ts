@@ -61,6 +61,23 @@ export function marketOrderLimit(side: OrderSide, bestCents: number): number {
     : Math.max(Math.floor((bestCents * (10_000 - MARKET_ORDER_BAND_BPS)) / 10_000), 1);
 }
 
+/** How far from the last price the best price on offer may be for a market order to take it: 20%. */
+export const MARKET_ORDER_REFERENCE_BAND_BPS = 2_000;
+
+/**
+ * Whether the best price on offer is too far from the reference (the last
+ * trade, or the value on the books when nothing has traded yet) for a market
+ * order to take it: more than MARKET_ORDER_REFERENCE_BAND_BPS above it for a
+ * buy, or below it for a sell. The band past the best price cannot protect an
+ * order when the best price is itself a long way off, as the only order in a
+ * thin book can be. Whole numbers only.
+ */
+export function marketOrderTooFar(side: OrderSide, bestCents: number, referenceCents: number): boolean {
+  return side === "buy"
+    ? bestCents * 10_000 > referenceCents * (10_000 + MARKET_ORDER_REFERENCE_BAND_BPS)
+    : bestCents * 10_000 < referenceCents * (10_000 - MARKET_ORDER_REFERENCE_BAND_BPS);
+}
+
 export interface BookLevel {
   priceCents: number;
   units: number;

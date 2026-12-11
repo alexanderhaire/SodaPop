@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auctionPrice, aYearAfter, marketOrderLimit, resaleRule, sweepBook } from "../src/market.ts";
+import { auctionPrice, aYearAfter, marketOrderLimit, marketOrderTooFar, resaleRule, sweepBook } from "../src/market.ts";
 
 describe("who may buy shares after the offering", () => {
   it("lets anyone buy Regulation A shares at once", () => {
@@ -77,6 +77,16 @@ describe("a market order", () => {
     expect(marketOrderLimit("buy", 33)).toBe(35);
     expect(marketOrderLimit("sell", 33)).toBe(31);
     expect(marketOrderLimit("sell", 1)).toBe(1);
+  });
+
+  it("does not take a best price more than 20% from the last one", () => {
+    expect(marketOrderTooFar("buy", 12_000, 10_000)).toBe(false);
+    expect(marketOrderTooFar("buy", 12_001, 10_000)).toBe(true);
+    expect(marketOrderTooFar("sell", 8_000, 10_000)).toBe(false);
+    expect(marketOrderTooFar("sell", 7_999, 10_000)).toBe(true);
+    // A low price is never too far for a buyer, nor a high one for a seller.
+    expect(marketOrderTooFar("buy", 1, 10_000)).toBe(false);
+    expect(marketOrderTooFar("sell", 100_000_000, 10_000)).toBe(false);
   });
 
   it("is estimated by walking the book from the best price to the limit", () => {

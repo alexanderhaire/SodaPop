@@ -375,7 +375,7 @@ export async function stopRaceVote(
       (await one(tx, `SELECT * FROM race_vote_options WHERE id = $1`, [vote.winner_option_id])) as Row,
     );
     if (winner.raceDate < today(now)) {
-      throw conflict("The race owners chose has already been run. Post what happened as news instead.");
+      throw conflict("The race owners chose has already been run. Post what happened as a race result instead.");
     }
     await tx.query(`UPDATE race_votes SET stop_reason = $2, stopped_at = $3, stopped_by_user_id = $4 WHERE id = $1`, [
       voteId,

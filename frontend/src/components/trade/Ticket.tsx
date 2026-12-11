@@ -10,7 +10,9 @@ import { useLocation } from "react-router";
 import {
   INSIDER_ROLES,
   MARKET_ORDER_BAND_BPS,
+  MARKET_ORDER_REFERENCE_BAND_BPS,
   marketOrderLimit,
+  marketOrderTooFar,
   sweepBook,
   type InsiderRole,
   type MarketDto,
@@ -41,6 +43,7 @@ const INSIDER_CHOICES: { value: InsiderRole | "no" | ""; label: string }[] = [
 ];
 
 const BAND = `${MARKET_ORDER_BAND_BPS / 100}%`;
+const FAR = `${MARKET_ORDER_REFERENCE_BAND_BPS / 100}%`;
 
 /** A price the book suggests for a side: what it would trade against now. */
 export function suggestedPrice(market: MarketDto, side: OrderSide): number | null {
@@ -150,7 +153,15 @@ export function Ticket({
   const others = firstMine === -1 ? opposite : opposite.slice(0, firstMine);
   const sweep = units !== null && units > 0 && reach !== null && reach > 0 ? sweepBook(side, others, units, reach) : null;
 
-  const marketRefused = type === "market" && (paused || best === null);
+  // A market order is measured against the last price as well: one far-off order alone in the book is not taken.
+  const measure =
+    market.stats.lastPriceCents !== null
+      ? { cents: market.stats.lastPriceCents, words: "the last price" }
+      : market.bookValuePerShareCents !== null
+        ? { cents: market.bookValuePerShareCents, words: "the value on the books" }
+        : null;
+  const tooFar = type === "market" && best !== null && measure !== null && marketOrderTooFar(side, best, measure.cents);
+  const marketRefused = type === "market" && (paused || best === null || tooFar);
   const canSend =
     !blocked &&
     !marketRefused &&
@@ -346,6 +357,12 @@ export function Ticket({
                       <>
                         {side === "buy" ? "Nobody is selling" : "Nobody is bidding"} right now, so a market order has nothing to trade with.
                         A limit order waits in the book.
+                      </>
+                    ) : tooFar && measure ? (
+                      <>
+                        The {side === "buy" ? "lowest price on offer" : "highest bid"} is {usd2(best)}, more than {FAR}{" "}
+                        {side === "buy" ? "above" : "below"} {measure.words} ({usd2(measure.cents)}). A market order does not trade that
+                        far from it. A limit order trades at the price you name.
                       </>
                     ) : (
                       <>
