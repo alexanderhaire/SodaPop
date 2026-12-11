@@ -159,15 +159,17 @@ market about 1,400 past trades: months of quiet trading, then three busy weeks
 with trades every 8 to 30 minutes from 7am to 11pm New York time. The first
 start makes them in the background. Until they are in, members' orders are
 refused, on the site (with a 409) and through an assistant, with "The practice
-market opens in a minute or two, once its sample trades are in."
+market opens once its sample trades are in, usually within a few minutes."
 
 While someone has a market open, sample members keep trading in it, a share at
 a time, so its prices move as they watch. These trades slow down and then pause
 as the newest six-hour bar of shares traded nears a typical recent one. A
 visitor's order priced better than the fair price the sample members' orders
 gather around, an offer below it or a bid above it, is taken soon, 1 to 10
-shares at a time, however tall the bar is. They make no more than 1,500 trades
-a day, and `SAMPLE_TRADERS=off` stops them.
+shares at a time, however tall the bar is, if its price is no more than 10%
+beyond the range they trade in; one further off, such as an offer at $1, waits
+untaken. They make no more than 1,500 trades a day, and `SAMPLE_TRADERS=off`
+stops them.
 
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
 with each horse's market named like a trading pair (Soda Pop's is

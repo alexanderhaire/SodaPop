@@ -77,7 +77,7 @@ in production:
 | `TIME_ZONE` | `America/New_York` unless most of your racing is elsewhere | The one calendar SodaPop keeps: which day "today" is for the books, payouts, race dates and owners' votes, for every stable and member. Set it before launch; changing it later moves the line between one day and the next. |
 | `PUBLIC_URL` | The site's address, such as `https://sodapop.example`, with no path | Programs that sign in to a member's account through OAuth, Claude's apps among them, are told this address as the one that signs them in, and the links in assistants' answers start with it. Unset, it is read from each request, which works behind one proxy at one address. Set it once the site answers at more than one address, such as Railway's and your own domain. |
 | `PRACTICE_MARKET` | Leave it unset | Members can buy and sell shares with each other in a practice market only while the database holds sample data. On a site without sample data it never runs, whatever this says. `false` turns it off on a demonstration site too. |
-| `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. These trades slow down and then pause as the newest six-hour bar of shares traded nears a typical recent one: the 75th percentile of the 45 bars before it, times a factor from 0.8 to 1.4 chosen once for each span. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken soon, 1 to 10 shares at a time, however tall the bar is. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
+| `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. These trades slow down and then pause as the newest six-hour bar of shares traded nears a typical recent one: the 75th percentile of the 45 bars before it, times a factor from 0.8 to 1.4 chosen once for each span. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken soon, 1 to 10 shares at a time, however tall the bar is, if its price is no more than 10% beyond the band they trade in (from the book value less 4% and $4 to the book value plus 10% and $4); one further off, such as an offer at $1 or a bid at $500, waits untaken, and the other side of the book stays empty until it is cancelled. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
 
 The server creates its tables, and applies any later changes to them, each time
 it starts. There is no separate migration step.
@@ -86,14 +86,19 @@ On a site with sample data, the first start with the practice market on also
 makes the market's history once the server is listening: about 1,400 sample
 trades in Soda Pop's shares, then the orders waiting in its book. Until that is
 done, the API answers members' orders with a 409, and the member's MCP server
-refuses `place_order`, both saying "The practice market opens in a minute or
-two, once its sample trades are in." If the server stops part way, the run is
+refuses `place_order`, both saying "The practice market opens once its sample
+trades are in, usually within a few minutes." On Railway's Postgres, where each
+query crosses the private network, that is a few minutes. If the server stops
+part way, the run is
 taken over at once on the embedded database, which only one server can have
 open, and on Postgres once nothing has been heard from it for 3 minutes, so a
 run another server is still making is left alone. The server that takes it
 over keeps the trades already made and carries the history on from just after
 the last of them to a few minutes ago. A run that fails, as when the database
-connection drops, is tried again every minute. What the server logs about it:
+connection drops, is tried again a minute later, and each minute after: the
+server takes its own failed run over at once, on either database. A shutdown
+during the run logs only `[server] SIGTERM received, shutting down`, and the
+next start carries the run on. What the server logs about it:
 
 - `[seed] N sample trades in Soda Pop's shares (practice market), in S seconds`:
   the history is in.
@@ -101,7 +106,9 @@ connection drops, is tried again every minute. What the server logs about it:
   a run is under way that this server cannot take over yet. It looks again
   every minute.
 - `[seed] finished the sample trades in Soda Pop's shares that a stopped server began: N more, in S seconds; orders are waiting in the book`:
-  this server took over a run that had stopped, and finished it.
+  this server took over a run that had stopped, and finished it. The same line
+  ends `that this server's last try began: ...` when the run was this server's
+  own, after a failure.
 - `[seed] another server took over the sample trades because this one stopped checking in for a few minutes; this one stops`:
   on Postgres, this server's run went unheard for 3 minutes and another
   server took it over.
@@ -111,6 +118,17 @@ connection drops, is tried again every minute. What the server logs about it:
   and the error's message.
 - `[market] sample members trade in the practice market while someone watches it (SAMPLE_TRADERS=off stops them)`:
   at each start, while the practice market and the sample members are on.
+- `[db] idle client error: <message>`: on Postgres, a connection the server
+  was keeping was lost, as when the database restarts. The server replaces
+  it; a transaction that loses its connection fails, and the server carries
+  on.
+
+To empty a Postgres database and start again with fresh sample data, run
+`DROP SCHEMA public CASCADE; CREATE SCHEMA public;` as the database's owner,
+then restart the app: it makes its tables and loads the sample data again.
+If the app's own role may create schemas, as on Railway, where it connects as
+`postgres`, `DROP SCHEMA public CASCADE` alone is enough, because a start
+makes the `public` schema again when no schema on the search path exists.
 
 ## Production build
 
@@ -333,16 +351,19 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (309 tests) against the in-memory database, on
-  11 December. The 82 API tests written before the licence helper also passed
-  against Postgres 16; the tests added since (licences, the news board, race
-  votes, the fixes from the code review, shares in a stable, the value of a
-  share, the practice market, its sample history and its sample members, the
-  sign-in for programs and the trading screen's market orders, candles and
-  figures) have run only on the in-memory database so far. Every database
+- The full test suite (311 tests, and one more that runs only on Postgres)
+  against the in-memory database, on 11 December, and the server's 186 tests,
+  that one included, against Postgres 16 the same day. Every database
   migration up to the one for shares in a stable has also run on PostgreSQL 18
   on Railway (below). The two since, for the practice market and for
-  programs, have run only on the embedded database.
+  programs, have run on the embedded database and on Postgres 16.
+- On Postgres 16, on 11 December: a server started on an emptied database
+  made its tables, loaded the sample data and made its 1,414 sample trades
+  (39 seconds, or 197 with about 2.7 ms added to each query), then kept
+  trading with no errors; two servers on one database, as in an overlapping
+  deploy, made one history between them; a server whose connections were cut
+  part way finished the history on its next try a minute later, and one
+  stopped part way had it finished by the next start.
 - The read-only data API and MCP server, on a running server, with curl and
   with the official MCP client.
 - A member's MCP server and its sign-in, on 10 December, with the web app in
