@@ -179,19 +179,26 @@ the real market:
   would trade without reaching it.
 
 No money moves: a trade moves sample shares between sample accounts. On a site
-without sample data the market stays off. The sample data gives Soda Pop's
-market about 1,400 past trades: months of quiet trading, then three busy weeks
-with trades every 8 to 30 minutes from 7am to 11pm New York time. The first
-start makes them in the background. Until they are in, members' orders are
-refused, on the site and through the trading API (with a 409) and through an
-assistant, with "The practice market opens once its sample trades are in,
-usually within a few minutes."
+without sample data the market stays off. The sample data has five markets.
+Soda Pop's has about 1,400 past trades: months of quiet trading, then three
+busy weeks with trades every 8 to 30 minutes from 7am to 11pm New York time.
+Cherry Cola's, Root Beer Float's, Sarsaparilla's and Lemon Lime's have a few
+hundred each, over three months, and each has a shape of its own: one has
+risen, one has fallen, one is flat and quiet, one is lively. The first start
+makes them in the background, one horse after another. Until a horse's trades
+are in, members' orders in that horse are refused, on the site and through the
+trading API (with a 409) and through an assistant, with "The practice market
+opens once its sample trades are in, usually within a few minutes." The other
+horses trade meanwhile. A site that held sample data before those four horses
+were added gains them at its next start, and nothing already there is removed.
 
-While someone has a market open, sample members keep trading in it, a share at
-a time, so its prices move as they watch. These trades slow down and then pause
-as the six-hour span's count of them nears a typical six-hour bar of the sample
-history. Only the trades their own orders start are counted, so what visitors
-trade between themselves leaves the pace as it was.
+While someone has a market open, sample members keep trading in Soda Pop's
+shares, a share at a time, so its prices move as they watch. These trades slow
+down and then pause as the six-hour span's count of them nears a typical
+six-hour bar of the sample history. Only the trades their own orders start are
+counted, so what visitors trade between themselves leaves the pace as it was.
+In the other four markets the sample members' orders wait in the book and they
+place no new ones, so a price there moves only when a visitor's order trades.
 
 One visitor's order cannot run the sample market. A visitor's order priced
 better than the fair price the sample members' orders gather around, an offer

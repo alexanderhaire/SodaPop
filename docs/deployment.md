@@ -34,7 +34,7 @@ and their shared password while sample data is showing.
 
 | Account | What it is for |
 | --- | --- |
-| `member@sodapop.test` | A member who owns shares in three horses and in Cherry Fizz Racing itself |
+| `member@sodapop.test` | A member who owns shares in seven horses and in Cherry Fizz Racing itself |
 | `stable@sodapop.test` | Owner of Cherry Fizz Racing, with horses at every stage and shares in the stable sold to three members |
 | `barn@sodapop.test` | Owner of Root Beer Stables, with an offering open and an offer of the stable's own shares waiting for review |
 | `admin@sodapop.test` | SodaPop staff: reviews listings and stables' offers of their own shares, verifies stables and members |
@@ -79,19 +79,24 @@ in production:
 | `TRUST_PROXY_HOPS` | Leave it at `1` on Railway | How many proxies in front of the app add to `X-Forwarded-For`. The app trusts them to say that a visitor came over https, and, where `CLIENT_IP_HEADER` does not apply, for the visitor's address. See [Behind a proxy](#behind-a-proxy). |
 | `CLIENT_IP_HEADER` | Leave it unset on Railway, even behind Cloudflare | The header the proxy in front puts each visitor's address in, which the rate limits count by. On Railway it is `X-Real-IP` without being set; elsewhere, unset, the address comes from `X-Forwarded-For` as `TRUST_PROXY_HOPS` allows, or from the connection. `off` turns it off, on Railway too. Name a header only where the proxy in front replaces it and nobody can reach the app without going through that proxy. See [Behind a proxy](#behind-a-proxy). |
 | `PRACTICE_MARKET` | Leave it unset | Members can buy and sell shares with each other in a practice market only while the database holds sample data. On a site without sample data it never runs, whatever this says. `false` turns it off on a demonstration site too. |
-| `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. These trades slow down and then pause as the six-hour span's count of them nears a typical bar times a factor from 0.8 to 1.4 chosen once for each span. Only the shares in trades a sample member's order started are counted, as for the day's limit. The typical bar is measured once, the first time it is needed, as the 75th percentile of the 45 six-hour bars before that span, and kept in `platform_state` under `sample_traders_typical`; every later span goes by the kept figure. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken only inside the band they trade in (from the book value less 4% and $4 to the book value plus 10% and $4, and never below 25 cents): 1 to 10 shares at a time on 70% of turns, and 30 shares at most in a six-hour span, after which it is met only by the one-share trades at their usual pace. A sample member never sells into a visitor's bid when that would leave them fewer than 40 shares; their waiting offers and their buying are not held back. A visitor's bid above the band or offer below it, such as an offer at $1 or a bid at $500, is never taken: once it has stood five minutes it is cancelled, one such order a turn, with a reason its owner reads among their orders and a `market.clear` line in the audit log. After ten minutes without a turn, and at each start, the fair price starts again from the last trade if that lies within 4% below and 10% above the book value, and otherwise from the book value plus 2%. The sample members are looked up again every five minutes, and at once after the market refuses one of their orders. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
+| `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in Soda Pop's shares, a share at a time, so its prices move; in the other four sample markets their orders wait in the book and they place no new ones. These trades slow down and then pause as the six-hour span's count of them nears a typical bar times a factor from 0.8 to 1.4 chosen once for each span. Only the shares in trades a sample member's order started are counted, as for the day's limit. The typical bar is measured once, the first time it is needed, as the 75th percentile of the 45 six-hour bars before that span, and kept in `platform_state` under `sample_traders_typical`; every later span goes by the kept figure. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken only inside the band they trade in (from the book value less 4% and $4 to the book value plus 10% and $4, and never below 25 cents): 1 to 10 shares at a time on 70% of turns, and 30 shares at most in a six-hour span, after which it is met only by the one-share trades at their usual pace. A sample member never sells into a visitor's bid when that would leave them fewer than 40 shares; their waiting offers and their buying are not held back. A visitor's bid above the band or offer below it, such as an offer at $1 or a bid at $500, is never taken: once it has stood five minutes it is cancelled, one such order a turn, with a reason its owner reads among their orders and a `market.clear` line in the audit log. After ten minutes without a turn, and at each start, the fair price starts again from the last trade if that lies within 4% below and 10% above the book value, and otherwise from the book value plus 2%. The sample members are looked up again every five minutes, and at once after the market refuses one of their orders. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
 
 The server creates its tables, and applies any later changes to them, each time
 it starts. There is no separate migration step.
 
 On a site with sample data, the first start with the practice market on also
-makes the market's history once the server is listening: about 1,400 sample
-trades in Soda Pop's shares, then the orders waiting in its book. Until that is
-done, the API and the trading API answer members' orders with a 409, and the
-member's MCP server refuses `place_order`, all saying "The practice market
-opens once its sample trades are in, usually within a few minutes." On
-Railway's Postgres, where each query crosses the private network, that is a
-few minutes. If the server stops part way, the run is
+makes each market's history once the server is listening, one horse after
+another: about 1,400 sample trades in Soda Pop's shares, then a few hundred in
+each of Cherry Cola's, Root Beer Float's, Sarsaparilla's and Lemon Lime's,
+about 2,500 in all, each followed by the orders waiting in that horse's book.
+Until a horse's history is in, the API and the trading API answer members'
+orders in that horse with a 409, and the member's MCP server refuses
+`place_order` for it, all saying "The practice market opens once its sample
+trades are in, usually within a few minutes." The other horses trade
+meanwhile. On Railway's Postgres, where each query crosses the private
+network, Soda Pop's history took a few minutes; the other four together
+should take about as long again, which has not been timed there. If the
+server stops part way, the run is
 taken over at once on the embedded database, which only one server can have
 open, and on Postgres once nothing has been heard from it for 3 minutes, so a
 run another server is still making is left alone. The server that takes it
@@ -103,7 +108,8 @@ during the run logs only `[server] SIGTERM received, shutting down`, and the
 next start carries the run on. What the server logs about it:
 
 - `[seed] N sample trades in Soda Pop's shares (practice market), in S seconds`:
-  the history is in.
+  that horse's history is in. There is one such line for each of the five
+  horses that trade.
 - `[seed] another server is making the sample trades, or one stopped part way through: checking again every minute`:
   a run is under way that this server cannot take over yet. It looks again
   every minute.
@@ -114,6 +120,17 @@ next start carries the run on. What the server logs about it:
 - `[seed] another server took over the sample trades because this one stopped checking in for a few minutes; this one stops`:
   on Postgres, this server's run went unheard for 3 minutes and another
   server took it over.
+- `[seed] added N sample horses whose shares trade`: the sample horses added
+  to the code since this database was loaded are now in it (below). A new
+  database logs it too, during its first load.
+- `[seed] could not add the sample horse NAME; the site is as it was, and the next start tries again: REASON`:
+  one of those horses could not be added, as when a visitor signed in as its
+  sample stable has changed the stable so that its listings cannot be
+  approved. Nothing of that horse was kept, and the server carries on.
+- `[seed] EMAIL could not buy shares of the sample horse NAME, which is added without them: REASON`:
+  the account visitors sign in as could not take its shares in a horse being
+  added, as when a visitor has changed the account. The horse is added all
+  the same.
 - `[seed] sample trades failed; trying again in a minute`:
   the first failure, followed by the whole error. Each later one logs
   `[seed] sample trades failed again (N times); trying again in a minute:`
@@ -124,6 +141,20 @@ next start carries the run on. What the server logs about it:
   was keeping was lost, as when the database restarts. The server replaces
   it; a transaction that loses its connection fails, and the server carries
   on.
+
+The sample data has grown since the first sample sites were loaded: on 11
+December 2026 four horses whose shares trade were added to it. A database
+that already holds sample data gains such horses once, at its next start with
+`SEED_DEMO` on, before their histories are made (`npm run seed:demo` does the
+same). Each horse is added whole, in one transaction and through the same
+services the API uses: its listing, the sample members' shares, its bills,
+races, news and payouts. Nothing already in the database is removed or
+changed, visitors' accounts and orders included, though the books of a sample
+stable that sold shares in itself gain its part of the new horses' payouts.
+Which horses are in is kept in `platform_state` under `demo_more_horses`. A
+horse that cannot be added is left out whole, logs one line (above), and is
+tried again at the next start. Turning `SEED_DEMO` off stops the adding and
+leaves the horses already there.
 
 To empty a Postgres database and start again with fresh sample data, run
 `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` as the database's owner,
@@ -439,12 +470,13 @@ the launch checklist. In short, before a member pays for a share:
 
 Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
 
-- The full test suite (520 tests, and one more that runs only on Postgres)
+- The full test suite (529 tests, and one more that runs only on Postgres)
   against the in-memory database, on 11 December, and the server's tests
-  against Postgres 16 the same day: 298 of them, that one included. The 13
-  that follow the sample members over simulated hours and days always use the
-  in-memory database, whose clock they move. Every database migration has also
-  run on PostgreSQL 18 on Railway, the last two on 11 December (below).
+  against Postgres 16 the same day: 307 of them, that one included. The 13
+  that follow the sample members over simulated hours and days, and the nine
+  on the four later sample horses, always use the in-memory database, whose
+  clock they set. Every database migration has also run on PostgreSQL 18 on
+  Railway, the last two on 11 December (below).
 - A review of the arithmetic, on 11 December: the practice market's rules, the
   money sums, the sample members and the trading screen's figures. Each
   finding was reproduced in a test or in a browser before it was fixed, and
@@ -610,11 +642,11 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   for a visitor. A member made a key there, was shown it once, and revoked
   it. On a copy started with `PRACTICE_MARKET=off` the menu had no Markets or
   Trade, the front page was the introduction, and `/orders` led to the
-  member's shares. The strip of prices under the header was seen only with a
-  second market made up in the browser, since the sample data has one. A
-  statement, the page on a purse's split and a horse's page were also looked
-  at as they would print: dark ink on white, with the charts in their colours
-  for paper.
+  member's shares. The strip of prices under the header was seen that day
+  with a second market made up in the browser, since the sample data then had
+  one, and later with five (below). A statement, the page on a purse's split
+  and a horse's page were also looked at as they would print: dark ink on
+  white, with the charts in their colours for paper.
 - The automated accessibility check (axe, with its WCAG 2.0, 2.1 and 2.2 A
   and AA rules) on those pages, the same day, at 1,440 pixels wide and, for
   most of them, at 390 as well: 15 public pages signed out; as a member, the
@@ -636,6 +668,31 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   purse bar's colours were run through the palette check for people who see
   colours differently, the screen's set against both dark surfaces and
   paper's set against white, and passed.
+- The five sample markets, on 11 December. On the in-memory database, a local
+  copy whose sample data was loaded before the four later horses gained them
+  at its next start and made their histories (294, 278, 124 and 415 trades, in
+  4, 4, 2 and 6 seconds), and a copy started on nothing loaded it all and made
+  the five histories, Soda Pop's 1,384 trades first, in about 35 seconds. On
+  Postgres 16, a database made to look like a sample site from before the
+  four horses (six horses, Soda Pop's 1,384 trades and 30 orders waiting)
+  gained them and their 1,111 trades in about 11 seconds at the server's next
+  start. Soda Pop's trades and waiting orders were as before, every share of
+  the new horses had an owner, and each new book had 29 orders waiting. A
+  second start logged nothing about sample data and left every count as it
+  was. The market data API then listed five open markets, each with a bid and
+  an ask. The front page was looked at with the five, at 1,440 pixels wide
+  and at 390: the strip of prices under the header, which scrolls inside
+  itself on a phone, the leading market with its chart, and the table of all
+  markets with a small chart in each row. The accessibility check passed on
+  37 more runs, each a page or one tab of a page at one width, with no page
+  wider than its screen and no script error: signed out, the front page, the
+  list of horses, the news board, the four new horses' pages, both stables'
+  pages and a new horse's trading screen; as a member, the front page, My
+  shares, Order history, a new horse's page and a new horse's trading screen;
+  most of those again at 390 pixels wide; and the office of each sample
+  stable. The calls of the trading API and of the market data API were run
+  again with one of the later horses as the market traded in, and answered as
+  before; the order they left waiting was cancelled.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
@@ -747,17 +804,19 @@ Not tested:
 
 - The real site on Railway, with an administrator account and without sample
   data. The demonstration site is the only deployment so far.
-- The site as an exchange first, the trading API, the data API's market
-  addresses and the assistants' `list_markets` and public `get_market` tools,
-  on the deployed site. All of it was tried on a local copy (above); the
-  demonstration site still runs the version before it.
+- The site as an exchange first, the four later sample horses, the trading
+  API, the data API's market addresses and the assistants' `list_markets` and
+  public `get_market` tools, on the deployed site. All of it was tried on a
+  local copy (above); the demonstration site still runs the version before
+  it.
+- The demonstration site gaining the four later sample horses. Its database
+  holds sample data from before them, so the next deploy adds them as the run
+  on Postgres 16 did (above). That has not been run on Railway's PostgreSQL
+  18, and the four histories have not been timed there.
 - A program that sends the same order twice. The trading API has no way to
   tell a repeat from a second order, so a call that timed out and was sent
   again can place two; the guide tells a program to read the member's orders
   first.
-- The strip of prices and the front page's table with more than one real
-  market. The sample data has one market, so the strip was seen only with a
-  second one made up in the browser.
 - Working through the stable office, the review desk and the member pages on
   the deployed site. There they were only opened (above); they were clicked
   through on a local copy.
