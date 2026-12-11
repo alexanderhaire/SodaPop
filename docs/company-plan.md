@@ -472,6 +472,12 @@ exemption does not reach them. SodaPop could comment asking the SEC to extend it
 on a registered alternative trading system. Until then, market makers trade through the venue like anyone else,
 registered as dealers where the law requires†, with the news board and the data API as their feed.
 
+On 11 December 2026 the founder asked how to make sure there is always something to trade against, how to make the
+site more of a game, and what would bring stables to list. `market-design.md` works those out: a standing pool for
+each horse that quotes by a published rule (`shared/src/pool.ts`), a forecast league and points that reward knowing
+the horse and never trading more, and credits and a part of SodaPop for stables in place of a reward that can be
+bought and sold. It adds four questions for counsel, and all of it belongs in the practice market first.
+
 ### Speed and the trading engine
 
 The venue runs the matching engine, so SodaPop needs no engine in C++ or Rust. SodaPop's speed is in the news: it

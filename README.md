@@ -358,6 +358,11 @@ docs/       The company plan, deployment notes and the research behind both.
 - [docs/research/regulation.md](docs/research/regulation.md): how the existing
   companies are structured, securities exemptions, racing licences, payments
   and tax, with sources.
+- [docs/market-design.md](docs/market-design.md): how a standing pool could
+  keep something to trade against in every horse, a game that rewards knowing
+  the horse, and what would bring stables to list, each with its sums and the
+  ways it could be gamed. The model behind its tables is
+  [docs/research/liquidity-model.ts](docs/research/liquidity-model.ts).
 
 ## Where it stands
 
