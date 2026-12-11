@@ -142,12 +142,11 @@ none naming the visitor in a header of its own, raise it to their number.
 
 The rate limits count visitors by their own address. A member's MCP server
 is the exception: it counts each key and each connected app on its own,
-wherever its requests come from, so members whose assistants share an
-address do not share a count. A key keeps its count however a request writes
-it, and after it is revoked. Requests with no key, and those with a key or
-token the site never issued, are counted by address, each kind apart, so a
-program stuck on a wrong key cannot keep others at its address from finding
-out how to sign in.
+however a request writes the key and wherever it comes from, so members
+whose assistants share an address do not share a count. A request that does
+not sign in, because it has no key or one that is wrong, revoked or expired,
+is turned away with directions to sign in and is not counted, so nobody
+else's requests can keep an assistant from being told to sign in again.
 
 On Railway the app takes a visitor's address from the `X-Real-IP` header by
 itself (`CLIENT_IP_HEADER`), which Railway's documentation says its edge
@@ -174,9 +173,9 @@ header must hold one bare address, with no port and no list: the server says
 once in its log when a request's header does not, and counts that request by
 the address it would have used without the header. At each start the server
 warns when `CLIENT_IP_HEADER` names any header but `X-Real-IP` on Railway,
-and elsewhere when it names one proxies do not usually send, which is most
-likely misspelt: requests without the header are counted as if it were
-unset.
+and elsewhere when it names one it does not know proxies to send, in case
+the name is misspelt: requests without the header are counted as if the
+setting were unset.
 
 ## Production build
 
@@ -418,8 +417,8 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   against the in-memory database, on 11 December, and the server's tests
   against Postgres 16 the same day, 186 of them then, that one included. The
   15 added since, for visitors' addresses and how the rate limits count, have
-  run on the in-memory database only. Every database migration has also run on PostgreSQL 18 on Railway,
-  the last two on 11 December (below).
+  run on the in-memory database only. Every database migration has also run on
+  PostgreSQL 18 on Railway, the last two on 11 December (below).
 - On Postgres 16, on 11 December: a server started on an emptied database
   made its tables, loaded the sample data and made its 1,414 sample trades
   (39 seconds, or 197 with about 2.7 ms added to each query), then kept
@@ -462,28 +461,27 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   (with a secure, HTTP-only cookie) and a member's portfolio all answered as
   they should, and a wrong password was turned away. The home page and the
   horses page showed no script errors.
-- The demonstration site on Railway, on 11 December, with the trading
-  screens, after its database was emptied and seeded again (above), in
-  Chromium and with curl. The trading screen on a phone 402 pixels wide,
-  beside the screenshots it was built from, with each candle span from 15
-  minutes to a week and each sheet; a limit order placed and cancelled, and a
-  market order for one share, which traded at once at $90.50; the same screen
-  on a desktop, signed out, and on a phone on its side. It did not scroll
-  sideways at 402 or 360 pixels wide or show a script error, and the
-  automated accessibility check passed on it on a phone and on a desktop. The
-  home page, a horse's page, the Markets, Order history, My shares and account
-  pages as a member on a phone 402 pixels wide, the stable office as a stable
-  and the review desk as staff each opened with no script errors, no failed
-  requests and nothing scrolling sideways. The health
-  check, the list of markets, a market and its candles, a member's orders, the
-  public MCP server and its tools, the sign-in's descriptions, which gave the
-  site's own https address, and the member's MCP server, which turned a
-  request without a key away and named the way to sign in, all answered as
-  they should, and the four sample members who trade on their own turned the
-  demonstration password away. The logs showed no server errors after the
-  restart. These checks found that the rate limits counted visitors by the
-  machine at Railway's edge they came through
-  ([Behind a proxy](#behind-a-proxy)).
+- The demonstration site on Railway, on 11 December, with the trading screens,
+  after its database was emptied and seeded again (above), in Chromium and
+  with curl. The trading screen on a phone 402 pixels wide, beside the
+  screenshots it was built from, with each candle span from 15 minutes to a
+  week and each sheet; a limit order placed and cancelled, and a market order
+  for one share, which traded at once at $90.50; the same screen on a desktop,
+  signed out, and on a phone on its side. It did not scroll sideways at 402 or
+  360 pixels wide or show a script error, and the automated accessibility
+  check passed on it on a phone and on a desktop. The home page, a horse's
+  page, the Markets, Order history, My shares and account pages as a member on
+  a phone 402 pixels wide, and the stable office as a stable and the review
+  desk as staff on a desktop, each opened with no script errors, no failed
+  requests and nothing scrolling sideways. The health check, the list of
+  markets, a market and its candles, a member's orders, the public MCP server
+  and its tools, the sign-in's descriptions, which gave the site's own https
+  address, and the member's MCP server, which turned a request without a key
+  away and named the way to sign in, all answered as they should, and the four
+  sample members who trade on their own turned the demonstration password
+  away. The logs showed no server errors after the restart. These checks found
+  that the rate limits counted visitors by the machine at Railway's edge they
+  came through ([Behind a proxy](#behind-a-proxy)).
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on

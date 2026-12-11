@@ -14,7 +14,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express, { type Request, type Response, type Router } from "express";
-import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
   INSIDER_LABELS,
@@ -51,7 +51,7 @@ import {
   reopenDueMarkets,
 } from "./services/market.ts";
 import { demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY } from "./seed/demoMarket.ts";
-import { issuedFor, programFromToken, type ProgramCaller } from "./services/programs.ts";
+import { programFromToken, type ProgramCaller } from "./services/programs.ts";
 import { settleDueRaceVotes } from "./services/raceVotes.ts";
 
 /** Placing an order changes something, but takes nothing away. */
@@ -573,6 +573,18 @@ function bearerToken(req: Request): string | null {
   return /^Bearer\s+(\S+)\s*$/i.exec(req.get("authorization") ?? "")?.[1] ?? null;
 }
 
+/** Who a request that signed in acts for, kept on the response for the handlers after signing in. */
+interface SignedIn {
+  origin: string;
+  caller: ProgramCaller;
+}
+
+function signedIn(res: Response): SignedIn {
+  const found = res.locals.signedIn as SignedIn | undefined;
+  if (!found) throw new Error("signedIn: the request has not signed in");
+  return found;
+}
+
 /** The member a request acts for, or null after answering 401 with directions to sign in. */
 async function signIn(ctx: AppContext, req: Request, res: Response, origin: string): Promise<ProgramCaller | null> {
   const metadata = `resource_metadata="${protectedResourceMetadataUrl(origin)}"`;
@@ -600,47 +612,58 @@ async function signIn(ctx: AppContext, req: Request, res: Response, origin: stri
 
 export function memberMcpRoutes(ctx: AppContext): Router {
   const router = express.Router();
-  router.use(
-    rateLimit({
-      windowMs: 15 * 60 * 1000,
-      limit: 600,
-      standardHeaders: "draft-8",
-      legacyHeaders: false,
-      skip: () => ctx.config.env === "test",
-      // Assistants reach SodaPop from shared addresses, so each key and each connected app has an allowance
-      // of its own, however its header is written and whatever has happened to it since. Other requests are
-      // counted by address, those with a key or token nothing here issued apart from those with none, so a
-      // client stuck on a wrong key cannot keep others at its address from finding out how to sign in.
-      keyGenerator: async (req) => {
-        const token = bearerToken(req);
-        const program = token ? await issuedFor(ctx.db, token) : null;
-        if (program) return `${program.kind}:${program.id}`;
-        const address = ipKeyGenerator(req.ip ?? "");
-        return req.get("authorization") ? `unknown:${address}` : `ip:${address}`;
-      },
-      message: { jsonrpc: "2.0", error: { code: -32000, message: "Too many requests. Please slow down and try again shortly." }, id: null },
-    }),
-  );
-  router.use(express.json({ limit: "64kb" }));
-
-  router.post("/", async (req, res, next) => {
-    try {
-      const origin = siteOrigin(ctx, req);
-      const caller = await signIn(ctx, req, res, origin);
-      if (!caller) return;
-      res.set("Cache-Control", "no-store");
-      const server = buildMemberMcpServer(ctx, origin, caller);
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    } catch (error) {
-      next(error);
-    }
+  // Each key and each connected app has an allowance of its own, however a request writes the key and
+  // wherever it comes from, since assistants reach SodaPop from shared addresses. Signing in comes first, so a
+  // request that does not sign in is turned away with directions to sign in and never counted: nobody else's
+  // requests can keep an assistant from being told to sign in again, and a key or token that no longer works
+  // takes nothing from the one that replaced it. In return every request costs a lookup, even one turned
+  // away for being over its allowance.
+  const allowance = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 600,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skip: () => ctx.config.env === "test",
+    keyGenerator: (_req, res) => {
+      const { via } = signedIn(res).caller;
+      return `${via.kind}:${via.id}`;
+    },
+    message: { jsonrpc: "2.0", error: { code: -32000, message: "Too many requests. Please slow down and try again shortly." }, id: null },
   });
+
+  router.post(
+    "/",
+    async (req, res, next) => {
+      try {
+        const origin = siteOrigin(ctx, req);
+        const caller = await signIn(ctx, req, res, origin);
+        if (!caller) return;
+        const found: SignedIn = { origin, caller };
+        res.locals.signedIn = found;
+        next();
+      } catch (error) {
+        next(error);
+      }
+    },
+    allowance,
+    express.json({ limit: "64kb" }),
+    async (req, res, next) => {
+      try {
+        const { origin, caller } = signedIn(res);
+        res.set("Cache-Control", "no-store");
+        const server = buildMemberMcpServer(ctx, origin, caller);
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+        res.on("close", () => {
+          void transport.close();
+          void server.close();
+        });
+        await server.connect(transport);
+        await transport.handleRequest(req, res, req.body);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   // Stateless: there is no stream to open and no session to end.
   router.all("/", (_req, res) => {

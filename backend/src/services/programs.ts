@@ -224,22 +224,6 @@ export async function programFromToken(db: Queryable, token: string): Promise<Pr
   return { user: toAuthUser(row), scopes: scopesOf(row.grant_scopes), via: { kind: "app", id: row.grant_id } };
 }
 
-/**
- * The key or connected app a key or OAuth access token was issued for, whatever has happened to it since, or
- * null when nothing here issued it (an access token is cleared out a day after it expires). The member MCP
- * server gives each key and each app an allowance of its own.
- */
-export async function issuedFor(db: Queryable, token: string): Promise<ProgramCaller["via"] | null> {
-  if (!TOKEN_PATTERN.test(token)) return null;
-  const hash = hashToken(token);
-  if (token.startsWith(SECRET_PREFIXES.key)) {
-    const row = await one(db, `SELECT id FROM api_keys WHERE secret_hash = $1`, [hash]);
-    return row ? { kind: "key", id: row.id } : null;
-  }
-  const row = await one(db, `SELECT grant_id FROM oauth_tokens WHERE token_hash = $1 AND kind = 'access'`, [hash]);
-  return row ? { kind: "app", id: row.grant_id } : null;
-}
-
 /** Clear out what can no longer be used: unanswered requests, spent codes, expired tokens, programs nobody approved. */
 export async function pruneProgramAccess(db: Queryable): Promise<void> {
   await db.query(`DELETE FROM oauth_requests WHERE expires_at < now()`);

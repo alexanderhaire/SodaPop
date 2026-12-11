@@ -33,6 +33,9 @@ const USUAL_HEADERS = [
   "do-connecting-ip", // DigitalOcean
   "x-azure-clientip", // Azure Front Door
   "x-appengine-user-ip",
+  "incap-client-ip", // Imperva
+  "x-sucuri-clientip",
+  "x-nf-client-connection-ip", // Netlify
   "x-envoy-external-address",
   "x-client-ip",
   "x-cluster-client-ip",
@@ -41,8 +44,8 @@ const USUAL_HEADERS = [
 /**
  * What to warn about when the server starts, given the header CLIENT_IP_HEADER names, or null. On Railway
  * only X-Real-IP is filled in by its edge: one such as CF-Connecting-IP arrives as the sender wrote it, from
- * anyone who reaches Railway's address directly. Elsewhere, a name proxies do not usually send is most likely
- * misspelt, and every request without the header is counted by the address Express found.
+ * anyone who reaches Railway's address directly. Elsewhere, a name not among the headers proxies are known to
+ * send may be misspelt, and then every request is counted as if the setting were unset.
  */
 export function clientIpHeaderWarning(header: string, onRailway: boolean): string | null {
   if (onRailway) {
@@ -52,5 +55,5 @@ export function clientIpHeaderWarning(header: string, onRailway: boolean): strin
   }
   return USUAL_HEADERS.includes(header)
     ? null
-    : `[server] CLIENT_IP_HEADER is ${header}, which is not a header proxies usually send; check its spelling, since a request without it is counted by the address Express found`;
+    : `[server] CLIENT_IP_HEADER is ${header}, a header this server does not know proxies to send: check it is spelt as your proxy sends it, since requests without it are counted as if CLIENT_IP_HEADER were unset`;
 }

@@ -3,13 +3,16 @@
  * count each visitor, and a header holding anything but one address changes nothing.
  */
 
+import crypto from "node:crypto";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { clientAddressFrom, clientIpHeaderWarning } from "../src/clientAddress.ts";
 import { loadConfig } from "../src/config.ts";
-import { createTestApp, signUp } from "./helpers.ts";
+import { hashToken } from "../src/lib/security.ts";
+import { newSecret } from "../src/services/programs.ts";
+import { createTestApp, signUp, type TestApp } from "./helpers.ts";
 
 /** A bare app that answers with the address it sees, set up as production sets it up. */
 function appWith(header: string | null, warn: (message: string) => void = () => undefined) {
@@ -112,12 +115,12 @@ describe("CLIENT_IP_HEADER", () => {
     expect(clientIpHeaderWarning("cf-connecting-ip", true)).toMatch(/Railway's edge fills in only X-Real-IP/);
   });
 
-  it("asks at start for the spelling to be checked when proxies do not usually send the header", () => {
-    for (const name of ["x-real-ip", "cf-connecting-ip", "true-client-ip", "fastly-client-ip", "fly-client-ip"]) {
+  it("asks at start for the spelling to be checked when the header is not one proxies are known to send", () => {
+    for (const name of ["x-real-ip", "cf-connecting-ip", "true-client-ip", "fastly-client-ip", "incap-client-ip", "x-nf-client-connection-ip"]) {
       expect(clientIpHeaderWarning(name, false), name).toBeNull();
     }
     for (const name of ["cf-connection-ip", "x-realip", "x-real-ips", "not-set"]) {
-      expect(clientIpHeaderWarning(name, false), name).toMatch(/not a header proxies usually send; check its spelling/);
+      expect(clientIpHeaderWarning(name, false), name).toMatch(/does not know proxies to send: check it is spelt as your proxy sends it/);
     }
   });
 });
@@ -134,13 +137,40 @@ function remaining(res: request.Response, policy?: string): number {
   return value;
 }
 
+/** An app the member connected through OAuth, with access tokens in each state, written straight to the database. */
+async function connectedApp(test: TestApp, memberId: string) {
+  const db = test.ctx.db;
+  const clientId = crypto.randomUUID();
+  await db.query(`INSERT INTO oauth_clients (client_id, info) VALUES ($1, $2::jsonb)`, [
+    clientId,
+    JSON.stringify({ client_name: "Counted app", redirect_uris: ["https://app.example.test/back"] }),
+  ]);
+  const grantId = crypto.randomUUID();
+  await db.query(`INSERT INTO oauth_grants (id, client_id, user_id, scopes) VALUES ($1, $2, $3, 'read trade')`, [grantId, clientId, memberId]);
+  const issue = async (kind: "access" | "refresh", lasts: string, revoked = false) => {
+    const secret = newSecret(kind);
+    await db.query(
+      `INSERT INTO oauth_tokens (token_hash, grant_id, kind, expires_at, revoked_at)
+       VALUES ($1, $2, $3, now() + $4::interval, CASE WHEN $5::boolean THEN now() END)`,
+      [hashToken(secret), grantId, kind, lasts, revoked],
+    );
+    return secret;
+  };
+  return {
+    live: [await issue("access", "1 hour"), await issue("access", "1 hour")],
+    revoked: await issue("access", "1 hour", true),
+    expired: await issue("access", "-1 minute"),
+    refresh: await issue("refresh", "30 days"),
+  };
+}
+
 describe("the real app behind a proxy that names visitors in X-Real-IP", () => {
   it("counts two visitors separately on every limit that counts by address", async () => {
     // Development, not test: the limits are switched off in tests.
     const test = await createTestApp({ env: "development", clientIpHeader: "x-real-ip", trustProxy: 1 });
     try {
       // Each limit, the draft 8 name it goes by where it has one (the OAuth handlers send draft 6 and the data
-      // API draft 7), and a request it counts.
+      // API draft 7), and a request it counts. The tenth, a member's MCP server's, counts keys and apps (below).
       const limits: { name: string; policy?: string; call: (address: string) => request.Test }[] = [
         { name: "the API", policy: "1200-in-15min", call: (address) => request(test.app).get("/api/session").set("X-Real-IP", address) },
         {
@@ -160,11 +190,6 @@ describe("the real app behind a proxy that names visitors in X-Real-IP", () => {
               .set("X-Real-IP", address)
               .set("Accept", "application/json, text/event-stream")
               .send({ jsonrpc: "2.0", id: 1, method: "ping" }),
-        },
-        {
-          name: "a member's MCP server, without a key",
-          policy: "600-in-15min",
-          call: (address) => request(test.app).post("/mcp/member").set("X-Real-IP", address).send({ jsonrpc: "2.0", id: 1, method: "ping" }),
         },
         {
           name: "registering a program",
@@ -190,40 +215,61 @@ describe("the real app behind a proxy that names visitors in X-Real-IP", () => {
     }
   });
 
-  it("gives each of a member's keys one count, however its header is written and wherever it comes from", async () => {
+  it("gives each key and each connected app one count, and counts no request that does not sign in", async () => {
     const test = await createTestApp({ env: "development", clientIpHeader: "x-real-ip", trustProxy: 1 });
     try {
-      const { agent } = await signUp(test.app, "counted@example.test", "Counted Member");
+      const { agent, id: memberId } = await signUp(test.app, "counted@example.test", "Counted Member");
       const made = (await agent.post("/api/account/api-keys").send({ name: "Counted", trade: true }).expect(201)).body;
       const key: string = made.secret;
+      const app = await connectedApp(test, memberId);
       const call = (address: string, authorization?: string) => {
         const req = request(test.app).post("/mcp/member").set("X-Real-IP", address).set("Accept", "application/json, text/event-stream");
         if (authorization !== undefined) req.set("Authorization", authorization);
         return req.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
       };
-      const left = async (address: string, authorization?: string, status = 401) => {
+      const left = async (address: string, authorization: string) => {
         const res = await call(address, authorization);
-        expect(res.status, authorization?.replace(key, "<key>")).toBe(status);
+        expect(res.status, authorization.replace(/sp_[a-z]+_[\w-]{43}/, "<secret>")).toBe(200);
         return remaining(res, "600-in-15min");
       };
 
-      // Every way of writing the header that signs in, from any address, counts against the key.
-      const first = await left("203.0.113.1", `Bearer ${key}`, 200);
+      // A key: every way of writing the header that signs in, from any address, counts against it.
+      const first = await left("203.0.113.1", `Bearer ${key}`);
       const spellings = [`bearer ${key}`, `BEARER  ${key}`, `Bearer\t${key}`, `bEaReR ${key} `];
       for (const [index, spelling] of spellings.entries()) {
-        expect(await left(`203.0.113.${10 + index}`, spelling, 200)).toBe(first - 1 - index);
+        expect(await left(`203.0.113.${10 + index}`, spelling)).toBe(first - 1 - index);
       }
-      // A revoked key keeps its count.
-      await agent.post(`/api/account/api-keys/${made.key.id}/revoke`).expect(200);
-      expect(await left("203.0.113.20", `Bearer ${key}`)).toBe(first - 1 - spellings.length);
 
-      // A key nothing here issued, and a header that holds no key at all, are counted by address, apart from
-      // requests without the header, which are how a program first finds out how to sign in.
-      const wrong = await left("203.0.113.30", `Bearer sp_key_${"A".repeat(43)}`);
-      expect(await left("203.0.113.30", `Bearer sp_key_${"B".repeat(43)}`)).toBe(wrong - 1);
-      expect(await left("203.0.113.30", "Basic bm9ib2R5OnNlY3JldA==")).toBe(wrong - 2);
-      expect(await left("203.0.113.30")).toBe(wrong);
-      expect(await left("203.0.113.31", `Bearer sp_key_${"A".repeat(43)}`)).toBe(wrong);
+      // A connected app has a count of its own, which all its access tokens share.
+      const appFirst = await left("203.0.113.40", `Bearer ${app.live[0]}`);
+      expect(appFirst).toBe(first);
+      expect(await left("203.0.113.41", `bearer ${app.live[1]}`)).toBe(appFirst - 1);
+
+      // Requests that do not sign in are turned away with directions to sign in and are not counted: those
+      // without a key, with a made-up one, with a revoked key, or with a token of the app that no longer works.
+      await agent.post(`/api/account/api-keys/${made.key.id}/revoke`).expect(200);
+      const turnedAway = [
+        undefined,
+        "",
+        "Bearer",
+        "Basic bm9ib2R5OnNlY3JldA==",
+        `Bearer sp_key_${"A".repeat(43)}`,
+        `Bearer ${key}`,
+        `Bearer ${app.revoked}`,
+        `Bearer ${app.expired}`,
+        `Bearer ${app.refresh}`,
+      ];
+      for (const authorization of turnedAway) {
+        const named = authorization?.replace(/sp_[a-z]+_[\w-]{43}/, "<secret>") ?? "no header";
+        for (let time = 0; time < 2; time++) {
+          const res = await call("203.0.113.50", authorization);
+          expect(res.status, named).toBe(401);
+          expect(res.headers["www-authenticate"], named).toMatch(/resource_metadata=/);
+          expect(res.headers["ratelimit"], named).toBeUndefined();
+        }
+      }
+      // The app's tokens that no longer work took nothing from its count.
+      expect(await left("203.0.113.42", `Bearer ${app.live[0]}`)).toBe(appFirst - 2);
     } finally {
       await test.close();
     }
