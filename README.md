@@ -183,8 +183,9 @@ without sample data the market stays off. The sample data gives Soda Pop's
 market about 1,400 past trades: months of quiet trading, then three busy weeks
 with trades every 8 to 30 minutes from 7am to 11pm New York time. The first
 start makes them in the background. Until they are in, members' orders are
-refused, on the site (with a 409) and through an assistant, with "The practice
-market opens once its sample trades are in, usually within a few minutes."
+refused, on the site and through the trading API (with a 409) and through an
+assistant, with "The practice market opens once its sample trades are in,
+usually within a few minutes."
 
 While someone has a market open, sample members keep trading in it, a share at
 a time, so its prices move as they watch. These trades slow down and then pause
@@ -270,13 +271,16 @@ cannot be reached the screen keeps asking, so the market comes back by itself.
 The chart's settings and the horses being watched are kept in the browser. The
 figures come from the web app's own API (`/api/markets`, `market` and
 `market/candles` under each horse, and `/api/orders` for the member's own
-orders), which is not versioned and may change.
+orders), which is not versioned and may change. A program reads the market
+through the data API and places orders through the trading API, both described
+under "Data for programs and AI assistants".
 
 **Members can connect an AI assistant to their own account.** Under Account,
-Assistants and programs, a member connects Claude, or any program that speaks
-MCP, by approving it there or by making a key. The assistant can then read
+API and assistants, a member connects Claude, or any program that speaks MCP,
+by approving it there or by making a key. The assistant can then read
 their shares and orders and, if they allow it, place and cancel orders for them
-in the practice market. They can disconnect it at any time.
+in the practice market. They can disconnect it at any time. A program the
+member writes themselves can do the same with a key, through the trading API.
 
 ## What is in the box
 
@@ -286,7 +290,7 @@ in the practice market. They can disconnect it at any time.
 | For stables | Create a stable, write a listing with live arithmetic, put it on the public list or offer it by invitation, allow licensed owners a higher limit, submit it for review, record payments, close the offering, post news and notes for owners, see which owners work with the horse, let owners vote on the next race, enter race results and bills, pay out, call for money, wind up, sell shares in the stable itself by invitation and keep its account |
 | For SodaPop staff | Review listings and stables' offers of their own shares and record the legal route for each, verify stables and members, check members' licences and help with applications, read the audit log |
 | For everyone | A news board with every stable's posts as they happen, how much of each horse its insiders hold, an explainer of racing economics with a worked example, and a plain account of the risks |
-| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results, insiders and owners' race votes, the news board, and what a race would pay. A second MCP server for a member's own account, reached with their key or their approval: their shares and orders, and orders in the practice market |
+| For programs and AI assistants | A read-only data API and an MCP server: the horses on the public list, their terms, costs, results, insiders and owners' race votes, the news board, what a race would pay, and the practice market's prices, order books, trades and candles. A second MCP server for a member's own account, reached with their key or their approval, and a trading API for a member's own program, reached with their key: their shares and orders, and orders in the practice market, where no money moves and no real shares change hands |
 
 ## Run it
 
@@ -315,11 +319,13 @@ backups and password resets.
 ## Data for programs and AI assistants
 
 The data API and the public MCP server are read-only and need no account. They
-serve exactly what the public pages serve: horses on the public list. Listings
-by invitation, listings not yet approved, the books and anything about members
-never come through them, and neither can reserve, buy or sell shares. (While
-the practice market runs on sample data, a racing horse's value on the books is
-public, as on its page.)
+serve exactly what the public pages serve: horses on the public list and, where
+the practice market runs, what anyone sees of the market in their shares.
+Listings by invitation, listings not yet approved, the books and anything about
+members never come through them, and neither can reserve, buy or sell shares.
+(While the practice market runs on sample data, a racing horse's value on the
+books is public, as on its page.) A member's own program places orders through
+the trading API, further down, with a key the member made.
 
 **Data API**, for code. Money is in integer cents and percentages in basis
 points (1% = 100). Any site may call it.
@@ -329,6 +335,9 @@ curl https://<your-site>/data/v1/horses              # shares on offer now (?whi
 curl https://<your-site>/data/v1/horses/soda-pop     # one horse in full: terms, insiders, a year of racing illustrated
 curl "https://<your-site>/data/v1/horses/soda-pop/race-day-payout?purse=60000&finish=1&fieldSize=8"
 curl "https://<your-site>/data/v1/news?since=2026-12-01T00:00:00Z"   # the news board, newest first
+curl https://<your-site>/data/v1/markets             # every horse whose shares trade in the practice market
+curl https://<your-site>/data/v1/markets/soda-pop    # one market: the order book, the trades, the last 24 hours
+curl "https://<your-site>/data/v1/markets/soda-pop/candles?interval=1h"   # the candles of the price chart
 ```
 
 The news comes newest first, each item with its `postedAt` time to the
@@ -337,14 +346,34 @@ microsecond. Filter with `kind` and `horse`, ask for up to 100 items with
 and poll with `since` set to the newest `postedAt` you have seen. Answers may be
 cached for up to five seconds.
 
+The markets are the practice market's. It runs only on a site with sample
+data, where sample accounts trade sample shares: no money moves and no real
+shares change hands, so its prices are not prices anyone has paid for a real
+share. `/markets` lists each horse whose shares trade, busiest first, with its
+slug, a symbol to show people (Soda Pop's is `SODAPOP-USD`), whether its market
+is open or paused, the best bid and ask, the value of a share on the books, the
+last price, the price 24 hours before, and the last 24 hours' high, low and
+volume. `/markets/<slug>` gives one market as its page shows it to a visitor:
+up to 25 prices on each side of the book, the latest 200 trades, the same
+figures, each day's last price, any pause and the rule on who may buy. A horse
+on the public list whose shares do not trade answers with `state` set to `off`
+and the reason in `offReason`, and on a site without sample data the list is
+empty. `/markets/<slug>/candles` gives the latest 300 candles, oldest first,
+for an `interval` of `15m`, `1h`, `4h`, `6h`, `1d` (the default) or `1w`; any
+other interval is a 400. Find a market by its slug, not its symbol: two horses
+with long names could share a symbol. Market answers may be cached for up to
+two seconds, and a program reading a market counts as someone watching it, so
+the sample members keep trading while it does.
+
 **MCP server**, for AI assistants, at `https://<your-site>/mcp` (Streamable
-HTTP). Tools: `list_horses`, `get_horse`, `get_news` and `race_day_payout`, answering in
+HTTP). Tools: `list_horses`, `get_horse`, `get_news` and `race_day_payout`,
+and for the practice market `list_markets` and `get_market`, answering in
 plain words with the same figures as structured data. Add it to an assistant
 as a remote MCP server using that address.
 
 **MCP server for a member's own account**, at
 `https://<your-site>/mcp/member`. It answers only with the member's approval,
-given one of two ways under Account, Assistants and programs:
+given one of two ways under Account, API and assistants:
 
 - **Claude on the web, on the desktop or on a phone.** Add a custom connector
   with that address. Claude sends the member to SodaPop to sign in and approve
@@ -359,20 +388,77 @@ given one of two ways under Account, Assistants and programs:
   claude mcp add --transport http sodapop https://<your-site>/mcp/member --header "Authorization: Bearer <your key>"
   ```
 
-Tools: the same four, with `get_horse` showing a horse as the member sees it
-on the site, and `my_shares`, `my_orders`, `get_market` and `value_history`.
-With trading allowed, `place_order` (a limit order, or a market order that
-trades at once) and `cancel_order` too. Its instructions
-tell the assistant to place only orders the member asked for, after saying the
-terms back to them. Orders go to the practice market, so on a site without
-sample data an assistant can read and every order is refused. SodaPop keeps
-only a hash of each key and token. A member can have ten keys, and revoking a
-key or disconnecting an app on the account page stops it at once.
+Tools: the public server's `list_horses`, `get_horse`, `get_news`,
+`race_day_payout` and `list_markets`, with `get_horse` showing a horse as the
+member sees it on the site, and `my_shares`, `my_orders`, `value_history` and
+a `get_market` that adds what the member owns and has waiting. With trading
+allowed, `place_order` (a limit order, or a market order that trades at once)
+and `cancel_order` too. Its instructions tell the assistant to place only
+orders the member asked for, after saying the terms back to them. Orders go to
+the practice market, so on a site without sample data an assistant can read
+and every order is refused. SodaPop keeps only a hash of each key and token. A
+member can have ten keys, and revoking a key or disconnecting an app on the
+account page stops it at once.
+
+**Trading API**, for a member's own program, at
+`https://<your-site>/trade/v1`. It reads the member's account and the practice
+market as that member sees it, and places and cancels orders for them. It
+answers only to a key the member made under Account, API and assistants, sent
+with every request. Every key reads; placing and cancelling need a key
+the member allowed to trade. An app approved through OAuth is for the MCP
+server and is turned away here. Money is in integer cents.
+
+```sh
+# Read one horse's market, with the member's shares and orders in it
+curl https://<your-site>/trade/v1/markets/soda-pop \
+  -H "Authorization: Bearer sp_key_..."
+
+# Place a limit order: buy 5 shares at up to $90.00 each
+curl -X POST https://<your-site>/trade/v1/markets/soda-pop/orders \
+  -H "Authorization: Bearer sp_key_..." \
+  -H "Content-Type: application/json" \
+  -d '{"side": "buy", "units": 5, "limitPriceCents": 9000, "insiderRole": null}'
+```
+
+| | |
+| --- | --- |
+| `GET /account` | Whose key it is, what it may do, and whether the practice market runs on this site |
+| `GET /portfolio` | The member's shares, reservations and waiting orders, as their own page of the site has them |
+| `GET /markets/<slug>` | One horse's market with the member's part in it: what they own, what they may buy and sell, and their orders |
+| `GET /orders` | The member's latest 100 orders, newest first: those still waiting or, with `?which=all`, every one. `horse=<slug>` keeps one horse's |
+| `POST /markets/<slug>/orders` | Place an order. Answers 201 with the order and `unitsTraded`, the shares that changed hands at once |
+| `DELETE /orders/<id>` | Cancel a waiting order. Shares that have already traded stay traded |
+
+An order is a JSON object with `side` (`buy` or `sell`), `units` and
+`limitPriceCents`, the worst price for a share the member will take. With
+`"type": "market"` in place of a price it is a market order, which trades at
+once at the best prices on offer and never waits. A buy also says whether the
+member works with the horse: `"insiderRole": null` if they do not, otherwise
+`trainer`, `stable_staff`, `vet`, `rider` or `other`. An order passes the same
+checks as one placed on the site, and the site shows it as placed by a
+program.
+
+This is a practice market on sample data: no money moves and no real shares
+change hands. On a site without sample data the API can still be read, and
+every order is refused.
+
+Every answer is JSON, and a refusal is `{"error": {"code", "message"}}` with
+a status that says what kind it is: 400 for an order or a query that cannot be
+read, with `fields` naming each part that needs attention; 401 without a key,
+or with one that does not work; 403 for a key that only reads (the code is
+`key_cannot_trade`) or a member who may not buy these shares (`forbidden`);
+404 for a horse the member cannot see or an order that is not theirs; 409 when
+the market's rules refuse the order; 429 over the limit. The message says why
+in plain words. The API reads no cookie, and sends no header that would let
+another site's page call it from a browser, so it is for a program, not a web
+page. Its answers are never cached.
 
 The data API allows 900 requests per address per 15 minutes, the public MCP
-server 600 per address, and a member's MCP server 600 per key or app; it
-turns away requests that do not sign in without counting them. Version 1 may
-still change before launch.
+server 600 per address, a member's MCP server 600 per key or app, and the
+trading API 1,200 per key; the last two turn away requests that do not sign in
+without counting them. The trading API takes an order of up to 64 kB, and a
+member can have 20 orders waiting in one horse, however they were placed.
+Version 1 may still change before launch.
 
 ## Layout
 

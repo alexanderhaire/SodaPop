@@ -90,15 +90,13 @@ interface Availability {
   rule: ResaleRule | null;
 }
 
+/** Why no horse's shares trade on a site without sample data. */
+export const NO_TRADING_SYSTEM =
+  "Shares in a horse can only be traded on a registered trading system, and none is connected to SodaPop yet.";
+
 /** Whether a horse's shares trade here at all, before any pause. */
 export function marketAvailability(row: Row, practiceOn: boolean, todayIso: string): Availability {
-  if (!practiceOn) {
-    return {
-      on: false,
-      offReason: "Shares in a horse can only be traded on a registered trading system, and none is connected to SodaPop yet.",
-      rule: null,
-    };
-  }
+  if (!practiceOn) return { on: false, offReason: NO_TRADING_SYSTEM, rule: null };
   if (row.status === "live") return { on: false, offReason: "Shares can be bought and sold once the offering closes.", rule: null };
   if (row.status !== "active" || !row.closed_at) {
     return { on: false, offReason: "This horse's shares no longer trade: its owners have been paid out.", rule: null };

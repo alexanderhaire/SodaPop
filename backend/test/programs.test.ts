@@ -125,7 +125,7 @@ describe("keys for programs", () => {
   it("offers trading tools only to a key that may trade", async () => {
     const trader = await makeKey(ann.agent, "Trading key", true);
     const reader = await makeKey(ann.agent, "Reading key", false);
-    const everything = ["get_horse", "get_market", "get_news", "list_horses", "my_orders", "my_shares", "race_day_payout", "value_history"];
+    const everything = ["get_horse", "get_market", "get_news", "list_horses", "list_markets", "my_orders", "my_shares", "race_day_payout", "value_history"];
     expect(await toolNames(trader)).toEqual([...everything, "cancel_order", "place_order"].sort());
     expect(await toolNames(reader)).toEqual(everything);
 

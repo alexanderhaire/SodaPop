@@ -18,6 +18,7 @@ import { memberMcpRoutes } from "./memberMcp.ts";
 import { oauthRoutes } from "./oauth.ts";
 import { HttpError } from "./lib/errors.ts";
 import { previewFor, withPreview } from "./preview.ts";
+import { tradeApiRoutes } from "./tradeApi.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { marketRoutes } from "./routes/market.ts";
 import { manageRoutes } from "./routes/manage.ts";
@@ -64,6 +65,12 @@ const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   }
   if (error?.type === "entity.parse.failed") return send(400, "bad_request", "The request was not valid JSON.");
   if (error?.type === "entity.too.large") return send(413, "too_large", "That request is too large.");
+  // Anything else Express or the body reader turned away before a handler ran, such as an address that cannot be
+  // decoded or a body in a character set nobody reads: the error carries the status to answer with.
+  const status: unknown = error?.status ?? error?.statusCode;
+  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 500) {
+    return send(status, "bad_request", "That request could not be read.");
+  }
   // Two people creating the same thing at the same moment.
   if (error?.code === "23505") return send(409, "conflict", "That already exists. Please try again.");
   // A date or time Postgres cannot read. Inputs are checked before they reach it; this is the backstop.
@@ -150,6 +157,8 @@ export function createApp(ctx: AppContext): Express {
   // --- for programs and AI assistants ----------------------------------------------
   // Read-only, public listings only, no sign-in:
   app.use("/data/v1", dataApiRoutes(ctx));
+  // A member's own program, signed in with a key: their account, and orders in the practice market.
+  app.use("/trade/v1", tradeApiRoutes(ctx));
   // Acting for one member, signed in with a key or through OAuth (before /mcp, which it sits under):
   app.use("/mcp/member", memberMcpRoutes(ctx));
   app.use("/mcp", mcpRoutes(ctx));

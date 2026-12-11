@@ -170,7 +170,8 @@ describe("the real app behind a proxy that names visitors in X-Real-IP", () => {
     const test = await createTestApp({ env: "development", clientIpHeader: "x-real-ip", trustProxy: 1 });
     try {
       // Each limit, the draft 8 name it goes by where it has one (the OAuth handlers send draft 6 and the data
-      // API draft 7), and a request it counts. The tenth, a member's MCP server's, counts keys and apps (below).
+      // API draft 7), and a request it counts. The tenth, a member's MCP server's, counts keys and apps (below),
+      // and the eleventh, the trading API's, counts keys (tradeApi.test.ts).
       const limits: { name: string; policy?: string; call: (address: string) => request.Test }[] = [
         { name: "the API", policy: "1200-in-15min", call: (address) => request(test.app).get("/api/session").set("X-Real-IP", address) },
         {

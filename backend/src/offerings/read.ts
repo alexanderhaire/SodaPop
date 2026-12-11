@@ -34,7 +34,7 @@ import {
 import type { AuthUser } from "../auth.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { calendarDate, iso, today } from "../lib/dates.ts";
-import { forbidden, notFound } from "../lib/errors.ts";
+import { forbidden, HttpError, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
 import { isInsiderRole, loadInsiders } from "../services/board.ts";
 import { licensedOwners, memberLimit } from "../services/licences.ts";
@@ -212,6 +212,25 @@ export async function requireVisibleOffering(
   user: AuthUser | null | undefined,
 ): Promise<Row> {
   return (await resolveOffering(db, by, user)).row;
+}
+
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * The horse a member's program or assistant named by its slug, if that member
+ * may know it exists: one on the public list, or one they were invited to or
+ * manage. Null otherwise, and for anything that is not a slug. Capitals and
+ * spaces around it are forgiven.
+ */
+export async function findVisibleOffering(db: Queryable, slug: string, user: AuthUser): Promise<OfferingAccess | null> {
+  const wanted = slug.trim().toLowerCase();
+  if (!SLUG.test(wanted)) return null;
+  try {
+    return await resolveOffering(db, { slug: wanted }, user, null);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 async function viewerStake(db: Queryable, offeringId: string, user: AuthUser | null | undefined) {

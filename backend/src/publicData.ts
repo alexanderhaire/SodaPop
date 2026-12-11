@@ -16,6 +16,7 @@ import {
   type YearProjection,
 } from "@sodapop/shared";
 import type { AppContext } from "./context.ts";
+import type { Row } from "./db/index.ts";
 import { HttpError } from "./lib/errors.ts";
 import { buildOfferingDetail, listPublicOfferings, requireVisibleOffering } from "./offerings/read.ts";
 import { practiceMarketOn } from "./services/market.ts";
@@ -31,9 +32,23 @@ export async function publicHorses(ctx: AppContext, which: Which = "open"): Prom
 /** One horse from the public list, or null when there is none by that slug that the public may see. */
 export async function publicHorse(ctx: AppContext, slug: string): Promise<OfferingDetailDto | null> {
   try {
-    const row = await requireVisibleOffering(ctx.db, { slug: slug.trim().toLowerCase() }, null);
-    if (row.audience !== "public") return null;
+    const row = await publicHorseRow(ctx, slug);
+    if (!row) return null;
     return await buildOfferingDetail(ctx.db, row, null, { invited: false, practiceMarket: await practiceMarketOn(ctx.db, ctx.config) });
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/**
+ * The same horse as the database keeps it, for the parts built from the row, such as its market. Null when there
+ * is none by that slug that the public may see.
+ */
+export async function publicHorseRow(ctx: AppContext, slug: string): Promise<Row | null> {
+  try {
+    const row = await requireVisibleOffering(ctx.db, { slug: slug.trim().toLowerCase() }, null);
+    return row.audience === "public" ? row : null;
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
     throw error;

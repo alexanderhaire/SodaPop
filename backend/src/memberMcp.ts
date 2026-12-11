@@ -1,14 +1,18 @@
 /**
  * The MCP server for one member. It answers everything the public server
  * answers (mcp.ts), as that member sees it, plus the member's own shares and
- * orders, the market in each horse's shares, the value of a share over time
- * and, if the member allowed it, placing and cancelling practice orders.
+ * orders, the market in each horse's shares with the member's part in it, the
+ * value of a share over time and, if the member allowed it, placing and
+ * cancelling practice orders.
  *
  * Transport: MCP Streamable HTTP in stateless mode, at POST /mcp/member. A
  * program signs in with a bearer token: a key the member made on their
  * account page, or an OAuth access token (oauth.ts). Without one the answer
  * is 401, with a WWW-Authenticate header that tells MCP clients such as
  * Claude where to send the member to approve them.
+ *
+ * A member's own program can also trade without MCP, through the trading API
+ * (tradeApi.ts), which takes a key and marks its orders as a program's.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -17,29 +21,37 @@ import express, { type Request, type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
-  INSIDER_LABELS,
   INSIDER_ROLES,
   MAX_SHARE_PRICE_CENTS,
   OFFERING_STATUSES,
   ORDER_SOURCES,
   ORDER_STATUSES,
   orderInputSchema,
-  PAUSE_KINDS,
   SUBSCRIPTION_STATUSES,
-  type InsiderKind,
   type InsiderRole,
   type MarketDto,
   type MarketOrderDto,
-  type MarketTradeDto,
   type OfferingDetailDto,
 } from "@sodapop/shared";
 import type { AppContext } from "./context.ts";
-import { HttpError, parse } from "./lib/errors.ts";
+import { parse } from "./lib/errors.ts";
 import { siteOrigin } from "./lib/origin.ts";
 import { isUuid } from "./lib/security.ts";
-import { answer, dollars, READ_ONLY, refusal, registerHorseTools } from "./mcp.ts";
+import {
+  answer,
+  attempt as attemptFor,
+  dollars,
+  insiderName,
+  marketText,
+  marketView,
+  plural,
+  PRACTICE,
+  READ_ONLY,
+  refusal,
+  registerHorseTools,
+} from "./mcp.ts";
 import { protectedResourceMetadataUrl } from "./oauth.ts";
-import { buildOfferingDetail, buildPortfolio, resolveOffering, type OfferingAccess } from "./offerings/read.ts";
+import { buildOfferingDetail, buildPortfolio, findVisibleOffering, type OfferingAccess } from "./offerings/read.ts";
 import {
   buildMarket,
   cancelOrder,
@@ -51,7 +63,7 @@ import {
   reopenDueMarkets,
 } from "./services/market.ts";
 import { demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY } from "./seed/demoMarket.ts";
-import { programFromToken, type ProgramCaller } from "./services/programs.ts";
+import { bearerTokenIn, programFromToken, type ProgramCaller } from "./services/programs.ts";
 import { settleDueRaceVotes } from "./services/raceVotes.ts";
 
 /** Placing an order changes something, but takes nothing away. */
@@ -59,11 +71,8 @@ const PLACES = { readOnlyHint: false, destructiveHint: false, idempotentHint: fa
 /** Cancelling takes an order out of the book. Cancelling it twice changes nothing more. */
 const CANCELS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NOT_VISIBLE =
   "There is no horse by that name that you can see on SodaPop. Use list_horses or my_shares to see horses and their slugs.";
-const PRACTICE =
-  "A practice market on a demonstration site: sample accounts and sample horses, no money and no real shares. A real market in shares would need a registered trading system.";
 
 function instructions(caller: ProgramCaller): string {
   const trades = caller.scopes.includes("trade");
@@ -84,19 +93,6 @@ function instructions(caller: ProgramCaller): string {
 }
 
 // --- wording ------------------------------------------------------------------------
-
-function plural(count: number, word: string): string {
-  return `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
-}
-
-function insiderName(kind: InsiderKind): string {
-  if (kind === "stable") return "the managing stable";
-  if (kind === "sodapop_staff") return "SodaPop staff";
-  return INSIDER_LABELS[kind]
-    .replace(/^Its /, "its ")
-    .replace(/^The /, "the ")
-    .replace(/^Others /, "others ");
-}
 
 function orderLine(order: MarketOrderDto): string {
   const limit =
@@ -138,37 +134,11 @@ function orderView(order: MarketOrderDto) {
   };
 }
 
-function tradeView(trade: MarketTradeDto) {
-  return {
-    at: trade.tradedAt,
-    price: dollars(trade.priceCents),
-    shares: trade.units,
-    // Members are never named; people who work with the horse are shown by group.
-    boughtBy: trade.buyerInsider ? insiderName(trade.buyerInsider) : "a member",
-    soldBy: trade.sellerInsider ? insiderName(trade.sellerInsider) : "a member",
-    reopeningAuction: trade.auction,
-  };
-}
-
-function marketView(origin: string, offering: { name: string; slug: string }, market: MarketDto) {
+/** A horse's market as anyone sees it (mcp.ts), and the member's own part in it. */
+function memberMarketView(origin: string, offering: { name: string; slug: string }, market: MarketDto) {
   const { viewer } = market;
   return {
-    horse: offering.name,
-    slug: offering.slug,
-    page: `${origin}/horses/${offering.slug}`,
-    practice: PRACTICE,
-    state: market.state === "off" ? "not trading here" : market.state,
-    whyNotTrading: market.offReason,
-    pause: market.pause ? { kind: PAUSE_KINDS[market.pause.kind], since: market.pause.since, note: market.pause.note } : null,
-    whoMayBuy: market.buyers === "accredited" ? "accredited investors only" : market.buyers === "anyone" ? "any verified member" : null,
-    rule: market.rule,
-    bookValuePerShare: market.bookValuePerShareCents === null ? null : dollars(market.bookValuePerShareCents),
-    buyOrders: market.bids.slice(0, 5).map((level) => ({ price: dollars(level.priceCents), shares: level.units, orders: level.orders })),
-    sellOrders: market.asks.slice(0, 5).map((level) => ({ price: dollars(level.priceCents), shares: level.units, orders: level.orders })),
-    latestTrades: market.trades.slice(0, 10).map(tradeView),
-    insidersCannotTrade: market.insiderWindowClosed
-      ? `until the result of its race at ${market.insiderWindowClosed.track} on ${market.insiderWindowClosed.raceDate} is posted`
-      : null,
+    ...marketView(origin, offering, market),
     you: {
       sharesOwned: viewer.unitsOwned,
       sharesInYourSellOrders: viewer.unitsOffered,
@@ -182,45 +152,23 @@ function marketView(origin: string, offering: { name: string; slug: string }, ma
   };
 }
 
-function marketText(view: ReturnType<typeof marketView>, market: MarketDto): string {
-  if (market.state === "off") return `${view.horse}'s shares do not trade here. ${view.whyNotTrading ?? ""}`.trim();
-  const levels = (list: { price: string; shares: number }[]) =>
-    list.length ? list.map((level) => `${level.price} for ${plural(level.shares, "share")}`).join("; ") : "none";
-  const last = market.trades[0];
+function memberMarketText(view: ReturnType<typeof memberMarketView>, market: MarketDto): string {
   const you = view.you;
-  return [
-    `${view.horse}'s shares (practice market): ${market.state === "paused" ? `paused. ${view.pause?.note ?? ""}` : "open."}`.trim(),
-    view.bookValuePerShare ? `Book value of a share: ${view.bookValuePerShare} (an estimate).` : null,
-    last ? `Last trade: ${plural(last.units, "share")} at ${dollars(last.priceCents)}, ${last.tradedAt}.` : "No trades yet.",
-    `Buyers offer: ${levels(view.buyOrders)}.`,
-    `Sellers ask: ${levels(view.sellOrders)}.`,
-    `You own ${plural(you.sharesOwned, "share")}${you.sharesInYourSellOrders ? `, ${you.sharesInYourSellOrders} of them offered in sell orders` : ""}.` +
-      (you.mostMoreYouMayBuy === null ? "" : ` You may buy up to ${plural(you.mostMoreYouMayBuy, "more share")}.`),
-    you.cannotBuyBecause ? `You cannot buy now: ${you.cannotBuyBecause}` : null,
-    you.cannotSellBecause && you.sharesOwned > 0 ? `You cannot sell now: ${you.cannotSellBecause}` : null,
-    view.insidersCannotTrade ? `People who work with the horse cannot trade ${view.insidersCannotTrade}.` : null,
-    ...market.viewer.orders.filter((order) => order.status === "open").map((order) => `Waiting: ${orderLine(order)}`),
-    view.rule,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  return marketText(view, market, {
+    holding: [
+      `You own ${plural(you.sharesOwned, "share")}${you.sharesInYourSellOrders ? `, ${you.sharesInYourSellOrders} of them offered in sell orders` : ""}.` +
+        (you.mostMoreYouMayBuy === null ? "" : ` You may buy up to ${plural(you.mostMoreYouMayBuy, "more share")}.`),
+      you.cannotBuyBecause ? `You cannot buy now: ${you.cannotBuyBecause}` : null,
+      you.cannotSellBecause && you.sharesOwned > 0 ? `You cannot sell now: ${you.cannotSellBecause}` : null,
+    ],
+    waiting: market.viewer.orders.filter((order) => order.status === "open").map((order) => `Waiting: ${orderLine(order)}`),
+  });
 }
 
 // --- the tools -----------------------------------------------------------------------
 
-/** Run a tool; turn SodaPop's refusals into answers the assistant can relay, and hide anything else. */
-async function attempt(work: () => Promise<ReturnType<typeof answer> | ReturnType<typeof refusal>>) {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof HttpError && error.status < 500) {
-      const fields = error.fields ? Object.values(error.fields) : [];
-      return refusal(fields.length > 0 ? fields.join(". ") + "." : error.message);
-    }
-    console.error("[mcp/member] a tool failed", error);
-    return refusal("Something went wrong on SodaPop's side. Please try again shortly.");
-  }
-}
+/** Run a tool as both servers do (mcp.ts), under this server's name in the log. */
+const attempt = (work: Parameters<typeof attemptFor>[0]) => attemptFor(work, "mcp/member");
 
 export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: ProgramCaller): McpServer {
   const { user } = caller;
@@ -230,26 +178,23 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
   );
 
   /** A horse this member may know about: the public list, plus any they were invited to or manage. */
-  const visible = async (slug: string): Promise<OfferingAccess | null> => {
-    const wanted = slug.trim().toLowerCase();
-    if (!SLUG.test(wanted)) return null;
-    try {
-      return await resolveOffering(ctx.db, { slug: wanted }, user, null);
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 404) return null;
-      throw error;
-    }
-  };
+  const visible = (slug: string): Promise<OfferingAccess | null> => findVisibleOffering(ctx.db, slug, user);
   const detailFor = async (access: OfferingAccess): Promise<OfferingDetailDto> =>
     buildOfferingDetail(ctx.db, access.row, user, { invited: access.invited, practiceMarket: await practiceMarketOn(ctx.db, ctx.config) });
 
-  registerHorseTools(server, ctx, origin, {
-    horse: async (slug) => {
-      const access = await visible(slug);
-      return access ? detailFor(access) : null;
+  registerHorseTools(
+    server,
+    ctx,
+    origin,
+    {
+      horse: async (slug) => {
+        const access = await visible(slug);
+        return access ? detailFor(access) : null;
+      },
+      notFound: NOT_VISIBLE,
     },
-    notFound: NOT_VISIBLE,
-  });
+    "mcp/member",
+  );
 
   server.registerTool(
     "my_shares",
@@ -367,7 +312,7 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
       title: "Get a horse's market",
       description:
         "The practice market in one horse's shares: whether it is open or paused and why, the best prices buyers offer and sellers ask, the latest trades, the book value of a share, and what the member owns, may buy or sell, and has waiting.",
-      inputSchema: { slug: z.string().min(1).max(120).describe("The horse's slug, as list_horses or my_shares gives it.") },
+      inputSchema: { slug: z.string().min(1).max(120).describe("The horse's slug, as list_markets, list_horses or my_shares gives it.") },
       annotations: READ_ONLY,
     },
     async ({ slug }) =>
@@ -378,8 +323,8 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
         await settleDueRaceVotes(ctx);
         await reopenDueMarkets(ctx);
         const market = await buildMarket(ctx, access.row, user);
-        const view = marketView(origin, { name: access.row.horse.name, slug: access.row.horse.slug }, market);
-        return answer(view, marketText(view, market));
+        const view = memberMarketView(origin, { name: access.row.horse.name, slug: access.row.horse.slug }, market);
+        return answer(view, memberMarketText(view, market));
       }),
   );
 
@@ -570,11 +515,6 @@ export function buildMemberMcpServer(ctx: AppContext, origin: string, caller: Pr
 
 // --- signing in ----------------------------------------------------------------------
 
-/** The key or token in a request's Authorization header, however "Bearer" and the spaces are written, or null. */
-function bearerToken(req: Request): string | null {
-  return /^Bearer\s+(\S+)\s*$/i.exec(req.get("authorization") ?? "")?.[1] ?? null;
-}
-
 /** Who a request that signed in acts for, kept on the response for the handlers after signing in. */
 interface SignedIn {
   origin: string;
@@ -590,7 +530,7 @@ function signedIn(res: Response): SignedIn {
 /** The member a request acts for, or null after answering 401 with directions to sign in. */
 async function signIn(ctx: AppContext, req: Request, res: Response, origin: string): Promise<ProgramCaller | null> {
   const metadata = `resource_metadata="${protectedResourceMetadataUrl(origin)}"`;
-  const token = bearerToken(req);
+  const token = bearerTokenIn(req.get("authorization"));
   if (!token) {
     res
       .status(401)

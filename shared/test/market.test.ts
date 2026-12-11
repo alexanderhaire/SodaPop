@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { auctionPrice, aYearAfter, marketOrderLimit, marketOrderTooFar, resaleRule, sweepBook, type AuctionOrder, type AuctionPrice } from "../src/market.ts";
+import {
+  auctionPrice,
+  aYearAfter,
+  marketOrderLimit,
+  marketOrderTooFar,
+  marketSymbol,
+  resaleRule,
+  sweepBook,
+  type AuctionOrder,
+  type AuctionPrice,
+} from "../src/market.ts";
 
 /**
  * The reopening rule written the long way, as the check on the quick one:
@@ -38,6 +48,18 @@ function seeded(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+describe("a market's symbol", () => {
+  it("names a horse's market like a trading pair, priced in US dollars", () => {
+    expect(marketSymbol("soda-pop")).toBe("SODAPOP-USD");
+    expect(marketSymbol("ticker-tape-2")).toBe("TICKERTAPE2-USD");
+  });
+
+  it("cuts a long name to 14 characters, so the slug stays the way to find a market", () => {
+    expect(marketSymbol("a-very-long-name-for-a-horse")).toBe("AVERYLONGNAMEF-USD");
+    expect(marketSymbol("a-very-long-name-for-a-filly")).toBe(marketSymbol("a-very-long-name-for-a-horse"));
+  });
+});
 
 describe("who may buy shares after the offering", () => {
   it("lets anyone buy Regulation A shares at once", () => {

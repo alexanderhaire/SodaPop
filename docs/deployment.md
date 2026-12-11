@@ -87,11 +87,11 @@ it starts. There is no separate migration step.
 On a site with sample data, the first start with the practice market on also
 makes the market's history once the server is listening: about 1,400 sample
 trades in Soda Pop's shares, then the orders waiting in its book. Until that is
-done, the API answers members' orders with a 409, and the member's MCP server
-refuses `place_order`, both saying "The practice market opens once its sample
-trades are in, usually within a few minutes." On Railway's Postgres, where each
-query crosses the private network, that is a few minutes. If the server stops
-part way, the run is
+done, the API and the trading API answer members' orders with a 409, and the
+member's MCP server refuses `place_order`, all saying "The practice market
+opens once its sample trades are in, usually within a few minutes." On
+Railway's Postgres, where each query crosses the private network, that is a
+few minutes. If the server stops part way, the run is
 taken over at once on the embedded database, which only one server can have
 open, and on Postgres once nothing has been heard from it for 3 minutes, so a
 run another server is still making is left alone. The server that takes it
@@ -141,13 +141,14 @@ rely on that. With more proxies in front, each adding to `X-Forwarded-For` and
 none naming the visitor in a header of its own, raise it to their number.
 
 The rate limits count visitors by their own address. A member's MCP server
-is the exception: it counts each key and each connected app on its own,
-however a request writes the key and wherever it comes from, so members
-whose assistants share an address do not share a count. A request that does
-not sign in, because it has no key or token, or one that is wrong, revoked
-or expired, is turned away with directions to sign in and is not counted, so
-nobody else's requests can keep an assistant from being told to sign in
-again.
+and the trading API are the exceptions: the MCP server counts each key and
+each connected app on its own, and the trading API each key, however a
+request writes the key and wherever it comes from, so members whose
+assistants or programs share an address do not share a count. A request that
+does not sign in, because it has no key or token, or one that is wrong,
+revoked or expired, is turned away with directions to sign in and is not
+counted, so nobody else's requests can keep an assistant or a program from
+being told to sign in again.
 
 On Railway the app takes a visitor's address from the `X-Real-IP` header by
 itself (`CLIENT_IP_HEADER`), which Railway's documentation says its edge
@@ -200,8 +201,8 @@ The public ones are on by default, read-only and need no settings:
 addresses). They serve the public list only, and each has its own rate limit
 per address ([Behind a proxy](#behind-a-proxy) says how a visitor's address is
 found). The data API's answers are public and may be kept by shared caches
-for up to 30 seconds, so its rate limit headers carry nothing worked out from
-the visitor's address.
+for up to 30 seconds (the news for 5, and the practice market's prices for 2),
+so its rate limit headers carry nothing worked out from the visitor's address.
 
 A member's own MCP server, at `/mcp/member`, needs no settings either. It
 answers to a key the member made on their account page, or to a token from the
@@ -214,6 +215,16 @@ them. The member approves a program on the web app's own page,
 `/oauth/consent`. Tokens last an hour and renewals 30 days, and each renewal
 can be used once; keys last until the member revokes them. The database keeps
 only a hash of each. Set `PUBLIC_URL` on the real site (above).
+
+The trading API, at `/trade/v1/...`, is for a member's own program and needs
+no settings either. It answers only to a key the member made on their account
+page, never to a cookie or to a token from the OAuth sign-in, so whatever sits
+in front of the server must pass the `Authorization` header through to it. Its
+answers say `Cache-Control: no-store`, and nothing in front should keep them.
+It allows each key 1,200 requests in 15 minutes, wherever they come from. Its
+orders go to the practice market, which runs only while the database holds
+sample data (`PRACTICE_MARKET`, above): no money moves and no real shares
+change hands, and on the real site every order is refused.
 
 ## Docker
 
@@ -388,8 +399,8 @@ and posting the news reopens it; staff can pause any market. Both do it from
 the horse's page.
 
 **Members' keys and connected apps.** Members make and revoke keys, and
-disconnect apps, under Account, Assistants and programs. A disconnected app
-loses its tokens at once. Each key made or revoked and each app connected,
+disconnect apps, under Account, API and assistants. A disconnected app loses
+its tokens at once. Each key made or revoked and each app connected,
 refused or disconnected is in the audit log, and so is each practice order
 placed or cancelled, except the sample members' own orders cancelled without
 trading, which are cleared away, with their lines in the log, once 3 days old
@@ -657,6 +668,10 @@ Not tested:
 
 - The real site on Railway, with an administrator account and without sample
   data. The demonstration site is the only deployment so far.
+- The trading API, the data API's market addresses and the assistants'
+  `list_markets` and public `get_market` tools, on a running server or on the
+  deployed site. They have been run only in the automated tests, against the
+  embedded database.
 - Working through the stable office, the review desk and the member pages on
   the deployed site. There they were only opened (above); they were clicked
   through on a local copy.

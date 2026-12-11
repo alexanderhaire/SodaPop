@@ -186,6 +186,11 @@ export interface ProgramCaller {
   via: { kind: "key" | "app"; id: string };
 }
 
+/** The key or token in a request's Authorization header, however "Bearer" and the spaces are written, or null. */
+export function bearerTokenIn(header: string | undefined): string | null {
+  return /^Bearer\s+(\S+)\s*$/i.exec(header ?? "")?.[1] ?? null;
+}
+
 const TOKEN_PATTERN = /^sp_(key|at)_[A-Za-z0-9_-]{43}$/;
 
 /** The member a key or an OAuth access token acts for, or null when it is unknown, revoked or expired. */

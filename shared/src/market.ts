@@ -25,10 +25,11 @@ export const ORDER_STATUSES = {
 export type OrderStatus = keyof typeof ORDER_STATUSES;
 
 /**
- * Where an order came from: the website, or the MCP server. An assistant and a
- * member's own program both come through that server and cannot be told
- * apart, so both are marked as an assistant's. Nothing is marked as a
- * program's until there is a programming interface of its own.
+ * Where an order came from: the website, the MCP server, or the trading API
+ * for a member's own program (/trade/v1). An order placed through the trading
+ * API is marked as a program's. Everything that comes through the MCP server
+ * is marked as an assistant's: a program can connect to that server too, and
+ * there it cannot be told apart from an assistant.
  */
 export const ORDER_SOURCES = {
   web: "Website",
@@ -36,6 +37,16 @@ export const ORDER_SOURCES = {
   api: "Program",
 } as const;
 export type OrderSource = keyof typeof ORDER_SOURCES;
+
+/**
+ * A horse's market named like a trading pair: the horse's slug without its
+ * hyphens, in capitals, cut to 14 characters, and priced in US dollars. Soda
+ * Pop's is SODAPOP-USD. It is a name for people to read, and two horses with
+ * long names could share one, so a program finds a market by the horse's slug.
+ */
+export function marketSymbol(slug: string): string {
+  return `${slug.replace(/-/g, "").toUpperCase().slice(0, 14)}-USD`;
+}
 
 export const PAUSE_KINDS = {
   race_day: "Race day",
