@@ -2,7 +2,8 @@
  * The practice market's rules under pressure: race days when more than one
  * race has been chosen, news that is not a result, people who work with the
  * horse, limits that fall while a bid waits, and a market order facing one
- * far-off price. Each case trades its own horse.
+ * far-off price, and a payout or a call for money landing on waiting orders.
+ * Each case trades its own horse.
  */
 import { randomUUID } from "node:crypto";
 import { dollars, type MarketDto } from "@sodapop/shared";
@@ -357,5 +358,85 @@ describe("a market order and one far-off price", () => {
     const cancelled = (await ordersOf(horse, cal.id)).at(-1)!;
     expect(cancelled.status).toBe("cancelled");
     expect(new Date(cancelled.closed_at).getTime()).toBe(new Date(cancelled.created_at).getTime());
+  });
+});
+
+describe("a payout and a call for more money", () => {
+  const balanceOf = async (horse: Horse) =>
+    Number((await test.ctx.db.query(`SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM ledger_entries WHERE offering_id = $1`, [horse.id]))[0]!.cents);
+  const waiting = async (horse: Horse) => {
+    const view = await market(horse);
+    return { bids: view.bids.map((level) => level.priceCents), asks: view.asks.map((level) => level.priceCents) };
+  };
+
+  it("a payout cancels the bids that were waiting, since a share bought now comes without it, and cancelling it clears the offers", async () => {
+    const [ann, ben] = members as [Member, Member];
+    const horse = await newHorse([40, 40]);
+    await order(horse, ann, { side: "sell", units: 5, limitPriceCents: dollars(72) }).expect(201);
+    await order(horse, ben, { side: "buy", units: 5, limitPriceCents: dollars(60), insiderRole: null }).expect(201);
+    expect(await waiting(horse)).toEqual({ bids: [dollars(60)], asks: [dollars(72)] });
+
+    // $3 a share goes to the owners of today. Ann would keep hers and could still sell to Ben at the old price.
+    expect(await balanceOf(horse)).toBeGreaterThanOrEqual(dollars(3_000));
+    const before = (await market(horse)).bookValuePerShareCents!;
+    const payout = await stable.agent
+      .post(`/api/manage/offerings/${horse.id}/distributions`)
+      .send({ declaredOn: today(), totalCents: dollars(3_000), memo: "After the win", kind: "earnings" })
+      .expect(201);
+    expect((await market(horse)).bookValuePerShareCents).toBe(before - dollars(3));
+    expect(await waiting(horse)).toEqual({ bids: [], asks: [dollars(72)] });
+    const bid = (await ordersOf(horse, ben.id)).at(-1)!;
+    expect(bid.status).toBe("cancelled");
+    expect(bid.cancel_reason).toBe(
+      "Cancelled: a payout of $3.00 a share was declared, and a share bought now comes without it. Bid again at a price that allows for that.",
+    );
+    expect((await ordersOf(horse, ann.id)).at(-1)!.status).toBe("open");
+    // A market order finds no bid left to take.
+    expect((await order(horse, ann, { side: "sell", type: "market", units: 1 }).expect(409)).body.error.message).toMatch(/Nobody is bidding/i);
+
+    // Ben bids again knowing of the payout. Then the stable takes the payout back: the money is in the account
+    // again, and it is Ann's offer, priced without it, that would now go too cheaply.
+    await order(horse, ben, { side: "buy", units: 5, limitPriceCents: dollars(57), insiderRole: null }).expect(201);
+    await stable.agent.post(`/api/manage/distributions/${payout.body.id}/cancel`).send({}).expect(200);
+    expect((await market(horse)).bookValuePerShareCents).toBe(before);
+    expect(await waiting(horse)).toEqual({ bids: [dollars(57)], asks: [] });
+    expect((await ordersOf(horse, ann.id)).at(-1)!.cancel_reason).toBe(
+      "Cancelled: the payout of $3.00 a share was cancelled, so a share carries that money again. Offer again at a price that allows for that.",
+    );
+    expect(await holding(horse, ann.id)).toBe(40);
+    expect(await holding(horse, ben.id)).toBe(40);
+  });
+
+  it("a call for more money cancels the offers that were waiting, which could no longer trade, and cancelling it clears the bids", async () => {
+    const [ann, ben] = members as [Member, Member];
+    const horse = await newHorse([40, 40]);
+    await order(horse, ann, { side: "sell", units: 5, limitPriceCents: dollars(72) }).expect(201);
+    await order(horse, ben, { side: "buy", units: 5, limitPriceCents: dollars(60), insiderRole: null }).expect(201);
+
+    const call = await stable.agent
+      .post(`/api/manage/offerings/${horse.id}/capital-calls`)
+      .send({ calledOn: today(), dueOn: daysFromToday(14), totalCents: dollars(2_000), purpose: "Colic surgery" })
+      .expect(201);
+    expect(await waiting(horse)).toEqual({ bids: [dollars(60)], asks: [] });
+    const offer = (await ordersOf(horse, ann.id)).at(-1)!;
+    expect(offer.status).toBe("cancelled");
+    expect(offer.cancel_reason).toBe(
+      "Cancelled: a call for $2.00 a share went out to today's owners. Pay your part, then offer again at a price that allows for it.",
+    );
+    expect((await ordersOf(horse, ben.id)).at(-1)!.status).toBe("open");
+
+    // Until Ann pays her part she cannot offer again. Ben bids more, counting on the money the call brings in.
+    expect((await order(horse, ann, { side: "sell", units: 5, limitPriceCents: dollars(74) }).expect(409)).body.error.message).toMatch(/Pay it before selling/);
+    await order(horse, ben, { side: "buy", units: 4, limitPriceCents: dollars(62), insiderRole: null }).expect(201);
+
+    // The call is cancelled: the money will not come in, Ann may sell again, and it is the bids that counted on it.
+    await stable.agent.post(`/api/manage/capital-calls/${call.body.id}/cancel`).send({}).expect(200);
+    expect(await waiting(horse)).toEqual({ bids: [], asks: [] });
+    for (const bid of (await ordersOf(horse, ben.id)).slice(-2)) {
+      expect(bid.cancel_reason).toBe(
+        "Cancelled: the call for $2.00 a share was cancelled, so that money will not come in. Bid again at a price that allows for that.",
+      );
+    }
+    expect((await order(horse, ann, { side: "sell", units: 5, limitPriceCents: dollars(72) }).expect(201)).body.unitsTraded).toBe(0);
   });
 });

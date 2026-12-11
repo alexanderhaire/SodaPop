@@ -447,6 +447,12 @@ function HelpSheet({ open, onClose, horseLink }: { open: boolean; onClose: () =>
           can be placed. They wait, and trading reopens with an auction: every order that can trade does, at one price. People who work with
           the horse cannot trade while a race the owners chose is pending or trading is paused, and take no part in that auction.
         </HelpTopic>
+        <HelpTopic title="Payouts and calls for more money">
+          A payout goes to those who own the shares on the day it is declared, so a share bought afterwards comes without it: the bids
+          waiting that day are cancelled. A call for more money is owed by the owners on the day it goes out, and an owner cannot sell
+          until their part is paid: the offers waiting that day are cancelled. Each cancelled order says why. Place it again at a price
+          that allows for the payout or the call.
+        </HelpTopic>
         <HelpTopic title="Who may buy">
           That depends on how the shares were first sold. Shares sold under Regulation Crowdfunding, for example, can be resold in their
           first year only to accredited investors. Buyers pass the same checks as in the offering, and sellers can sell only shares they own

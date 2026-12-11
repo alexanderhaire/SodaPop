@@ -22,7 +22,10 @@
  *   - people who work with the horse (the stable, its trainer's side, staff,
  *     vet, riders, SodaPop staff) cannot trade while a race the owners chose is
  *     pending or the market is paused, take no part in the auction that
- *     reopens it, and their trades are published by group, never by name.
+ *     reopens it, and their trades are published by group, never by name;
+ *   - a payout declared, or a call for more money sent out, cancels the
+ *     waiting orders it leaves priced for the day before: the bids after a
+ *     payout, the offers after a call (books.ts).
  *
  * A trade moves shares between members in the cap table. No money moves.
  */
@@ -825,12 +828,20 @@ export async function reopenDueMarkets(ctx: AppContext): Promise<void> {
   for (const { offering_id } of crossed) await reopenSoon(ctx, offering_id);
 }
 
-/** When a partnership ends, its waiting orders go with it. */
-export async function cancelOpenOrders(db: Queryable, offeringId: string, reason: string): Promise<void> {
-  await db.query(
-    `UPDATE market_orders SET status = 'cancelled', closed_at = now(), cancel_reason = $2 WHERE offering_id = $1 AND status = 'open'`,
-    [offeringId, reason],
+/**
+ * Cancel a horse's waiting orders, each with the reason its member is shown:
+ * all of them when a partnership ends, or one side when a payout or a call
+ * for more money has just changed what a share bought now is worth (books.ts).
+ * Returns how many were cancelled.
+ */
+export async function cancelOpenOrders(db: Queryable, offeringId: string, reason: string, side: OrderSide | null = null): Promise<number> {
+  const cancelled = await db.query(
+    `UPDATE market_orders SET status = 'cancelled', closed_at = now(), cancel_reason = $2
+      WHERE offering_id = $1 AND status = 'open' AND ($3::text IS NULL OR side = $3::text)
+      RETURNING id`,
+    [offeringId, reason, side],
   );
+  return cancelled.length;
 }
 
 // --- pauses a person starts ----------------------------------------------------------------------

@@ -181,6 +181,8 @@ function DeclarePayout({
       <p className="mt-4 text-sm leading-relaxed text-ink-soft">
         When you declare it, the amount comes off the ledger on the date above and each owner sees their part as on its way. SodaPop does not
         move the money: you send it, then mark each payment as sent. Until the first payment is marked as sent, you can still cancel the payout.
+        If the horse's shares are trading, the bids waiting in its market are cancelled, because a share bought afterwards comes without
+        this payout.
       </p>
       <ErrorNotice error={save.error} className="mt-4" />
       <DialogActions>

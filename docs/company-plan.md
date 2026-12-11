@@ -518,7 +518,12 @@ the demonstration site before real money depends on them:
 - people who work with the horse cannot trade while it is paused or a chosen race is pending, from the very order in
   which they say they work with it, and they take no part in the auction that ends a pause: the price there is set on
   news they had first. Their trades are shown by group, never by name;
-- each order records whether it came from the website, an AI assistant or a program.
+- a payout belongs to the owners on the day it is declared, so the bids waiting that day are cancelled, each with the
+  reason: a share bought afterwards comes without the payout, and the stable, which declares it, would be the first
+  to know. A call for more money cancels the waiting offers the same way, because an owner cannot sell until their
+  part is paid. Cancelling the payout or the call clears the other side;
+- each order records whether it came from the website or through the connection that AI assistants use. A member's
+  own program comes through the same connection and is marked the same way.
 
 **The trading screen.** Each horse that trades has a trading screen: the last price and its change over 24 hours,
 candles with the shares traded and, as the member chooses, the value on the books, the depth of the book, the order

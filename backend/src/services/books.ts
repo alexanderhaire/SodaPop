@@ -9,6 +9,7 @@ import {
   formatUsd,
   ledgerCategoryInfo,
   ordinal,
+  perShare,
   settleRace,
   signedLedgerAmount,
   type CapitalCallInput,
@@ -37,7 +38,7 @@ import {
   withEngineErrors,
 } from "./common.ts";
 import { stablePayoutsReceived, stablePaysHorseCall } from "./stableAccount.ts";
-import { reopenSoon } from "./market.ts";
+import { cancelOpenOrders, reopenSoon } from "./market.ts";
 
 const BOOKS_CLOSED = "The books open when the offering closes and shut when the co-ownership is wound up.";
 
@@ -323,6 +324,21 @@ export async function voidRace(ctx: AppContext, user: AuthUser, raceId: string):
 
 // --- distributions -------------------------------------------------------------------
 
+/**
+ * A payout and a call for more money are both fixed on the owners of the day:
+ * the payout is theirs whoever buys their shares afterwards, and so is the
+ * call. So each changes at a stroke what a share bought now is worth, by the
+ * amount a share, and leaves one side of the market's waiting orders priced
+ * for yesterday: bids after a payout, offers after a call. Whoever saw it
+ * first could trade against the bids, and the stable sees it first; the
+ * offers could not trade, because an owner who owes a call cannot sell, yet
+ * they stayed in the book. Those orders are cancelled with the reason, in the
+ * same step that fixes the owners. Cancelling the payout or the call does
+ * the same to the other side.
+ */
+const eachShare = (totalCents: number, offering: Row) =>
+  `${formatUsd(perShare(totalCents, Number(offering.units_total)), { cents: "always" })} a share`;
+
 export async function declareDistribution(
   ctx: AppContext,
   user: AuthUser,
@@ -383,12 +399,18 @@ export async function declareDistribution(
       distributionId: id,
       createdBy: user.id,
     });
+    const bidsCancelled = await cancelOpenOrders(
+      tx,
+      offeringId,
+      `Cancelled: a payout of ${eachShare(input.totalCents, offering)} was declared, and a share bought now comes without it. Bid again at a price that allows for that.`,
+      "buy",
+    );
     await audit(tx, {
       actorUserId: user.id,
       action: "distribution.declare",
       entity: "distribution",
       entityId: id,
-      detail: { offeringId, totalCents: input.totalCents, kind: input.kind, owners: holders.length },
+      detail: { offeringId, totalCents: input.totalCents, kind: input.kind, owners: holders.length, bidsCancelled },
     });
     return { id };
   });
@@ -476,12 +498,18 @@ export async function cancelDistribution(ctx: AppContext, user: AuthUser, distri
         createdBy: user.id,
       });
     }
+    const offersCancelled = await cancelOpenOrders(
+      tx,
+      offering.id,
+      `Cancelled: the payout of ${eachShare(Number(distribution.total_cents), offering)} was cancelled, so a share carries that money again. Offer again at a price that allows for that.`,
+      "sell",
+    );
     await audit(tx, {
       actorUserId: user.id,
       action: "distribution.cancel",
       entity: "distribution",
       entityId: distributionId,
-      detail: { offeringId: offering.id, totalCents: Number(distribution.total_cents) },
+      detail: { offeringId: offering.id, totalCents: Number(distribution.total_cents), offersCancelled },
     });
   });
 }
@@ -526,12 +554,18 @@ export async function createCapitalCall(
         [newId(), id, holder.userId, holder.units, amount],
       );
     }
+    const offersCancelled = await cancelOpenOrders(
+      tx,
+      offeringId,
+      `Cancelled: a call for ${eachShare(input.totalCents, offering)} went out to today's owners. Pay your part, then offer again at a price that allows for it.`,
+      "sell",
+    );
     await audit(tx, {
       actorUserId: user.id,
       action: "capital_call.create",
       entity: "capital_call",
       entityId: id,
-      detail: { offeringId, totalCents: input.totalCents, owners: holders.length },
+      detail: { offeringId, totalCents: input.totalCents, owners: holders.length, offersCancelled },
     });
     return { id };
   });
@@ -615,12 +649,18 @@ export async function cancelCapitalCall(ctx: AppContext, user: AuthUser, callId:
     }
     await tx.query(`UPDATE capital_calls SET status = 'cancelled' WHERE id = $1`, [callId]);
     await tx.query(`UPDATE capital_call_lines SET status = 'cancelled' WHERE capital_call_id = $1`, [callId]);
+    const bidsCancelled = await cancelOpenOrders(
+      tx,
+      offering.id,
+      `Cancelled: the call for ${eachShare(Number(call.total_cents), offering)} was cancelled, so that money will not come in. Bid again at a price that allows for that.`,
+      "buy",
+    );
     await audit(tx, {
       actorUserId: user.id,
       action: "capital_call.cancel",
       entity: "capital_call",
       entityId: callId,
-      detail: { offeringId: offering.id },
+      detail: { offeringId: offering.id, bidsCancelled },
     });
   });
 }

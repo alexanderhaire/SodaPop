@@ -154,6 +154,12 @@ the real market:
   owners chose is pending, from the order in which they first say so, and they
   take no part in the auction that reopens trading. Their trades are shown by
   group, never by name.
+- A payout goes to those who own the shares on the day it is declared, so a
+  share bought afterwards comes without it, and the bids waiting that day are
+  cancelled: otherwise whoever saw the payout first, the stable before anyone,
+  could sell to them at the old price and keep the payout. A call for more
+  money cancels the waiting offers the same way, since an owner cannot sell
+  until their part is paid. Each cancelled order says why.
 - Each day's last trade is drawn on the chart beside the value on the books,
   and while a horse trades, anyone who can see it can see its books, as a buyer
   would need to.

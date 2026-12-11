@@ -150,6 +150,13 @@ into each lift, and over a season it passes shares to members and collects money
 shares, and the stable can top it up from the shares it keeps. A horse whose owners are billed as costs arise does
 not drain a reserve and needs no slide.
 
+A payout is a step and not a slide. It belongs to the owners on the day it is declared, so a share bought
+afterwards is worth less by that amount at once, and a call for more money works the other way. The practice
+market now cancels the waiting orders such a step leaves out of date, the bids after a payout and the offers after
+a call, each with the reason. Without that, whoever sees the payout first sells to yesterday's bids and keeps the
+payout, and the stable, which declares it, sees it first. A pool would take the same step with `movePool` before
+its ladder goes back in the book.
+
 **It leaves the book while the market is paused.** The market already pauses on race day and for news, and
 reopens at one price for everyone. The pool's orders are cancelled with the pause and come back after it. When
 its ladder takes part in an auction, every rung that fills does so at the auction's one price, which is the new

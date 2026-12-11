@@ -24,7 +24,12 @@ export const ORDER_STATUSES = {
 } as const;
 export type OrderStatus = keyof typeof ORDER_STATUSES;
 
-/** Where an order came from: the website, an AI assistant through the MCP server, or a program. */
+/**
+ * Where an order came from: the website, or the MCP server. An assistant and a
+ * member's own program both come through that server and cannot be told
+ * apart, so both are marked as an assistant's. Nothing is marked as a
+ * program's until there is a programming interface of its own.
+ */
 export const ORDER_SOURCES = {
   web: "Website",
   mcp: "AI assistant",

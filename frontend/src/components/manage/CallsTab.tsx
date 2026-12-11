@@ -127,7 +127,8 @@ function NewCall({ data, onClose, onDone }: { data: ManageOfferingDto; onClose: 
       <p className="mt-4 text-sm leading-relaxed text-ink-soft">
         When you make the call, every owner sees what they owe and by when. Nothing goes on the ledger yet. SodaPop does not collect the money:
         owners pay the stable, and each payment goes on the ledger the day you record it. The stable owes its own part too. You can cancel the
-        call until the first payment is recorded.
+        call until the first payment is recorded. If the horse's shares are trading, the offers waiting in its market are cancelled: an
+        owner cannot sell until their part is paid.
       </p>
       <ErrorNotice error={save.error} className="mt-4" />
       <DialogActions>
