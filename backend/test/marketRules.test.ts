@@ -296,6 +296,35 @@ describe("two bids from one member that wait through a pause while the limit fal
   });
 });
 
+describe("the price a paused market reopens at", () => {
+  it("leaves nobody out who bid more than it, whatever the last trade was", async () => {
+    const [ann, ben, cal, dee, eve] = members as [Member, Member, Member, Member, Member];
+    const horse = await newHorse([40, 40]);
+    // The last trade before the pause is one share at $46.
+    await order(horse, ann, { side: "sell", units: 1, limitPriceCents: dollars(46) }).expect(201);
+    expect((await order(horse, cal, { side: "buy", units: 1, limitPriceCents: dollars(46), insiderRole: null }).expect(201)).body.unitsTraded).toBe(1);
+
+    const pause = await stable.agent.post(`/api/manage/offerings/${horse.id}/market/pause`).send({ note: "The entries come out today." }).expect(201);
+    await order(horse, ann, { side: "sell", units: 15, limitPriceCents: dollars(46) }).expect(201);
+    await order(horse, ben, { side: "sell", units: 10, limitPriceCents: dollars(49) }).expect(201);
+    await order(horse, cal, { side: "buy", units: 10, limitPriceCents: dollars(50), insiderRole: null }).expect(201);
+    await order(horse, dee, { side: "buy", units: 10, limitPriceCents: dollars(48), insiderRole: null }).expect(201);
+    await order(horse, eve, { side: "buy", units: 20, limitPriceCents: dollars(45), insiderRole: null }).expect(201);
+    await admin.post(`/api/market/pauses/${pause.body.id}/lift`).send({}).expect(200);
+
+    // From $46 to $48 fifteen shares trade and five are left wanted. At $46, the last price, Dee would have bid
+    // $2 more than the price and still gone short. At $48 the five she is short are the ones she bid $48 for.
+    const reopened = await market(horse);
+    const auction = reopened.trades.filter((trade) => trade.auction);
+    expect(auction.map((trade) => trade.priceCents)).toEqual([dollars(48), dollars(48)]);
+    expect(auction.reduce((sum, trade) => sum + trade.units, 0)).toBe(15);
+    expect(await holding(horse, cal.id)).toBe(11);
+    expect(await holding(horse, dee.id)).toBe(5);
+    expect(reopened.bids[0]).toEqual({ priceCents: dollars(48), units: 5, orders: 1 });
+    expect(reopened.asks[0]).toEqual({ priceCents: dollars(49), units: 10, orders: 1 });
+  });
+});
+
 describe("a market order and one far-off price", () => {
   it("is refused when the best price is a long way from the value on the books or the last price", async () => {
     const [ann, ben, cal] = members as [Member, Member, Member];

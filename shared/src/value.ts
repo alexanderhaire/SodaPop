@@ -88,34 +88,48 @@ export function valueHistory(input: ValueInputs): ValueHistory {
     .filter((race) => race.date <= through)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
-  const saleIn = (date: string) =>
-    entries.reduce((sum, entry) => (entry.category === "sale_proceeds" && entry.entryDate <= date ? sum + entry.amountCents : sum), 0);
-  const firstSale = entries.find((entry) => entry.category === "sale_proceeds" && saleIn(entry.entryDate) > 0)?.entryDate ?? null;
+  // The first day on which the sale money received so far, that day's included, comes to more than nothing.
+  let firstSale: string | null = null;
+  let saleSoFar = 0;
+  for (const [index, entry] of entries.entries()) {
+    if (entry.category === "sale_proceeds") saleSoFar += entry.amountCents;
+    const dayDone = entries[index + 1]?.entryDate !== entry.entryDate;
+    if (dayDone && saleSoFar > 0) {
+      firstSale = entry.entryDate;
+      break;
+    }
+  }
   const windUpOn = input.windUp ? onBooks(input.windUp.effectiveOn) : null;
   // Sold or claimed, with the money still to arrive: the horse is counted until it does.
   const awaitingSale = Boolean(
     input.windUp && (input.windUp.reason === "sold" || input.windUp.reason === "claimed") && firstSale !== null && windUpOn !== null && firstSale > windUpOn,
   );
 
-  const lastTag = (date: string): PriceTag => {
-    let tag: PriceTag = { date: closedOn, cents: input.valuationCents, source: "offering" };
-    for (const claim of claims) if (claim.date <= date) tag = { date: claim.date, cents: claim.cents, source: "claiming_race" };
-    return tag;
-  };
-  const gone = (date: string) => saleIn(date) > 0 || (windUpOn !== null && date >= windUpOn && !awaitingSale);
-
   const dates = [
     ...new Set([closedOn, ...entries.map((entry) => entry.entryDate), ...claims.map((claim) => claim.date), ...(windUpOn && windUpOn <= through ? [windUpOn] : [])]),
   ].sort();
 
+  // One walk through the days, carrying the account, the sale money and the last price tag along, so a long
+  // history costs its length and not its length times its days.
   const points: ValuePoint[] = [];
   const priceTags: PriceTag[] = [];
   let cash = 0;
+  let sale = 0;
   let index = 0;
+  let claimIndex = 0;
+  let lastTag: PriceTag = { date: closedOn, cents: input.valuationCents, source: "offering" };
   for (const date of dates) {
-    while (index < entries.length && entries[index]!.entryDate <= date) cash += entries[index++]!.amountCents;
-    const left = gone(date);
-    const tag = left ? { date, cents: 0, source: "left" as const } : lastTag(date);
+    for (; index < entries.length && entries[index]!.entryDate <= date; index += 1) {
+      const entry = entries[index]!;
+      cash += entry.amountCents;
+      if (entry.category === "sale_proceeds") sale += entry.amountCents;
+    }
+    for (; claimIndex < claims.length && claims[claimIndex]!.date <= date; claimIndex += 1) {
+      const claim = claims[claimIndex]!;
+      lastTag = { date: claim.date, cents: claim.cents, source: "claiming_race" };
+    }
+    const left = sale > 0 || (windUpOn !== null && date >= windUpOn && !awaitingSale);
+    const tag = left ? { date, cents: 0, source: "left" as const } : lastTag;
     const previousTag = priceTags.at(-1);
     if (!previousTag || previousTag.cents !== tag.cents || previousTag.source !== tag.source) {
       priceTags.push({ ...tag, date: previousTag ? date : closedOn });

@@ -1,5 +1,100 @@
 import { describe, expect, it } from "vitest";
-import { isClaimingRace, valueHistory, valueOn, valueToday, type ValueInputs, type ValueLedgerEntry } from "../src/value.ts";
+import {
+  isClaimingRace,
+  perShare,
+  valueHistory,
+  valueOn,
+  valueToday,
+  type PriceTag,
+  type ValueHistory,
+  type ValueInputs,
+  type ValueLedgerEntry,
+  type ValuePoint,
+} from "../src/value.ts";
+
+/**
+ * The rule written the long way, as the check on the quick one: for each day,
+ * the sale money and the last price tag are worked out again from the start.
+ */
+function valueHistoryTheLongWay(input: ValueInputs): ValueHistory {
+  const { closedOn } = input;
+  const through = input.through < closedOn ? closedOn : input.through;
+  const onBooks = (date: string) => (date < closedOn ? closedOn : date);
+  const entries = input.entries
+    .map((entry) => ({ ...entry, entryDate: onBooks(entry.entryDate) }))
+    .filter((entry) => entry.entryDate <= through)
+    .sort((a, b) => (a.entryDate < b.entryDate ? -1 : a.entryDate > b.entryDate ? 1 : 0));
+  const claims = input.claimingRaces
+    .filter((race) => race.claimingPriceCents > 0)
+    .map((race) => ({ date: onBooks(race.raceDate), cents: race.claimingPriceCents }))
+    .filter((race) => race.date <= through)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const saleIn = (date: string) =>
+    entries.reduce((sum, entry) => (entry.category === "sale_proceeds" && entry.entryDate <= date ? sum + entry.amountCents : sum), 0);
+  const cashOn = (date: string) => entries.reduce((sum, entry) => (entry.entryDate <= date ? sum + entry.amountCents : sum), 0);
+  const firstSale = entries.find((entry) => entry.category === "sale_proceeds" && saleIn(entry.entryDate) > 0)?.entryDate ?? null;
+  const windUpOn = input.windUp ? onBooks(input.windUp.effectiveOn) : null;
+  const awaitingSale = Boolean(
+    input.windUp && (input.windUp.reason === "sold" || input.windUp.reason === "claimed") && firstSale !== null && windUpOn !== null && firstSale > windUpOn,
+  );
+  const lastTag = (date: string): PriceTag => {
+    let tag: PriceTag = { date: closedOn, cents: input.valuationCents, source: "offering" };
+    for (const claim of claims) if (claim.date <= date) tag = { date: claim.date, cents: claim.cents, source: "claiming_race" };
+    return tag;
+  };
+  const gone = (date: string) => saleIn(date) > 0 || (windUpOn !== null && date >= windUpOn && !awaitingSale);
+  const dates = [
+    ...new Set([closedOn, ...entries.map((entry) => entry.entryDate), ...claims.map((claim) => claim.date), ...(windUpOn && windUpOn <= through ? [windUpOn] : [])]),
+  ].sort();
+  const points: ValuePoint[] = [];
+  const priceTags: PriceTag[] = [];
+  for (const date of dates) {
+    const cash = cashOn(date);
+    const tag = gone(date) ? { date, cents: 0, source: "left" as const } : lastTag(date);
+    const previousTag = priceTags.at(-1);
+    if (!previousTag || previousTag.cents !== tag.cents || previousTag.source !== tag.source) priceTags.push({ ...tag, date: previousTag ? date : closedOn });
+    const previous = points.at(-1);
+    if (previous && previous.horseCents === tag.cents && previous.cashCents === cash) continue;
+    points.push({ date, horseCents: tag.cents, cashCents: cash, perShareCents: perShare(tag.cents + cash, input.unitsTotal) });
+  }
+  return { points, priceTags, through };
+}
+
+/** A small generator with a fixed seed, so a failure can be run again. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Books of every shape: days before the closing and after the last day shown, sale money taken back, horses that left. */
+function randomBooks(random: () => number): ValueInputs {
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const day = () => `2026-${pick(["02", "03", "03", "04", "05", "06", "07"])}-${String(1 + Math.floor(random() * 28)).padStart(2, "0")}`;
+  const entries: ValueLedgerEntry[] = Array.from({ length: Math.floor(random() * 12) }, () => {
+    const sale = random() < 0.25;
+    return {
+      entryDate: day(),
+      // Sale money is sometimes taken back out again, as a correction would.
+      amountCents: sale ? (random() < 0.3 ? -1 : 1) * pick([900_000, 2_500_000]) : Math.floor(random() * 400_000) - 250_000 || 1,
+      category: sale ? "sale_proceeds" : pick(["training", "veterinary", "purse", "distribution", "capital_call"] as const),
+    };
+  });
+  return {
+    unitsTotal: pick([1, 3, 1_000, 2_048]),
+    closedOn: "2026-03-01",
+    valuationCents: pick([0, 4_000_000, 1_234_567]),
+    entries,
+    claimingRaces: Array.from({ length: Math.floor(random() * 3) }, () => ({ raceDate: day(), claimingPriceCents: pick([0, 1_600_000, 2_500_000]) })),
+    windUp: random() < 0.4 ? { effectiveOn: day(), reason: pick(["sold", "claimed", "retired", "died"] as const) } : null,
+    through: pick(["2026-02-20", "2026-03-01", "2026-04-15", "2026-06-30", "2026-12-31"]),
+  };
+}
 
 const base: ValueInputs = {
   unitsTotal: 1_000,
@@ -114,42 +209,24 @@ describe("the value of a share on the books", () => {
     expect(valueOn(points, "2026-06-30")?.perShareCents).toBe(4_500);
   });
 
+  it("draws the same line in one pass as the rule gives when every day is worked out from the start", () => {
+    const random = seeded(1211);
+    let left = 0;
+    for (let round = 0; round < 4_000; round += 1) {
+      const books = randomBooks(random);
+      const history = valueHistory(books);
+      expect(history, JSON.stringify(books)).toEqual(valueHistoryTheLongWay(books));
+      if (history.priceTags.at(-1)!.source === "left") left += 1;
+    }
+    // Enough horses were sold, claimed or retired for the comparison to cover the days a horse stops counting.
+    expect(left).toBeGreaterThan(500);
+  });
+
   it("gives the same value today from the books' totals as from every entry", () => {
-    // A small generator with a fixed seed, so a failure can be run again.
-    let state = 20261211;
-    const random = () => {
-      state = (state + 0x6d2b79f5) >>> 0;
-      let t = state;
-      t = Math.imul(t ^ (t >>> 15), t | 1);
-      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-    const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
-    // Days around the closing on 1 March, some before it and some after the last day shown.
-    const day = () => `2026-${pick(["02", "03", "03", "04", "05", "06", "07"])}-${String(1 + Math.floor(random() * 28)).padStart(2, "0")}`;
-    const reasons = ["sold", "claimed", "retired", "died"] as const;
+    const random = seeded(20261211);
     for (let round = 0; round < 3_000; round += 1) {
-      const entries: ValueLedgerEntry[] = Array.from({ length: Math.floor(random() * 12) }, () => {
-        const sale = random() < 0.25;
-        return {
-          entryDate: day(),
-          // Sale money is sometimes taken back out again, as a correction would.
-          amountCents: sale ? (random() < 0.3 ? -1 : 1) * pick([900_000, 2_500_000]) : Math.floor(random() * 400_000) - 250_000 || 1,
-          category: sale ? "sale_proceeds" : pick(["training", "veterinary", "purse", "distribution", "capital_call"] as const),
-        };
-      });
-      const books: ValueInputs = {
-        unitsTotal: pick([1, 3, 1_000, 2_048]),
-        closedOn: "2026-03-01",
-        valuationCents: pick([0, 4_000_000, 1_234_567]),
-        entries,
-        claimingRaces: Array.from({ length: Math.floor(random() * 3) }, () => ({
-          raceDate: day(),
-          claimingPriceCents: pick([0, 1_600_000, 2_500_000]),
-        })),
-        windUp: random() < 0.4 ? { effectiveOn: day(), reason: pick(reasons) } : null,
-        through: pick(["2026-02-20", "2026-03-01", "2026-04-15", "2026-06-30", "2026-12-31"]),
-      };
+      const books = randomBooks(random);
+      const { entries } = books;
       const lastDay = books.through < books.closedOn ? books.closedOn : books.through;
       const counted = entries.filter((entry) => entry.entryDate <= lastDay);
       const today = valueToday({

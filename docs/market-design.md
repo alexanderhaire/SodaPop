@@ -4,12 +4,14 @@ On 11 December 2026 the founder asked how mathematics could make sure there is a
 from and sell to, how the site could be made more of a game, and what would bring horse owners to list their horses,
 "tokenomics" included. This note works each of those out, says how each could be gamed, and recommends what to build.
 
-Three things back it:
+Four things back it:
 
 - `shared/src/pool.ts` holds the rule for a standing pool, in whole shares and whole cents, with tests
   (`shared/test/pool.test.ts`). Nothing in the practice market uses it yet.
 - `docs/research/liquidity-model.ts` is a model that produces every table below. Run it with
   `npx tsx docs/research/liquidity-model.ts`. The same seed gives the same figures each time.
+- `docs/research/reopening-price.ts` measures the rule for the price a paused market reopens at against the rule
+  it replaced. Run it with `npx tsx docs/research/reopening-price.ts`.
 - The figures use Soda Pop from the sample data: 1,000 shares, about $90.50 a share on the books, and about $4,170 of
   bills a month, which is 14 cents a share a day.
 
@@ -65,13 +67,13 @@ price give or take 3%, and each leaves a limit order at that value for two weeks
 | Orders a day | Way | Shares that trade | Orders done the day they arrive | Wait when done | Prices from fair |
 |---|---|---|---|---|---|
 | 0.3 | The book alone | 45% | 23% | 3.2 days | 2.66% |
-| 0.3 | A weekly auction alone | 39% | 4% | 5.1 days | 2.11% |
+| 0.3 | A weekly auction alone | 39% | 4% | 5.1 days | 2.47% |
 | 0.3 | The book and a pool | 47% | 35% | 1.7 days | 1.70% |
 | 1 | The book alone | 63% | 34% | 2.7 days | 2.24% |
-| 1 | A weekly auction alone | 52% | 6% | 4.5 days | 1.76% |
+| 1 | A weekly auction alone | 52% | 6% | 4.5 days | 1.85% |
 | 1 | The book and a pool | 59% | 39% | 2.0 days | 1.59% |
 | 3 | The book alone | 72% | 40% | 2.1 days | 1.73% |
-| 3 | A weekly auction alone | 53% | 7% | 4.0 days | 1.10% |
+| 3 | A weekly auction alone | 53% | 7% | 4.0 days | 1.11% |
 | 3 | The book and a pool | 67% | 43% | 1.7 days | 1.34% |
 
 Three things follow.
@@ -153,6 +155,28 @@ reopens at one price for everyone. The pool's orders are cancelled with the paus
 its ladder takes part in an auction, every rung that fills does so at the auction's one price, which is the new
 price: a test shows the pool then holds exactly what it would be worth had it not traded. Trading through a race,
 the same rungs fill one by one at yesterday's prices, to whoever is quickest.
+
+**The price a pause ends at.** An auction often has a run of prices at which the same number of shares would
+trade, and the rule that picks one of them sets the last price for everyone. The market's rule (`auctionPrice`)
+takes, in order: the price that trades the most shares; of those, the one that leaves the fewest shares unmatched;
+then the highest such price when buyers are the ones left over, and the lowest when sellers are; and only then the
+price nearest the last trade. The third step means nobody who bid more than the price, or asked less, is left
+waiting while others trade. `docs/research/reopening-price.ts` sets it beside the rule it replaced, which went
+from the second step straight to the last trade, on 54,412 random books in which buyers and sellers overlap.
+
+| | The rule before | The rule now |
+|---|---|---|
+| Books in which the last trade can choose the price | 46.2%, by $1.55 on average | 5.1%, by $1.40 on average |
+| Books in which a buyer who bid more than the price is left short | 15.3% | None |
+| Books in which a seller who asked less than the price is left with shares | 15.3% | None |
+
+One share traded between two accounts is enough to set the last trade, so a rule that leans on it can be steered
+for the price of that share. The 5.1% that is left is books that balance exactly over a run of prices, and every
+member who trades in one has already agreed to any price in the run. The cost shows in the table in section 2:
+an auction that leans less on the last trade lands a little further from fair in the thinnest market, 2.47%
+against 2.11% under the rule before, because the model's last trade is near the fair price by assumption. The
+rule now is also quicker. It prices a book of 20,000 orders a side in about 0.03 seconds where the rule before
+took about 8, having added up every order again for each price it tried.
 
 **It trades only so much one way between two auctions.** The risk that is left is somebody who knows before the
 pause. A limit on the shares the pool will sell, or buy, before the next auction (`mostToSell` and `mostToBuy`)

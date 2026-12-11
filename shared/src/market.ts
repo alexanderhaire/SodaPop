@@ -54,11 +54,16 @@ export type OrderType = keyof typeof ORDER_TYPES;
 /** How far past the best price on offer a market order may go: 5%. */
 export const MARKET_ORDER_BAND_BPS = 500;
 
-/** The worst price a market order may trade at, from the best price on the other side when it arrives. */
+/**
+ * The worst price a market order may trade at, from the best price on the
+ * other side when it arrives. Where the band falls between two cents it stops
+ * at the one nearer the best price, so the order never goes further than the
+ * band says.
+ */
 export function marketOrderLimit(side: OrderSide, bestCents: number): number {
   return side === "buy"
-    ? Math.ceil((bestCents * (10_000 + MARKET_ORDER_BAND_BPS)) / 10_000)
-    : Math.max(Math.floor((bestCents * (10_000 - MARKET_ORDER_BAND_BPS)) / 10_000), 1);
+    ? Math.floor((bestCents * (10_000 + MARKET_ORDER_BAND_BPS)) / 10_000)
+    : Math.max(Math.ceil((bestCents * (10_000 - MARKET_ORDER_BAND_BPS)) / 10_000), 1);
 }
 
 /** How far from the last price the best price on offer may be for a market order to take it: 20%. */
@@ -230,34 +235,75 @@ export interface AuctionPrice {
 }
 
 /**
- * The one price at which a paused market reopens: the price at which the most
- * shares change hands; on a tie, the one that leaves the fewest unmatched; then
- * the one nearest the reference (the last trade, or the value on the books);
- * then the lower. Null when no buyer will pay what any seller asks.
+ * The one price at which a paused market reopens. Every whole cent is a
+ * possible price, and the rule picks among them in this order:
+ *
+ *   1. the price at which the most shares change hands;
+ *   2. of those, the one that leaves the fewest shares unmatched;
+ *   3. of those, when buyers are the ones left over, the highest, and when
+ *      sellers are, the lowest: the side still waiting pulls the price
+ *      its way, as it would in open trading;
+ *   4. where nothing is left over on either side, or buyers are left at one
+ *      cent and sellers at the next, the price nearest the reference (the
+ *      last trade, or the value on the books), and the lower one without a
+ *      reference.
+ *
+ * Step 3 is what keeps the result fair to those who miss out: nobody who bid
+ * more than the price is left without shares, and nobody who asked less is
+ * left holding them. It also leaves the reference little to decide, so one
+ * small trade before a pause cannot choose where the market reopens.
+ *
+ * Null when no buyer will pay what any seller asks. Orders for no shares are
+ * ignored. The work is one pass over the orders once sorted, whatever the
+ * span of prices.
  */
 export function auctionPrice(
   bids: readonly AuctionOrder[],
   asks: readonly AuctionOrder[],
   referenceCents: number | null,
 ): AuctionPrice | null {
-  const candidates = new Set([...bids, ...asks].map((order) => order.limitPriceCents));
-  if (referenceCents !== null && referenceCents > 0) candidates.add(referenceCents);
-  let best: { price: number; volume: number; imbalance: number; distance: number } | null = null;
-  for (const price of [...candidates].sort((a, b) => a - b)) {
-    const demand = bids.reduce((sum, bid) => (bid.limitPriceCents >= price ? sum + bid.units : sum), 0);
-    const supply = asks.reduce((sum, ask) => (ask.limitPriceCents <= price ? sum + ask.units : sum), 0);
+  const byPrice = (a: AuctionOrder, b: AuctionOrder) => a.limitPriceCents - b.limitPriceCents;
+  const buying = bids.filter((bid) => bid.units > 0).sort(byPrice);
+  const selling = asks.filter((ask) => ask.units > 0).sort(byPrice);
+  // Shares wanted fall as the price rises and shares offered rise, and neither changes except at an ask's price
+  // (more offered) or a cent above a bid's (fewer wanted). Each such price starts a stretch over which both hold.
+  const starts = [...new Set([...selling.map((ask) => ask.limitPriceCents), ...buying.map((bid) => bid.limitPriceCents + 1)])].sort(
+    (a, b) => a - b,
+  );
+  let demand = buying.reduce((sum, bid) => sum + bid.units, 0);
+  let supply = 0;
+  let nextBid = 0;
+  let nextAsk = 0;
+  // The prices that pass steps 1 and 2 lie side by side: buyers are left over at the lower ones (if at any) and
+  // sellers at the higher ones. `from` and `to` are the ends of the run.
+  let best: {
+    volume: number;
+    imbalance: number;
+    from: number;
+    to: number;
+    lastWithBuyersLeft: number | null;
+    firstWithSellersLeft: number | null;
+  } | null = null;
+  for (const [index, from] of starts.entries()) {
+    while (nextBid < buying.length && buying[nextBid]!.limitPriceCents < from) demand -= buying[nextBid++]!.units;
+    while (nextAsk < selling.length && selling[nextAsk]!.limitPriceCents <= from) supply += selling[nextAsk++]!.units;
     const volume = Math.min(demand, supply);
     if (volume === 0) continue;
+    // Nobody bids as high as the last stretch, so a stretch that trades always has one after it.
+    const to = starts[index + 1]! - 1;
     const imbalance = Math.abs(demand - supply);
-    const distance = referenceCents === null ? 0 : Math.abs(price - referenceCents);
-    if (
-      !best ||
-      volume > best.volume ||
-      (volume === best.volume && imbalance < best.imbalance) ||
-      (volume === best.volume && imbalance === best.imbalance && distance < best.distance)
-    ) {
-      best = { price, volume, imbalance, distance };
+    if (!best || volume > best.volume || (volume === best.volume && imbalance < best.imbalance)) {
+      best = { volume, imbalance, from, to, lastWithBuyersLeft: null, firstWithSellersLeft: null };
+    } else if (volume !== best.volume || imbalance !== best.imbalance) {
+      continue;
     }
+    best.to = to;
+    if (demand > supply) best.lastWithBuyersLeft = to;
+    if (demand < supply) best.firstWithSellersLeft ??= from;
   }
-  return best ? { priceCents: best.price, units: best.volume } : null;
+  if (!best) return null;
+  const lowest = best.lastWithBuyersLeft ?? best.from;
+  const highest = best.firstWithSellersLeft ?? best.to;
+  const priceCents = referenceCents === null ? lowest : Math.min(Math.max(referenceCents, lowest), highest);
+  return { priceCents, units: best.volume };
 }

@@ -147,7 +147,9 @@ the real market:
   its result is posted or, at the latest, the end of the next day. Only a
   result ends a race-day pause: other news, such as the next vote opening,
   does not. SodaPop can pause it too. While it is paused only limit orders can
-  be placed, and it reopens with an auction at one price.
+  be placed, and it reopens with an auction at one price: the price that
+  trades the most shares, picked so that nobody who bid more than it, or
+  asked less, is left waiting.
 - People who work with the horse cannot trade while it is paused or a race the
   owners chose is pending, from the order in which they first say so, and they
   take no part in the auction that reopens trading. Their trades are shown by
@@ -368,7 +370,9 @@ docs/       The company plan, deployment notes and the research behind both.
   keep something to trade against in every horse, a game that rewards knowing
   the horse, and what would bring stables to list, each with its sums and the
   ways it could be gamed. The model behind its tables is
-  [docs/research/liquidity-model.ts](docs/research/liquidity-model.ts).
+  [docs/research/liquidity-model.ts](docs/research/liquidity-model.ts), and
+  [docs/research/reopening-price.ts](docs/research/reopening-price.ts)
+  measures the rule for the price a pause ends at.
 
 ## Where it stands
 

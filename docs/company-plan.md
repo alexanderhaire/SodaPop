@@ -513,7 +513,8 @@ the demonstration site before real money depends on them:
 - trading pauses when the stable says news is coming, when SodaPop pauses it, and for a race the owners chose, from the
   start of race day until the result is posted or, at the latest, the end of the next day. Every race the owners have
   chosen counts, not only the latest, and only a result ends a race-day pause: word that the next vote has opened does
-  not. While it is paused only limit orders can be placed, and each pause ends with an auction at one price;
+  not. While it is paused only limit orders can be placed, and each pause ends with an auction at one price: the
+  price that trades the most shares, picked so that nobody who bid more than it, or asked less, is left waiting;
 - people who work with the horse cannot trade while it is paused or a chosen race is pending, from the very order in
   which they say they work with it, and they take no part in the auction that ends a pause: the price there is set on
   news they had first. Their trades are shown by group, never by name;
