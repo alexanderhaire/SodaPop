@@ -4,22 +4,49 @@
  * horses a member watches, and the dark page they all sit on.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import type { MarketStatsDto } from "@sodapop/shared";
+import { marketSymbol, type MarketStatsDto, type MarketSummaryDto } from "@sodapop/shared";
+import { api } from "../../lib/api.ts";
 import { percentSigned, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
 
-/** A horse's market named like a trading pair: its name in capitals, priced in US dollars. */
-export function marketTicker(slug: string): string {
-  return `${slug.replace(/-/g, "").toUpperCase().slice(0, 14)}-USD`;
-}
+/**
+ * A horse's market named like a trading pair: its name in capitals, priced in
+ * US dollars. The same name the market data API gives as a market's symbol.
+ */
+export const marketTicker = marketSymbol;
+
+// --- sizes the pages around the phone's floating bar need ----------------------------------------
+
+/**
+ * How far the top of the floating bar sits above the bottom of the screen, as
+ * a CSS length: its gap from the edge (21px, as on the reference screenshots,
+ * or the phone's home bar if that is more) plus its height (62px, its
+ * hairline included). Anything pinned above the bar, such as Buy and Sell,
+ * sits on this.
+ */
+export const NAV_TOP = "calc(max(1.3125rem, env(safe-area-inset-bottom)) + 3.875rem)";
+
+/** Bottom padding for a page under the floating bar, so its last lines scroll clear of it. */
+export const NAV_CLEARANCE = "pb-[calc(max(1.3125rem,env(safe-area-inset-bottom))_+_3.875rem_+_1.5rem)]";
 
 /** How often the book and the trades are fetched again while a market is open on screen. */
 export const POLL_MS = 3_000;
 
 /** How long a request for the market may take before it is given up, so one that hangs cannot stop the polls. */
 export const REQUEST_TIMEOUT_MS = 10_000;
+
+/** The markets, busiest first, as the front page, the list of horses and the trading screens share them. */
+export function useMarkets(enabled = true) {
+  return useQuery({
+    queryKey: ["markets"],
+    queryFn: ({ signal }) => api.get<MarketSummaryDto[]>("/markets", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
+    enabled,
+    refetchInterval: 15_000,
+  });
+}
 
 /**
  * Figures that may be out of date, and a chart still loading a new span, are greyed out. They lose their colour but

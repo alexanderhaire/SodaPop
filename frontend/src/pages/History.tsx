@@ -5,7 +5,7 @@
  */
 
 import { useId, useState } from "react";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
 import type { MarketOrderDto } from "@sodapop/shared";
 import { useTitle } from "../components/Layout.tsx";
 import { withNext } from "../components/member/next.ts";
@@ -105,7 +105,9 @@ function SignedOut() {
 
 export function History() {
   useTitle("Order history");
-  const { ready, user } = useSession();
+  const { ready, user, platform } = useSession();
+  // Every order is an order on the market, so where shares do not trade there is nothing to list.
+  if (ready && !platform.practiceMarket) return <Navigate to={user ? "/portfolio" : "/"} replace />;
   return (
     <TradeAppFrame title="Order history" active="history">
       <div className="mx-auto w-full max-w-3xl lg:px-6 lg:py-10">

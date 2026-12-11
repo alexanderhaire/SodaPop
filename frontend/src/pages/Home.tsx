@@ -245,8 +245,8 @@ function OwnersBand() {
   );
 }
 
-export function Home() {
-  useTitle(null);
+export function Home({ title = null }: { title?: string | null }) {
+  useTitle(title);
   return (
     <>
       <Hero />

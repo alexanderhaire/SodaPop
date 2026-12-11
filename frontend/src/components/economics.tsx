@@ -113,16 +113,20 @@ export function PurseSlip({
   );
 }
 
+/**
+ * Each slice's colour follows who is paid, whatever the finish. The values are in styles.css, one set for
+ * the screen and one for paper, each checked with the chart palette validator.
+ */
 const SLICE_COLORS: Record<PurseDollarSlice["key"], string> = {
-  owners: "#1f4d3a",
-  jockey: "#b3202a",
-  trainer: "#c9922a",
-  barn_staff: "#7c6a55",
-  track_funds: "#5d7285",
-  manager: "#2e2a25",
+  owners: "var(--color-slice-owners)",
+  jockey: "var(--color-slice-jockey)",
+  trainer: "var(--color-slice-trainer)",
+  barn_staff: "var(--color-slice-barn)",
+  track_funds: "var(--color-slice-track)",
+  manager: "var(--color-slice-manager)",
 };
-/** Slices light enough that the figure on them has to be dark to be readable. */
-const LIGHT_SLICES = new Set<PurseDollarSlice["key"]>(["trainer"]);
+/** On paper this slice is light enough that the figure on it has to be dark to be readable. */
+const DARK_FIGURE_ON_PAPER = new Set<PurseDollarSlice["key"]>(["trainer"]);
 
 /** Where each dollar of purse money goes, as one bar. */
 export function PurseDollarBar({ terms, finishPosition }: { terms: RaceTerms; finishPosition: number }) {
@@ -130,16 +134,16 @@ export function PurseDollarBar({ terms, finishPosition }: { terms: RaceTerms; fi
   if (slices.length === 0) return null;
   return (
     <figure>
-      <div className="flex h-11 overflow-hidden rounded-md border border-ink/80" role="img" aria-label={slices.map((s) => `${s.label} ${pct(s.bps)}`).join(", ")}>
+      <div className="flex h-11 gap-0.5 overflow-hidden rounded-md" role="img" aria-label={slices.map((s) => `${s.label} ${pct(s.bps)}`).join(", ")}>
         {slices.map((slice) => (
           <div
             key={slice.key}
-            className="flex items-center justify-center overflow-hidden border-r border-card/70 last:border-r-0"
-            style={{ width: `${slice.bps / 100}%`, backgroundColor: SLICE_COLORS[slice.key] }}
+            className="flex min-w-0.5 basis-0 items-center justify-center overflow-hidden"
+            style={{ flexGrow: slice.bps, backgroundColor: SLICE_COLORS[slice.key] }}
             title={`${slice.label}: ${pct(slice.bps)}`}
           >
             {slice.bps >= 700 && (
-              <span className={cx("figure px-1 text-sm font-medium", LIGHT_SLICES.has(slice.key) ? "text-ink" : "text-card")}>
+              <span className={cx("figure px-1 text-sm font-semibold text-white", DARK_FIGURE_ON_PAPER.has(slice.key) && "print:text-ink")}>
                 {pct(slice.bps)}
               </span>
             )}
@@ -149,7 +153,7 @@ export function PurseDollarBar({ terms, finishPosition }: { terms: RaceTerms; fi
       <figcaption className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
         {slices.map((slice) => (
           <span key={slice.key} className="inline-flex items-center gap-2">
-            <span className="size-3 rounded-sm border border-ink/60" style={{ backgroundColor: SLICE_COLORS[slice.key] }} aria-hidden />
+            <span className="size-3 rounded-sm" style={{ backgroundColor: SLICE_COLORS[slice.key] }} aria-hidden />
             {slice.label} <span className="figure text-ink-faint">{pct(slice.bps)}</span>
           </span>
         ))}

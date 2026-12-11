@@ -1,89 +1,23 @@
 /**
- * The account page's section on assistants and programs: how to connect
- * Claude, the keys the member has made and the apps they have connected. A
- * new key is shown once; SodaPop keeps only a hash of it.
+ * The account settings' section on the API and assistants: the keys the
+ * member has made, the addresses of the trading API, the market data API and
+ * the MCP servers with a line to copy for each, and the apps the member has
+ * connected. A new key is shown once; SodaPop keeps only a hash of it.
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, Copy, KeyRound, PlugZap } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { ArrowRight, CandlestickChart, KeyRound, PlugZap, TerminalSquare } from "lucide-react";
+import { Link } from "react-router";
 import { apiKeyInputSchema, type ApiKeyDto, type ApiKeyScope, type ConnectedAppDto, type NewApiKeyDto, type ProgramAccessDto } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
 import { formatDate, formatDateTime } from "../../lib/format.ts";
+import { claudeCodeCommand, originOf, programAddresses, type ProgramAddresses } from "../../lib/programs.ts";
 import { useSave } from "../../lib/session.tsx";
+import { Command, CopyField } from "../copy.tsx";
 import { ConfirmDialog } from "../manage/shared.tsx";
 import { Badge, Button, Checkbox, ErrorNotice, Notice, Spinner, TextField } from "../ui.tsx";
 import { check, MARK_PROBLEMS, useFormErrors } from "./forms.ts";
-
-/** Copy text, or select it for copying by hand where the browser will not. */
-function CopyButton({ text, label, target }: { text: string; label: string; target?: () => HTMLElement | null }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 2500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      const element = target?.();
-      if (element instanceof HTMLInputElement) element.select();
-      else if (element) window.getSelection()?.selectAllChildren(element);
-    }
-  };
-  return (
-    <>
-      <Button size="sm" variant="secondary" onClick={() => void copy()}>
-        {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-        {copied ? "Copied" : label}
-      </Button>
-      <span className="sr-only" aria-live="polite">
-        {copied ? "Copied." : ""}
-      </span>
-    </>
-  );
-}
-
-function CopyField({ id, label, value }: { id: string; label: string; value: string }) {
-  const field = useRef<HTMLInputElement>(null);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label htmlFor={id} className="sr-only">
-        {label}
-      </label>
-      <input
-        id={id}
-        ref={field}
-        readOnly
-        value={value}
-        onFocus={(event) => event.currentTarget.select()}
-        className="figure min-w-0 flex-1 basis-64 rounded-md border border-rule bg-paper px-3 py-2 text-sm text-ink"
-      />
-      <CopyButton text={value} label="Copy" target={() => field.current} />
-    </div>
-  );
-}
-
-/** A command to paste into a terminal. It wraps rather than scrolling, so all of it shows on a phone. */
-function Command({ text, label }: { text: string; label: string }) {
-  const code = useRef<HTMLElement>(null);
-  return (
-    <div className="mt-2 rounded-md border border-rule bg-paper px-3 py-2.5">
-      <code ref={code} className="figure block text-sm leading-relaxed break-words whitespace-pre-wrap text-ink">
-        {text}
-      </code>
-      <div className="mt-2">
-        <CopyButton text={text} label={label} target={() => code.current} />
-      </div>
-    </div>
-  );
-}
-
-function claudeCodeCommand(url: string, key: string): string {
-  return `claude mcp add --transport http sodapop ${url} --header "Authorization: Bearer ${key}"`;
-}
 
 function ScopeBadge({ scopes }: { scopes: ApiKeyScope[] }) {
   return scopes.includes("trade") ? <Badge tone="gold">Reads and trades</Badge> : <Badge>Reads only</Badge>;
@@ -104,7 +38,7 @@ function Subheading({ icon, children }: { icon: ReactNode; children: ReactNode }
 
 // --- keys -----------------------------------------------------------------------------------
 
-function NewKeyForm({ url }: { url: string }) {
+function NewKeyForm({ addresses }: { addresses: ProgramAddresses }) {
   const make = useSave((input: { name: string; trade: boolean }) => api.post<NewApiKeyDto>("/account/api-keys", input));
   const [name, setName] = useState("");
   const [trade, setTrade] = useState(false);
@@ -136,8 +70,10 @@ function NewKeyForm({ url }: { url: string }) {
           <div className="mt-3">
             <CopyField id="new-api-key" label="Your new key" value={made.secret} />
           </div>
+          <p className="mt-3 text-ink">To check it against the trading API, run:</p>
+          <Command text={`curl ${addresses.tradeApi}/account -H "Authorization: Bearer ${made.secret}"`} label="Copy the command" />
           <p className="mt-3 text-ink">To add SodaPop to Claude Code with it, run:</p>
-          <Command text={claudeCodeCommand(url, made.secret)} label="Copy the command" />
+          <Command text={claudeCodeCommand(addresses.memberMcp, made.secret)} label="Copy the command" />
           <div className="mt-3">
             <Button size="sm" variant="ghost" onClick={() => setMade(null)}>
               I have copied it
@@ -261,21 +197,33 @@ function AppList({ apps }: { apps: ConnectedAppDto[] }) {
 
 // --- the section ----------------------------------------------------------------------------
 
+function GuideLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <p className="mt-3">
+      <Link to={to} className="inline-flex items-center gap-1.5 font-semibold text-turf hover:underline">
+        {children} <ArrowRight className="size-4" aria-hidden />
+      </Link>
+    </p>
+  );
+}
+
 export function Programs({ practiceMarket }: { practiceMarket: boolean }) {
   const access = useQuery({ queryKey: ["account", "programs"], queryFn: () => api.get<ProgramAccessDto>("/account/programs") });
+  // The addresses are on the site the server says it is, which is where a program outside this browser reaches it.
+  const addresses = access.data ? { ...programAddresses(originOf(access.data.memberMcpUrl)), memberMcp: access.data.memberMcpUrl, publicMcp: access.data.publicMcpUrl } : null;
 
   return (
     <div className="mt-3 text-sm leading-relaxed text-ink-soft">
       <p className="max-w-prose">
-        Let an AI assistant such as Claude see your shares and orders and, if you allow it, place and cancel orders for you. It
-        signs in as you, can do only what you allow here, and you can cut it off at any time.
+        Connect a program of your own, or an AI assistant such as Claude, to the markets. It signs in as you, with a key or
+        through an approval you give here, can do only what you allow, and you can cut it off at any time.
       </p>
       {practiceMarket ? (
         <Notice className="mt-4 max-w-prose">
           Orders go to the practice market on this demonstration site: sample accounts, no money and no real shares.
         </Notice>
       ) : (
-        <Notice className="mt-4 max-w-prose">Shares do not trade on this site, so assistants can read, and any order is refused.</Notice>
+        <Notice className="mt-4 max-w-prose">Shares do not trade on this site, so programs can read, and any order is refused.</Notice>
       )}
 
       {access.isPending && (
@@ -284,36 +232,64 @@ export function Programs({ practiceMarket }: { practiceMarket: boolean }) {
         </div>
       )}
       <ErrorNotice error={access.error} className="mt-5" />
-      {access.data && (
+      {access.data && addresses && (
         <>
-          <Subheading icon={<PlugZap className="size-5 text-turf" aria-hidden />}>Claude on the web, on your desktop or phone</Subheading>
+          <Subheading icon={<KeyRound className="size-5 text-turf" aria-hidden />}>Your keys</Subheading>
+          <p className="mt-2 max-w-prose">
+            A key signs a program in as you, for the trading API and for assistants that connect with a key. Give each program
+            its own, so you can revoke one without stopping the others.
+          </p>
+          <KeyList keys={access.data.keys} />
+          <NewKeyForm addresses={addresses} />
+
+          <Subheading icon={<TerminalSquare className="size-5 text-turf" aria-hidden />}>Trading API</Subheading>
+          <p className="mt-2 max-w-prose">
+            For a program of your own: read your shares and orders, and place and cancel orders, with a key in each call. It
+            takes a key only. An app you approved, listed under connected apps below, reaches your account through MCP.
+          </p>
+          <div className="mt-3 max-w-prose">
+            <CopyField id="trade-api-url" label="Address of the trading API" value={addresses.tradeApi} />
+          </div>
+          <Command text={`curl ${addresses.tradeApi}/account -H "Authorization: Bearer YOUR_KEY"`} label="Copy the command" />
+          <GuideLink to="/developers#trading">Every call of the trading API</GuideLink>
+
+          <Subheading icon={<CandlestickChart className="size-5 text-turf" aria-hidden />}>Market data API</Subheading>
+          <p className="mt-2 max-w-prose">
+            Prices, the order book, the latest trades and candles for every market. It needs no key.
+          </p>
+          <div className="mt-3 max-w-prose">
+            <CopyField id="data-api-url" label="Address of the market data API" value={addresses.dataApi} />
+          </div>
+          <Command text={`curl ${addresses.dataApi}/markets`} label="Copy the command" />
+          <GuideLink to="/developers#market-data">Every call of the market data API</GuideLink>
+
+          <Subheading icon={<PlugZap className="size-5 text-turf" aria-hidden />}>Claude and other assistants, through MCP</Subheading>
+          <p className="mt-2 max-w-prose">
+            An assistant connected here can read the markets, your shares and your orders and, if you allow it, place and
+            cancel orders for you.
+          </p>
+          <h4 className="mt-4 font-semibold text-ink">Claude on the web, on your desktop or phone</h4>
           <ol className="mt-2 max-w-prose list-decimal space-y-2 pl-5">
             <li>In Claude, open Settings, then Connectors, and add a custom connector.</li>
             <li>
               Give it this address:
               <div className="mt-2">
-                <CopyField id="member-mcp-url" label="Address for Claude" value={access.data.memberMcpUrl} />
+                <CopyField id="member-mcp-url" label="Address for Claude" value={addresses.memberMcp} />
               </div>
             </li>
             <li>Claude sends you here to approve it. You choose then whether it may trade, and it appears below.</li>
           </ol>
+          <h4 className="mt-5 font-semibold text-ink">Claude Code, or any program that speaks MCP</h4>
+          <p className="mt-2 max-w-prose">Make a key above, then add SodaPop with it:</p>
+          <Command text={claudeCodeCommand(addresses.memberMcp, "YOUR_KEY")} label="Copy the command" />
+          <GuideLink to="/developers#mcp">Every tool an assistant gets</GuideLink>
 
-          <Subheading icon={<KeyRound className="size-5 text-turf" aria-hidden />}>Claude Code, or a program of your own</Subheading>
-          <p className="mt-2 max-w-prose">
-            Make a key below, then add SodaPop to Claude Code with it. Any program that speaks MCP can use the same address and key.
-          </p>
-          <Command text={claudeCodeCommand(access.data.memberMcpUrl, "YOUR_KEY")} label="Copy the command" />
-
-          <h4 className="mt-6 font-semibold text-ink">Your keys</h4>
-          <KeyList keys={access.data.keys} />
-          <NewKeyForm url={access.data.memberMcpUrl} />
-
-          <h4 className="mt-7 font-semibold text-ink">Connected apps</h4>
+          <h4 className="mt-6 font-semibold text-ink">Connected apps</h4>
           <AppList apps={access.data.apps} />
 
           <p className="mt-6 border-t border-dashed border-rule pt-4">
-            An assistant that only needs the public list of horses can use{" "}
-            <span className="figure break-all text-ink">{access.data.publicMcpUrl}</span>, which needs no sign-in.
+            An assistant that only needs the markets and the public list of horses can use{" "}
+            <span className="figure break-all text-ink">{addresses.publicMcp}</span>, which needs no sign-in.
           </p>
         </>
       )}

@@ -70,7 +70,7 @@ function ColorPicker({ label, value, onChange }: { label: string; value: string;
               )}
               style={{ backgroundColor: color.hex }}
             >
-              {active && <Check className={cx("size-4", isDark(color.hex) ? "text-white" : "text-ink")} aria-hidden />}
+              {active && <Check className={cx("size-4", isDark(color.hex) ? "text-white" : "text-term-bg")} aria-hidden />}
             </button>
           );
         })}

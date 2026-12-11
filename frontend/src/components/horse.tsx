@@ -7,12 +7,14 @@ import { Link } from "react-router";
 import {
   ordinal,
   type HorseDto,
+  type MarketSummaryDto,
   type OfferingStatus,
   type OfferingSummaryDto,
   type StableDto,
 } from "@sodapop/shared";
-import { count, daysUntil, describeHorse, percentOfHorse, recordLine, usd, usd0 } from "../lib/format.ts";
+import { count, daysUntil, describeHorse, percentOfHorse, recordLine, usd, usd0, usd2 } from "../lib/format.ts";
 import { SilksIcon } from "./Silks.tsx";
+import { Change, marketTicker } from "./trade/common.tsx";
 import { Badge, cx, type Tone } from "./ui.tsx";
 
 const STATUS_BADGES: Record<OfferingStatus, { label: string; tone: Tone }> = {
@@ -158,8 +160,8 @@ export function FinishBadge({ position, fieldSize }: { position: number | null; 
   );
 }
 
-/** One horse on the marketplace. */
-export function HorseCard({ offering }: { offering: OfferingSummaryDto }) {
+/** One horse on the marketplace. Where its shares trade, `market` puts their price on the card. */
+export function HorseCard({ offering, market }: { offering: OfferingSummaryDto; market?: MarketSummaryDto | undefined }) {
   const { horse, stable, progress } = offering;
   const taken = progress.unitsReserved + progress.unitsFunded;
   const percentPerShare = percentOfHorse(100 / offering.unitsTotal);
@@ -207,6 +209,37 @@ export function HorseCard({ offering }: { offering: OfferingSummaryDto }) {
                 </span>
                 {closesIn !== null && closesIn >= 0 && <span>{closesIn === 0 ? "closes today" : `${closesIn} days left`}</span>}
               </p>
+            </>
+          ) : market ? (
+            <>
+              <p className="flex items-center justify-between gap-3 text-sm">
+                <span className="font-semibold text-ink">{marketTicker(horse.slug)}</span>
+                <span className="text-ink-faint">{market.state === "paused" ? "Trading paused" : "Trading now"}</span>
+              </p>
+              <p className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <span className="figure text-2xl font-medium">
+                  {market.stats.lastPriceCents === null ? (
+                    <>
+                      <span className="sr-only">No trades yet</span>
+                      <span aria-hidden>–</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="sr-only">Last price </span>
+                      {usd2(market.stats.lastPriceCents)}
+                    </>
+                  )}
+                </span>
+                <span className="text-sm">
+                  <Change stats={market.stats} /> <span className="text-ink-faint">in 24 hours</span>
+                </span>
+              </p>
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-dashed border-rule pt-3 text-sm">
+                <dt className="text-ink-faint">Career record</dt>
+                <dd className="figure text-right">{recordLine(horse.record)}</dd>
+                <dt className="text-ink-faint">Owners</dt>
+                <dd className="figure text-right">{count(progress.ownersCount)}</dd>
+              </dl>
             </>
           ) : (
             <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">

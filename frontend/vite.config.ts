@@ -18,6 +18,9 @@ export default defineConfig({
     proxy: {
       "/api": toApi,
       "/uploads": toApi,
+      // For programs: the market data API and the trading API. The web app's own /trade page stays with the web app.
+      "/data": toApi,
+      "^/trade/v1(/|$)": toApi,
       // For AI assistants: the MCP servers and OAuth. The approval page, /oauth/consent, stays with the web app.
       "/mcp": toApi,
       "/.well-known": toApi,

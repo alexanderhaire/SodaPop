@@ -24,11 +24,15 @@ export function safeNext(raw: string | null | undefined): string | null {
   return url.pathname + url.search + url.hash;
 }
 
-/** The page a person most likely wants when they did not ask for one. */
-export function homeFor(user: UserDto, managesStable: boolean): string {
+/**
+ * The page a person most likely wants when they did not ask for one: staff
+ * and stables their desks, and a member the markets where shares trade, or
+ * their own shares where they do not.
+ */
+export function homeFor(user: UserDto, managesStable: boolean, sharesTrade: boolean): string {
   if (user.role === "admin") return "/admin";
   if (managesStable) return "/office";
-  return "/portfolio";
+  return sharesTrade ? "/" : "/portfolio";
 }
 
 /** Carry `next` from one sign-in page to the other. */

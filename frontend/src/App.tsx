@@ -28,9 +28,12 @@ const ListingEditor = lazy(() => import("./pages/office/ListingEditor.tsx").then
 const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((module) => ({ default: module.ManageHorse })));
 // The trading screen is a page of its own, with charts, so it is loaded when first opened.
 const Trade = lazy(() => import("./pages/Trade.tsx").then((module) => ({ default: module.Trade })));
-// The list of markets and the member's orders share the trading screen's dark frame.
-const Markets = lazy(() => import("./pages/Markets.tsx").then((module) => ({ default: module.Markets })));
+// The member's orders share the trading screen's frame.
 const History = lazy(() => import("./pages/History.tsx").then((module) => ({ default: module.History })));
+// The markets are the front page where shares trade; they bring the chart's code with them, so they load when first shown.
+const MarketsHome = lazy(() => import("./pages/MarketsHome.tsx").then((module) => ({ default: module.MarketsHome })));
+const TradeRedirect = lazy(() => import("./pages/MarketsHome.tsx").then((module) => ({ default: module.TradeRedirect })));
+const Developers = lazy(() => import("./pages/Developers.tsx").then((module) => ({ default: module.Developers })));
 // Reached only when a program such as Claude asks a member for access.
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent.tsx").then((module) => ({ default: module.OAuthConsent })));
 const ManageStableShares = lazy(() =>
@@ -43,7 +46,8 @@ function RequireUser({ admin }: { admin?: boolean }) {
   const location = useLocation();
   if (!ready) return <PageLoading />;
   if (!user) {
-    const next = encodeURIComponent(location.pathname + location.search);
+    // The part after the # comes too: it names one part of the account settings.
+    const next = encodeURIComponent(location.pathname + location.search + location.hash);
     return <Navigate to={`/login?next=${next}`} replace />;
   }
   if (admin && user.role !== "admin") return <NotFound />;
@@ -54,10 +58,22 @@ function RequireUser({ admin }: { admin?: boolean }) {
   );
 }
 
+/** The front page: the markets where shares trade, and what SodaPop is where they do not. */
+function Front() {
+  const { ready, platform } = useSession();
+  if (!ready) return <PageLoading />;
+  if (!platform.practiceMarket) return <Home />;
+  return (
+    <Suspense fallback={<PageLoading />}>
+      <MarketsHome />
+    </Suspense>
+  );
+}
+
 export function App() {
   return (
     <Routes>
-      {/* Dark and full-screen, without the site's header and footer. */}
+      {/* Full-screen, without the site's header and footer. */}
       <Route
         path="horses/:slug/trade"
         element={
@@ -66,11 +82,13 @@ export function App() {
           </Suspense>
         }
       />
+      {/* The list of markets is the front page now; old links to it still work. */}
+      <Route path="markets" element={<Navigate to="/" replace />} />
       <Route
-        path="markets"
+        path="trade"
         element={
           <Suspense fallback={<PageLoading />}>
-            <Markets />
+            <TradeRedirect />
           </Suspense>
         }
       />
@@ -83,7 +101,16 @@ export function App() {
         }
       />
       <Route element={<Shell />}>
-        <Route index element={<Home />} />
+        <Route index element={<Front />} />
+        <Route path="about" element={<Home title="About SodaPop" />} />
+        <Route
+          path="developers"
+          element={
+            <Suspense fallback={<PageLoading />}>
+              <Developers />
+            </Suspense>
+          }
+        />
         <Route path="horses" element={<Horses />} />
         <Route path="horses/:slug" element={<Horse />} />
         <Route path="news" element={<News />} />

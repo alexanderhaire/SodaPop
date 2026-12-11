@@ -6,6 +6,8 @@
  */
 @theme {
   --font-display: "Besley Variable", "Besley", Georgia, "Times New Roman", serif;
+  /* The wordmark keeps the serif wherever headings turn to the sans. */
+  --font-brand: "Besley Variable", "Besley", Georgia, "Times New Roman", serif;
   --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
@@ -30,6 +32,18 @@
      together for colour blindness and contrast on the card colour. */
   --color-chart-value: #17754e;
   --color-chart-trade: #b7810f;
+
+  /* Who a dollar of purse money goes to, as one bar. These six are the ones
+     used on paper; the screen's own are with the dark colours below. Each
+     set was checked for colour blindness between neighbours and for
+     contrast, and the slices keep a gap and a written figure because two
+     that are not neighbours can touch when the ones between them are nil. */
+  --color-slice-owners: #00b894;
+  --color-slice-jockey: #257de0;
+  --color-slice-trainer: #f2a600;
+  --color-slice-barn: #ee7fac;
+  --color-slice-track: #6a4ce2;
+  --color-slice-manager: #ec4647;
 
   /* The trading screen is dark. Buy, sell and book value marks were checked
      together for colour blindness (every pair) and contrast on the panel
@@ -138,8 +152,56 @@
   --color-cherry-soft: #3b1a1d;
   --color-gold: #e5ae4a;
   --color-gold-soft: #3a2e14;
+  /* Book value keeps the gold it has on the trading screen, and prices the
+     buy green; the pair was checked together on both dark surfaces. */
+  --color-chart-value: #c48b22;
+  --color-chart-trade: #2bb5a0;
+  /* The purse bar's six, stepped for the dark surfaces and checked on both. */
+  --color-slice-owners: #00a888;
+  --color-slice-jockey: #338ced;
+  --color-slice-trainer: #d28e05;
+  --color-slice-barn: #e24d8b;
+  --color-slice-track: #9887ef;
+  --color-slice-manager: #eb6263;
+  /* Headings are set in the sans, as an exchange sets them. */
+  --font-display: var(--font-sans);
   color: var(--color-ink);
   color-scheme: dark;
+}
+
+/* On paper every page goes back to dark ink on white, so a statement prints as a statement. */
+@media print {
+  .terminal {
+    --color-paper: #ffffff;
+    --color-paper-deep: #f1f1f1;
+    --color-card: #ffffff;
+    --color-ink: #1d1b18;
+    --color-ink-soft: #4b463e;
+    --color-ink-faint: #6b6456;
+    --color-rule: #c9c9c9;
+    --color-rule-soft: #e2e2e2;
+    --color-turf: #1f4d3a;
+    --color-turf-deep: #163829;
+    --color-turf-soft: #dfeadd;
+    --color-cherry: #b3202a;
+    --color-cherry-deep: #8c1820;
+    --color-cherry-soft: #f7e1dc;
+    --color-gold: #a87412;
+    --color-gold-soft: #f4e4b8;
+    --color-chart-value: #17754e;
+    --color-chart-trade: #b7810f;
+    --color-slice-owners: #00b894;
+    --color-slice-jockey: #257de0;
+    --color-slice-trainer: #f2a600;
+    --color-slice-barn: #ee7fac;
+    --color-slice-track: #6a4ce2;
+    --color-slice-manager: #ec4647;
+    color-scheme: light;
+  }
+  html.terminal-page {
+    background-color: #ffffff;
+    color-scheme: light;
+  }
 }
 
 /*

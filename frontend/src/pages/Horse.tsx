@@ -31,6 +31,7 @@ import { engineTerms, monthlySpend } from "../lib/offering.ts";
 import { Page, useTitle } from "../components/Layout.tsx";
 import { NextRace, VotePrompt } from "../components/raceVotes.tsx";
 import { MarketBoard, TradePanel, useMarket } from "../components/market.tsx";
+import { glanceOf, MarketHero } from "../components/trade/MarketHero.tsx";
 import { defaultUnits, ReservePanel } from "../components/ReservePanel.tsx";
 import { ValueChart } from "../components/valueChart.tsx";
 import {
@@ -561,6 +562,28 @@ export function Horse() {
     ...(offering.books ? [{ id: "books", label: "The books" }] : []),
   ];
 
+  const facts = (
+    <dl className="mt-6 max-w-xl">
+      {(horse.sire || horse.dam) && (
+        <Fact label="Breeding">
+          {horse.sire ?? "Unknown sire"} – {horse.dam ?? "unknown dam"}
+          {horse.damSire ? `, by ${horse.damSire}` : ""}
+        </Fact>
+      )}
+      <Fact label="Trainer">
+        {horse.trainerName}
+        <span className="block text-sm text-ink-faint">{horse.trainerBase}</span>
+      </Fact>
+      <Fact label="Career record">
+        <span className="figure">{recordLine(horse.record)}</span>
+        <span className="block text-sm text-ink-faint">starts: wins–seconds–thirds</span>
+      </Fact>
+      <Fact label="Career earnings">
+        <span className="figure">{usd0(horse.record.earningsCents)}</span>
+      </Fact>
+    </dl>
+  );
+
   return (
     <Page className="pt-6 sm:pt-8">
       <Link to="/horses" className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-ink">
@@ -568,11 +591,13 @@ export function Horse() {
       </Link>
 
       {/* --- header ------------------------------------------------------------ */}
-      <header className="mt-5 grid items-end gap-x-10 gap-y-6 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <div className="sheet aspect-[4/5] max-h-[34rem] overflow-hidden shadow-sheet md:aspect-[5/6]">
+      {/* The money comes first: a trading horse's market, or the shares on sale beside the page. The portrait and the
+          breeding come under "About". */}
+      <header className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+        <div className="size-16 shrink-0 overflow-hidden rounded-lg border border-term-line sm:size-20">
           <HorseArt horse={horse} stable={stable} eager />
         </div>
-        <div className="pb-1">
+        <div className="min-w-0 flex-1 basis-44">
           <div className="flex flex-wrap items-center gap-2">
             <OfferingStatusBadge status={offering.status} />
             <Badge>{HORSE_STATUSES[horse.status]}</Badge>
@@ -582,33 +607,26 @@ export function Horse() {
               </Badge>
             )}
           </div>
-          <h1 className="mt-4 text-5xl leading-[1.02] font-semibold sm:text-6xl">{horse.name}</h1>
-          <p className="mt-3 text-xl text-ink-soft first-letter:uppercase">{describeHorse(horse)}</p>
-          <dl className="mt-6 max-w-xl">
-            {(horse.sire || horse.dam) && (
-              <Fact label="Breeding">
-                {horse.sire ?? "Unknown sire"} – {horse.dam ?? "unknown dam"}
-                {horse.damSire ? `, by ${horse.damSire}` : ""}
-              </Fact>
-            )}
-            <Fact label="Trainer">
-              {horse.trainerName}
-              <span className="block text-sm text-ink-faint">{horse.trainerBase}</span>
-            </Fact>
-            <Fact label="Career record">
-              <span className="figure">{recordLine(horse.record)}</span>
-              <span className="block text-sm text-ink-faint">starts: wins–seconds–thirds</span>
-            </Fact>
-            <Fact label="Career earnings">
-              <span className="figure">{usd0(horse.record.earningsCents)}</span>
-            </Fact>
-          </dl>
-          <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-ink-faint">
-            <span>Listed by</span>
-            <StableLine stable={stable} className="text-ink" />
-          </div>
+          <h1 className="mt-2 text-3xl leading-tight font-semibold sm:text-4xl">{horse.name}</h1>
+          <p className="mt-1 text-[0.9375rem] text-ink-soft">
+            <span className="inline-block first-letter:uppercase">{describeHorse(horse)}</span> · trained by {horse.trainerName}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-ink-faint">
+          <span>Listed by</span>
+          <StableLine stable={stable} className="text-ink" />
         </div>
       </header>
+      {trading && (
+        <MarketHero
+          className="mt-5"
+          slug={horse.slug}
+          horseName={horse.name}
+          stableName={stable.name}
+          market={glanceOf(trading)}
+          invite={invite}
+        />
+      )}
 
       {offering.windUp && (
         <Notice tone="info" className="mt-8" title={`${WIND_UP_REASONS[offering.windUp.reason]}, ${formatDate(offering.windUp.effectiveOn)}`}>
@@ -689,6 +707,12 @@ export function Horse() {
 
           <section id="horse" className={cx("scroll-mt-28 pt-10", (offering.value || valueComing) && "border-t border-rule")}>
             <h2 className="text-3xl leading-tight font-semibold">About {horse.name}</h2>
+            <div className="mt-5 grid items-start gap-x-8 gap-y-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
+              <div className="sheet aspect-[4/5] max-w-[15rem] overflow-hidden">
+                <HorseArt horse={horse} stable={stable} />
+              </div>
+              <div className="[&>dl]:mt-0">{facts}</div>
+            </div>
             <p className="prose-plain mt-4 max-w-2xl text-lg">{horse.story}</p>
             <p className="mt-4 text-sm text-ink-faint">
               {BREEDS[horse.breed]}

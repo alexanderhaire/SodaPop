@@ -44,7 +44,7 @@ export function Login() {
   const { form, errors, begin, touch } = useFormErrors(signIn.error);
 
   if (!ready) return <PageLoading />;
-  if (user) return <Navigate to={next ?? homeFor(user, managesStable)} replace />;
+  if (user) return <Navigate to={next ?? homeFor(user, managesStable, platform.practiceMarket)} replace />;
 
   const samples = platform.demoMode ? platform.demoLogins : [];
 
@@ -161,7 +161,7 @@ export function Register() {
   const { form, errors, begin, touch } = useFormErrors(register.error);
 
   if (!ready) return <PageLoading />;
-  if (user) return <Navigate to={next ?? homeFor(user, managesStable)} replace />;
+  if (user) return <Navigate to={next ?? homeFor(user, managesStable, platform.practiceMarket)} replace />;
 
   function submit(event: FormEvent) {
     event.preventDefault();

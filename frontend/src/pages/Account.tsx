@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { KeyRound } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   ACCREDITATION_STATUSES,
@@ -20,7 +21,7 @@ import { Programs } from "../components/member/Programs.tsx";
 import { countryOptions, placeLine, usStateOptions } from "../components/member/places.ts";
 import { AccreditationBadge, KycBadge, kycMeaning } from "../components/member/status.tsx";
 import { StatusList } from "../components/member/StatusList.tsx";
-import { Badge, Button, Checkbox, ErrorNotice, Notice, SelectField, TextField } from "../components/ui.tsx";
+import { Badge, Button, Checkbox, cx, ErrorNotice, Notice, SelectField, TextField } from "../components/ui.tsx";
 import { api, fieldErrors } from "../lib/api.ts";
 import { formatDate } from "../lib/format.ts";
 import { useSave, useSession, useSignOut } from "../lib/session.tsx";
@@ -430,11 +431,25 @@ function PasswordForm({ email }: { email: string }) {
 
 // --- the page -------------------------------------------------------------------------------------
 
-function Summary({ user, managesStable }: { user: UserDto; managesStable: boolean }) {
+/** The parts of the settings, one on screen at a time. The address says which: /account#programs. */
+const SECTIONS = ["details", "identity", "accredited", "password", "programs"] as const;
+type SectionId = (typeof SECTIONS)[number];
+
+function sectionFrom(hash: string): SectionId | null {
+  const asked = hash.slice(1);
+  return (SECTIONS as readonly string[]).includes(asked) ? (asked as SectionId) : null;
+}
+
+function Summary({ user, managesStable, section }: { user: UserDto; managesStable: boolean; section: SectionId }) {
   const signOut = useSignOut();
   const navigate = useNavigate();
   const place = placeLine(user.country, user.region);
-  const jump = "flex items-center justify-between gap-3 rounded px-1 py-1.5 font-semibold hover:bg-paper";
+  const jump = (id: SectionId) =>
+    cx(
+      "flex items-center justify-between gap-3 rounded-md px-2 py-2 font-semibold hover:bg-term-raised",
+      id === section ? "bg-term-raised text-ink" : "text-ink-soft hover:text-ink",
+    );
+  const current = (id: SectionId) => (id === section ? ("page" as const) : undefined);
 
   return (
     <aside aria-label="Account summary" className="sheet p-5 lg:sticky lg:top-24">
@@ -451,22 +466,24 @@ function Summary({ user, managesStable }: { user: UserDto; managesStable: boolea
         </p>
       )}
 
-      <nav aria-label="On this page" className="mt-4 border-t border-dashed border-rule pt-3 text-sm">
-        <a href="#details" className={jump}>
+      <nav aria-label="Settings" className="mt-4 space-y-0.5 border-t border-dashed border-rule pt-3 text-sm">
+        <Link to="#details" aria-current={current("details")} className={jump("details")}>
           Your details
-        </a>
-        <a href="#identity" className={jump}>
+        </Link>
+        <Link to="#identity" aria-current={current("identity")} className={jump("identity")}>
           Identity check <KycBadge status={user.kycStatus} />
-        </a>
-        <a href="#accredited" className={jump}>
+        </Link>
+        <Link to="#accredited" aria-current={current("accredited")} className={jump("accredited")}>
           Accredited status <AccreditationBadge status={user.accreditationStatus} />
-        </a>
-        <a href="#password" className={jump}>
+        </Link>
+        <Link to="#password" aria-current={current("password")} className={jump("password")}>
           Password
-        </a>
-        <a href="#programs" className={jump}>
-          Assistants and programs
-        </a>
+        </Link>
+        <Link to="#programs" aria-current={current("programs")} className={jump("programs")}>
+          <span className="flex items-center gap-2">
+            <KeyRound className="size-4 text-turf" aria-hidden /> API and assistants
+          </span>
+        </Link>
       </nav>
 
       <div className="mt-3 space-y-1 border-t border-dashed border-rule pt-3 text-sm">
@@ -504,32 +521,39 @@ function Summary({ user, managesStable }: { user: UserDto; managesStable: boolea
 }
 
 export function Account() {
-  useTitle("My account");
+  useTitle("Account settings");
   const { user, managesStable, platform } = useSession();
   const { hash } = useLocation();
+  const asked = sectionFrom(hash);
+  const section = asked ?? "details";
 
-  // Links such as /account#identity land on that section.
+  // A link such as /account#programs, and a choice from the list, land on that part of the settings.
   useEffect(() => {
-    if (hash.length > 1) document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
-  }, [hash]);
+    if (asked) document.getElementById(asked)?.scrollIntoView({ block: "start" });
+  }, [asked]);
 
   if (!user) return null;
 
   return (
     <Page>
-      <PageHeader eyebrow="Members" title="Your account">
-        <p>Your details, where your checks with SodaPop stand, your password, and the assistants you let act for you.</p>
+      <PageHeader eyebrow="Your account" title="Account settings">
+        <p>
+          Your details, where your checks with SodaPop stand, your password, and the keys and connections that let programs and
+          assistants trade for you.
+        </p>
       </PageHeader>
       <div className="grid items-start gap-x-10 gap-y-8 lg:grid-cols-[18.5rem_minmax(0,1fr)]">
-        <Summary user={user} managesStable={managesStable} />
-        <div className="min-w-0 space-y-8">
-          <DetailsForm user={user} />
-          <IdentityCheck user={user} demoMode={platform.demoMode} />
-          <AccreditedStatus user={user} />
-          <PasswordForm email={user.email} />
-          <Card id="programs" title="Assistants and programs">
-            <Programs practiceMarket={platform.practiceMarket} />
-          </Card>
+        <Summary user={user} managesStable={managesStable} section={section} />
+        <div className="min-w-0">
+          {section === "details" && <DetailsForm user={user} />}
+          {section === "identity" && <IdentityCheck user={user} demoMode={platform.demoMode} />}
+          {section === "accredited" && <AccreditedStatus user={user} />}
+          {section === "password" && <PasswordForm email={user.email} />}
+          {section === "programs" && (
+            <Card id="programs" title="API and assistants">
+              <Programs practiceMarket={platform.practiceMarket} />
+            </Card>
+          )}
         </div>
       </div>
     </Page>

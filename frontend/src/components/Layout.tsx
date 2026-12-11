@@ -1,14 +1,19 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { LogOut, Menu, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { LogOut, Menu, Settings, X } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useSession, useSignOut } from "../lib/session.tsx";
 import { withNext } from "./member/next.ts";
+import { NAV_CLEARANCE, useTerminalPage, useWideScreen } from "./trade/common.tsx";
+import { TickerStrip } from "./trade/Ticker.tsx";
 import { buttonClass, cx } from "./ui.tsx";
+
+// The bar floating along the bottom of a phone is the trading screens' own, loaded when a phone first needs it.
+const BottomNav = lazy(() => import("./trade/AppChrome.tsx").then((module) => ({ default: module.BottomNav })));
 
 /** Set the browser tab's title for a page. */
 export function useTitle(title: string | null | undefined): void {
   useEffect(() => {
-    document.title = title ? `${title} · SodaPop` : "SodaPop – racehorse ownership with the books open";
+    document.title = title ? `${title} · SodaPop` : "SodaPop – a market in racehorse shares, with the books open";
   }, [title]);
 }
 
@@ -29,31 +34,54 @@ export function Wordmark({ className }: { className?: string }) {
         </g>
         <path d="M22 46 V30 a10 10 0 0 1 20 0 V46" fill="none" stroke="var(--color-card)" strokeWidth="6.5" strokeLinecap="round" />
       </svg>
-      <span className="font-display text-[1.45rem] leading-none font-bold tracking-tight">SodaPop</span>
+      <span className="font-brand text-[1.45rem] leading-none font-bold tracking-tight">SodaPop</span>
     </span>
   );
 }
 
-const PUBLIC_LINKS = [
+interface NavItem {
+  to: string;
+  label: string;
+  /** Only this address lights the link, not the ones under it. */
+  end?: boolean;
+  /** Left out of the bar until the screen is wide; the menu and the footer always have it. */
+  roomy?: boolean;
+}
+
+/** Where shares trade, the markets come first. */
+const MARKET_LINKS: readonly NavItem[] = [
+  { to: "/", label: "Markets", end: true },
+  { to: "/trade", label: "Trade" },
+];
+
+const PUBLIC_LINKS: readonly NavItem[] = [
   { to: "/horses", label: "Horses" },
   { to: "/news", label: "News" },
-  { to: "/economics", label: "How the money works" },
-  { to: "/owners", label: "For horse owners" },
-] as const;
+  { to: "/economics", label: "How the money works", roomy: true },
+  { to: "/owners", label: "List a horse", roomy: true },
+  { to: "/developers", label: "API" },
+];
+
+/** The site's main links: where shares trade, the markets lead. */
+function useMainLinks(): readonly NavItem[] {
+  const { platform } = useSession();
+  return platform.practiceMarket ? [...MARKET_LINKS, ...PUBLIC_LINKS] : PUBLIC_LINKS;
+}
 
 function navClass({ isActive }: { isActive: boolean }): string {
   return cx(
-    "rounded px-1 py-1 text-[0.95rem] font-semibold underline-offset-[10px] decoration-2 decoration-cherry transition-colors",
-    isActive ? "text-ink underline" : "text-ink-soft hover:text-ink",
+    "rounded-md px-2.5 py-1.5 text-sm font-semibold whitespace-nowrap transition-colors",
+    isActive ? "bg-term-raised text-ink" : "text-ink-soft hover:bg-term-raised/60 hover:text-ink",
   );
 }
 
 function Header() {
-  const { ready, user, managesStable } = useSession();
+  const { ready, user, managesStable, platform } = useSession();
   const signOut = useSignOut();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const mainLinks = useMainLinks();
 
   // Close the phone menu whenever the page changes.
   useEffect(() => setOpen(false), [location.pathname]);
@@ -63,9 +91,10 @@ function Header() {
   const signInLink = withNext("/login", comeBack);
   const registerLink = withNext("/register", comeBack);
 
-  const memberLinks = user
+  const memberLinks: NavItem[] = user
     ? [
         { to: "/portfolio", label: "My shares" },
+        ...(platform.practiceMarket ? [{ to: "/orders", label: "Orders" }] : []),
         ...(managesStable ? [{ to: "/office", label: "Stable office" }] : []),
         ...(user.role === "admin" ? [{ to: "/admin", label: "Review desk" }] : []),
       ]
@@ -76,21 +105,26 @@ function Header() {
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-rule bg-paper/92 backdrop-blur-sm">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5">
-        <Link to="/" aria-label="SodaPop home" className="shrink-0">
+    <header className="sticky top-0 z-30 border-b border-term-line bg-term-panel/95 backdrop-blur-sm">
+      <div className="mx-auto flex h-14 max-w-[90rem] items-center gap-3 px-4 sm:px-5">
+        <Link to="/" aria-label="SodaPop home" className="mr-1 shrink-0">
           <Wordmark />
         </Link>
 
-        <nav aria-label="Main" className="hidden items-center gap-5 lg:flex">
-          {PUBLIC_LINKS.map((link) => (
-            <NavLink key={link.to} to={link.to} className={navClass}>
+        <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+          {mainLinks.map((link) => (
+            <NavLink
+              key={link.to}
+              to={link.to}
+              end={link.end ?? false}
+              className={(state) => cx(navClass(state), link.roomy && "hidden xl:inline-block")}
+            >
               {link.label}
             </NavLink>
           ))}
         </nav>
 
-        <div className="ml-auto hidden items-center gap-4 lg:flex">
+        <div className="ml-auto hidden items-center gap-1 lg:flex">
           {memberLinks.map((link) => (
             <NavLink key={link.to} to={link.to} className={navClass}>
               {link.label}
@@ -98,13 +132,19 @@ function Header() {
           ))}
           {ready && user && (
             <>
-              <NavLink to="/account" className={navClass}>
+              <NavLink
+                to="/account"
+                className={(state) => cx(navClass(state), "inline-flex items-center gap-1.5")}
+                aria-label={`Account settings, ${user.fullName}`}
+                title="Account settings"
+              >
+                <Settings className="size-4" aria-hidden />
                 {user.fullName.split(" ")[0]}
               </NavLink>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="cursor-pointer rounded p-1.5 text-ink-faint hover:bg-paper-deep hover:text-ink"
+                className="cursor-pointer rounded-md p-1.5 text-ink-faint hover:bg-term-raised hover:text-ink"
                 aria-label="Sign out"
                 title="Sign out"
               >
@@ -117,7 +157,7 @@ function Header() {
               <NavLink to={signInLink} className={navClass}>
                 Sign in
               </NavLink>
-              <Link to={registerLink} className={buttonClass("primary", "sm")}>
+              <Link to={registerLink} className={buttonClass("primary", "sm", "ml-1")}>
                 Create account
               </Link>
             </>
@@ -126,7 +166,7 @@ function Header() {
 
         <button
           type="button"
-          className="ml-auto cursor-pointer rounded p-2 text-ink hover:bg-paper-deep lg:hidden"
+          className="ml-auto cursor-pointer rounded-md p-2 text-ink hover:bg-term-raised lg:hidden"
           aria-expanded={open}
           aria-controls="phone-menu"
           aria-label={open ? "Close menu" : "Open menu"}
@@ -137,11 +177,24 @@ function Header() {
       </div>
 
       {open && (
-        <nav id="phone-menu" aria-label="Main" className="border-t border-rule bg-paper px-5 pt-2 pb-5 lg:hidden">
+        // The menu scrolls by itself on a short screen, and ends clear of the bar floating along the bottom.
+        <nav
+          id="phone-menu"
+          aria-label="Main"
+          className={cx(
+            "max-h-[calc(100dvh-3.5rem)] overflow-y-auto overscroll-contain border-t border-term-line bg-term-panel px-5 pt-2 lg:hidden",
+            // Under the menu the bar still floats, so its last row ends clear of it.
+            platform.practiceMarket ? NAV_CLEARANCE : "pb-5",
+          )}
+        >
           <ul className="divide-y divide-rule-soft">
-            {[...PUBLIC_LINKS, ...memberLinks, ...(user ? [{ to: "/account", label: "My account" }] : [])].map((link) => (
+            {[...mainLinks, ...memberLinks, ...(user ? [{ to: "/account", label: "Account and settings" }] : [])].map((link) => (
               <li key={link.to}>
-                <NavLink to={link.to} className="block py-3 text-lg font-semibold">
+                <NavLink
+                  to={link.to}
+                  end={"end" in link ? (link.end ?? false) : false}
+                  className={({ isActive }) => cx("block py-3 text-lg font-semibold", isActive ? "text-ink" : "text-ink-soft")}
+                >
                   {link.label}
                 </NavLink>
               </li>
@@ -183,16 +236,18 @@ function DemoBanner() {
 function Footer() {
   return (
     <footer className="border-t border-rule bg-paper-deep/50">
-      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
+      <div className="mx-auto grid max-w-[90rem] gap-10 px-4 py-12 sm:px-5 md:grid-cols-[1.4fr_1fr_1fr]">
         <div>
           <Wordmark />
           <p className="mt-4 max-w-sm text-sm leading-relaxed text-ink-soft">
-            Shares in racehorses, sold by the stables that race them, with every purse and every bill on the record.
+            Shares in racehorses, sold by the stables that race them and traded between members, with every purse and every bill
+            on the record.
           </p>
         </div>
         <div>
           <p className="eyebrow text-ink-faint">Explore</p>
           <ul className="mt-3 space-y-2 text-sm font-semibold">
+            <FooterMarketLinks />
             <li>
               <Link to="/horses" className="hover:underline">
                 Horses
@@ -223,6 +278,16 @@ function Footer() {
                 Owner's licences
               </Link>
             </li>
+            <li>
+              <Link to="/developers" className="hover:underline">
+                API and assistants
+              </Link>
+            </li>
+            <li>
+              <Link to="/about" className="hover:underline">
+                About SodaPop
+              </Link>
+            </li>
           </ul>
         </div>
         <div>
@@ -234,12 +299,25 @@ function Footer() {
         </div>
       </div>
       <div className="border-t border-rule">
-        <p className="mx-auto max-w-6xl px-5 py-5 text-xs leading-relaxed text-ink-faint">
+        <p className="mx-auto max-w-[90rem] px-4 py-5 text-xs leading-relaxed text-ink-faint sm:px-5">
           © {new Date().getFullYear()} SodaPop. Each listing is offered by the stable named on it, under the terms shown on
           that listing. Nothing here is investment, legal or tax advice.
         </p>
       </div>
     </footer>
+  );
+}
+
+/** The footer's links to the markets, on a site where shares trade. */
+function FooterMarketLinks() {
+  const { platform } = useSession();
+  if (!platform.practiceMarket) return null;
+  return (
+    <li>
+      <Link to="/" className="hover:underline">
+        Markets
+      </Link>
+    </li>
   );
 }
 
@@ -251,10 +329,23 @@ function ScrollToTop() {
   return null;
 }
 
-/** Header, page, footer. */
+/** The pages where the market's bars stay out of the way: signing in, and the staff's desks. */
+const NO_BAR = /^\/(login|register|oauth|office|admin)(\/|$)/;
+
+/**
+ * Header, page, footer. Where shares trade, the markets' prices run under the header, and on a phone the trading
+ * screens' bar floats along the bottom too.
+ */
 export function Shell() {
+  useTerminalPage();
+  const { ready, platform } = useSession();
+  const { pathname } = useLocation();
+  const wide = useWideScreen();
+  const market = ready && platform.practiceMarket && !NO_BAR.test(pathname);
+  const bar = market && !wide;
+  const current = pathname === "/" ? "markets" : /^\/portfolio(\/|$)/.test(pathname) ? "portfolio" : null;
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className={cx("terminal flex min-h-dvh flex-col bg-paper", bar && NAV_CLEARANCE)}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-ink focus:px-3 focus:py-2 focus:text-card"
@@ -264,10 +355,16 @@ export function Shell() {
       <ScrollToTop />
       <DemoBanner />
       <Header />
+      {market && <TickerStrip />}
       <main id="main" className="flex-1">
         <Outlet />
       </main>
       <Footer />
+      {bar && (
+        <Suspense fallback={null}>
+          <BottomNav active={current} />
+        </Suspense>
+      )}
     </div>
   );
 }

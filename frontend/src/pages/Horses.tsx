@@ -4,13 +4,17 @@ import { useSearchParams } from "react-router";
 import type { OfferingSummaryDto } from "@sodapop/shared";
 import { HorseCard } from "../components/horse.tsx";
 import { Page, PageHeader, useTitle } from "../components/Layout.tsx";
+import { useMarkets } from "../components/trade/common.tsx";
 import { Button, EmptyState, ErrorNotice, LinkButton, Segmented } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
+import { useSession } from "../lib/session.tsx";
 
 type Filter = "all" | "live" | "active" | "wound_up";
 const FILTERS: readonly Filter[] = ["all", "live", "active", "wound_up"];
 
+/** Shares on sale from a stable lead the list, except where shares trade: there the horses that trade do. */
 const ORDER: Record<string, number> = { live: 0, active: 1, wound_up: 2 };
+const ORDER_TRADING: Record<string, number> = { active: 0, live: 1, wound_up: 2 };
 
 export function Horses() {
   useTitle("Horses");
@@ -18,7 +22,12 @@ export function Horses() {
   const asked = useSearchParams()[0].get("show");
   const [filter, setFilter] = useState<Filter>(FILTERS.includes(asked as Filter) ? (asked as Filter) : "all");
   const offerings = useQuery({ queryKey: ["offerings"], queryFn: () => api.get<OfferingSummaryDto[]>("/offerings") });
-  const all = [...(offerings.data ?? [])].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9));
+  // Where shares trade, each horse that does shows its price.
+  const { platform } = useSession();
+  const markets = useMarkets(platform.practiceMarket);
+  const marketOf = new Map((markets.data ?? []).map((market) => [market.slug, market]));
+  const order = platform.practiceMarket ? ORDER_TRADING : ORDER;
+  const all = [...(offerings.data ?? [])].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
   const countOf = (status: Filter) => (status === "all" ? all.length : all.filter((offering) => offering.status === status).length);
   const shown = filter === "all" ? all : all.filter((offering) => offering.status === filter);
 
@@ -72,7 +81,7 @@ export function Horses() {
         )}
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map((offering) => (
-            <HorseCard key={offering.id} offering={offering} />
+            <HorseCard key={offering.id} offering={offering} market={marketOf.get(offering.horse.slug)} />
           ))}
         </div>
       </div>

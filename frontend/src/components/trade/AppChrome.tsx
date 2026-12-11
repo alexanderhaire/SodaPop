@@ -17,14 +17,17 @@ import {
   ChevronRight,
   CircleHelp,
   CircleUserRound,
+  Code,
+  Coins,
   Globe,
-  House,
+  Info,
   List,
   LogIn,
   LogOut,
   Menu,
   Newspaper,
   Search,
+  Settings,
   Star,
   TriangleAlert,
   Trophy,
@@ -52,7 +55,10 @@ import {
   FADED,
   lastMarketSlug,
   marketTicker,
+  NAV_CLEARANCE,
+  NAV_TOP,
   REQUEST_TIMEOUT_MS,
+  useMarkets,
   useRemembered,
   useTerminalPage,
   useWatchlist,
@@ -61,29 +67,9 @@ import {
 import { Sheet, UnderlineTabs } from "./controls.tsx";
 import { placedAt } from "./Orders.tsx";
 
-// --- sizes the pages around the floating bar need -------------------------------------------------
+export { NAV_CLEARANCE, NAV_TOP };
 
-/**
- * How far the top of the floating bar sits above the bottom of the screen, as
- * a CSS length: its gap from the edge (21px, as on the reference screenshots,
- * or the phone's home bar if that is more) plus its height (62px, its
- * hairline included). Anything pinned above the bar, such as Buy and Sell,
- * sits on this.
- */
-export const NAV_TOP = "calc(max(1.3125rem, env(safe-area-inset-bottom)) + 3.875rem)";
-
-/** Bottom padding for a page under the floating bar, so its last lines scroll clear of it. */
-export const NAV_CLEARANCE = "pb-[calc(max(1.3125rem,env(safe-area-inset-bottom))_+_3.875rem_+_1.5rem)]";
-
-/** The markets, as the trading screen and the list of markets share them. */
-function useMarkets(enabled = true) {
-  return useQuery({
-    queryKey: ["markets"],
-    queryFn: ({ signal }) => api.get<MarketSummaryDto[]>("/markets", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
-    enabled,
-    refetchInterval: 15_000,
-  });
-}
+export { useMarkets };
 
 /** A whole row gives a little under a finger, less than a button so its edges barely move, and darkens. */
 const ROW_PRESS = "press [--press-scale:0.985] active:bg-term-raised/70";
@@ -331,14 +317,16 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const location = useLocation();
   const here = location.pathname + location.search;
   const links: { to: string; label: string; icon: typeof Globe }[] = [
-    { to: "/markets", label: "Markets", icon: Globe },
+    { to: "/", label: "Markets", icon: Globe },
     { to: "/horses", label: "Horses", icon: Trophy },
     { to: "/portfolio", label: "My shares", icon: ChartPie },
     { to: "/orders", label: "Order history", icon: List },
-    ...(user ? [{ to: "/account", label: "Account", icon: CircleUserRound }] : []),
+    ...(user ? [{ to: "/account", label: "Account settings", icon: CircleUserRound }] : []),
     { to: "/news", label: "News", icon: Newspaper },
+    { to: "/developers", label: "API and assistants", icon: Code },
+    { to: "/economics", label: "How the money works", icon: Coins },
     { to: "/risks", label: "Risks", icon: TriangleAlert },
-    { to: "/", label: "SodaPop home", icon: House },
+    { to: "/about", label: "About SodaPop", icon: Info },
   ];
 
   const account = !ready ? null : user ? (
@@ -836,7 +824,7 @@ type NavItem = "markets" | "trade" | "portfolio" | "history";
  * Hidden on a wide screen; pages pad their bottom with NAV_CLEARANCE to clear
  * it.
  */
-export function BottomNav({ active }: { active: NavItem }) {
+export function BottomNav({ active }: { active: NavItem | null }) {
   const location = useLocation();
   const onTrade = /^\/horses\/[^/]+\/trade$/.test(location.pathname);
   const last = lastMarketSlug();
@@ -848,9 +836,9 @@ export function BottomNav({ active }: { active: NavItem }) {
       ? `/horses/${last}/trade`
       : first
         ? `/horses/${first}/trade`
-        : "/markets";
+        : "/";
   const items: { value: NavItem; to: string; label: string; icon: typeof Globe }[] = [
-    { value: "markets", to: "/markets", label: "Markets", icon: Globe },
+    { value: "markets", to: "/", label: "Markets", icon: Globe },
     { value: "trade", to: tradeTo, label: "Trade", icon: ArrowRightLeft },
     { value: "portfolio", to: "/portfolio", label: "Portfolio", icon: ChartPie },
     { value: "history", to: "/orders", label: "History", icon: List },
@@ -891,28 +879,59 @@ export function BottomNav({ active }: { active: NavItem }) {
 
 // --- the bar along the top of a wide screen -----------------------------------------------------------------
 
-/** The trading screens' bar on a wide screen: SodaPop, a note that the market is practice, and the way out. */
+/**
+ * The trading screens' bar on a wide screen: SodaPop, the site's main links
+ * in the order the rest of the site shows them, and the member's own.
+ */
 export function DesktopTopBar({ horseLink }: { horseLink?: string | null }) {
-  const { ready, user } = useSession();
+  const { ready, user, platform } = useSession();
   const location = useLocation();
+  // Until the site's settings arrive the bar takes it that shares trade, as they do wherever this bar is linked to.
+  const sharesTrade = !ready || platform.practiceMarket;
+  const onTrade = /^\/horses\/[^/]+\/trade$/.test(location.pathname);
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cx(
-      "rounded px-2 py-1.5 text-sm font-semibold hover:bg-term-raised hover:text-ink",
+      "rounded px-2 py-1.5 text-sm font-semibold whitespace-nowrap hover:bg-term-raised hover:text-ink",
       isActive ? "bg-term-raised text-ink" : "text-ink-soft",
     );
   return (
     <header className="border-b border-term-line bg-term-panel">
       <div className="flex h-12 items-center gap-2 px-3">
-        <Link to="/" aria-label="SodaPop home" className="mr-2 shrink-0 [&_.font-display]:text-[1.2rem]">
+        <Link to="/" aria-label="SodaPop home" className="mr-2 shrink-0 [&_.font-brand]:text-[1.2rem]">
           <Wordmark />
         </Link>
-        <span className="hidden rounded-full border border-term-book/50 px-2 py-0.5 text-[0.7rem] font-semibold text-term-book-text sm:inline">
-          Practice market
-        </span>
-        <nav aria-label="Main" className="ml-auto flex items-center gap-1">
-          <NavLink to="/markets" end className={linkClass}>
-            Markets
+        <nav aria-label="Main" className="flex items-center gap-1">
+          {sharesTrade && (
+            <NavLink to="/" end className={linkClass}>
+              Markets
+            </NavLink>
+          )}
+          {sharesTrade &&
+            (onTrade ? (
+              <Link to={location.pathname + location.search} aria-current="page" className={linkClass({ isActive: true })}>
+                Trade
+              </Link>
+            ) : (
+              <Link to="/trade" className={linkClass({ isActive: false })}>
+                Trade
+              </Link>
+            ))}
+          <NavLink to="/horses" end className={linkClass}>
+            Horses
           </NavLink>
+          <NavLink to="/news" end className={linkClass}>
+            News
+          </NavLink>
+          <NavLink to="/developers" end className={linkClass}>
+            API
+          </NavLink>
+        </nav>
+        {sharesTrade && (
+          <span className="ml-2 hidden rounded-full border border-term-book/50 px-2 py-0.5 text-[0.7rem] font-semibold whitespace-nowrap text-term-book-text xl:inline">
+            Practice market
+          </span>
+        )}
+        <nav aria-label="Yours" className="ml-auto flex items-center gap-1">
           {horseLink && (
             <Link to={horseLink} className={linkClass({ isActive: false })}>
               Horse page
@@ -923,15 +942,35 @@ export function DesktopTopBar({ horseLink }: { horseLink?: string | null }) {
               <NavLink to="/portfolio" end className={linkClass}>
                 My shares
               </NavLink>
-              <NavLink to="/orders" end className={linkClass}>
-                Order history
+              {sharesTrade && (
+                <NavLink to="/orders" end className={linkClass}>
+                  Orders
+                </NavLink>
+              )}
+              <NavLink
+                to="/account"
+                end
+                className={(state) => cx(linkClass(state), "inline-flex items-center gap-1.5")}
+                aria-label={`Account settings, ${user.fullName}`}
+                title="Account settings"
+              >
+                <Settings className="size-4" aria-hidden />
+                {user.fullName.split(" ")[0]}
               </NavLink>
             </>
           )}
           {ready && !user && (
-            <Link to={withNext("/login", location.pathname + location.search)} className={linkClass({ isActive: false })}>
-              Sign in
-            </Link>
+            <>
+              <Link to={withNext("/login", location.pathname + location.search)} className={linkClass({ isActive: false })}>
+                Sign in
+              </Link>
+              <Link
+                to={withNext("/register", location.pathname + location.search)}
+                className="rounded bg-ink px-2.5 py-1.5 text-sm font-semibold whitespace-nowrap text-term-bg hover:brightness-90"
+              >
+                Create account
+              </Link>
+            </>
           )}
         </nav>
       </div>
