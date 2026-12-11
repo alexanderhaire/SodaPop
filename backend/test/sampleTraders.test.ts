@@ -10,7 +10,7 @@ import { addCalendarDays, dateIn, DEFAULT_TIME_ZONE, MAX_OPEN_ORDERS_PER_HORSE, 
 import type { AppContext } from "../src/context.ts";
 import type { Row } from "../src/db/index.ts";
 import { findOfferingRow } from "../src/offerings/read.ts";
-import { setState } from "../src/platform.ts";
+import { getState, setState } from "../src/platform.ts";
 import { DEMO_ACCOUNTS, DEMO_LOGINS } from "../src/seed/accounts.ts";
 import { seedDemo } from "../src/seed/demo.ts";
 import { seedDemoMarket } from "../src/seed/demoMarket.ts";
@@ -20,6 +20,7 @@ import {
   noteMarketView,
   sampleBand,
   sampleTradersTick,
+  SPAN_KEY,
   startSampleTraders,
   WATCH_MS,
   type SampleTraderState,
@@ -50,15 +51,23 @@ const highestSeq = async (table: "market_orders" | "market_trades") =>
   Number((await test.ctx.db.query(`SELECT COALESCE(MAX(seq), 0) AS seq FROM ${table}`))[0]!.seq);
 
 /** Sample members' turns while someone keeps the market open, each after a fresh look. */
-async function turns(count: number, state: SampleTraderState, random: () => number, after?: () => Promise<boolean | void>) {
+async function turns(count: number, state: SampleTraderState, random: () => number, after?: () => Promise<boolean | void>, ctx = test.ctx) {
   const results = [];
   for (let index = 0; index < count; index += 1) {
     const now = Date.now();
     noteMarketView(now);
-    results.push(await sampleTradersTick(test.ctx, state, { now, random }));
+    results.push(await sampleTradersTick(ctx, state, { now, random }));
     if (after && (await after())) break;
   }
   return results;
+}
+
+/**
+ * As when nobody has watched the six-hour span the chart's newest bar counts:
+ * the sample members trade at the usual pace again, from where it stands.
+ */
+async function newSpan() {
+  await test.ctx.db.query(`DELETE FROM platform_state WHERE key = $1`, [SPAN_KEY]);
 }
 
 beforeAll(async () => {
@@ -126,10 +135,10 @@ describe("the sample market's history", () => {
     expect(Number(samTrades[0]!.n)).toBe(0);
     const samOrders = await db.query(`SELECT COUNT(*) AS n FROM market_orders WHERE user_id = $1`, [ids.get(DEMO_ACCOUNTS.member)]);
     expect(Number(samOrders[0]!.n)).toBeLessThan(80);
-    // Orders wait on both sides, the sample member's bid among them.
+    // Orders wait on both sides, a full book of prices a quarter dollar apart, the sample member's bid among them.
     const market: MarketDto = (await request(test.app).get("/api/offerings/soda-pop/market").expect(200)).body;
-    expect(market.bids.length).toBeGreaterThanOrEqual(5);
-    expect(market.asks.length).toBeGreaterThanOrEqual(5);
+    expect(market.bids.length).toBeGreaterThanOrEqual(12);
+    expect(market.asks.length).toBeGreaterThanOrEqual(12);
     const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
     const mine: MarketDto = (await member.get("/api/offerings/soda-pop/market").expect(200)).body;
     expect(mine.viewer.orders.filter((order) => order.status === "open").map((order) => order.side)).toEqual(["buy"]);
@@ -238,15 +247,16 @@ describe("sample members trading while someone watches", () => {
     expect(actors.map((actor) => actor.action)).toContain("market.cancel");
     for (const actor of actors) expect(samples.has(actor.actor_user_id)).toBe(true);
 
-    // No member has more than 20 orders waiting, and the book keeps about 5 to 7 prices a side.
+    // No member has more than 20 orders waiting, and the book keeps about 12 to 15 prices a side.
     const waiting = await db.query(`SELECT user_id, COUNT(*) AS n FROM market_orders WHERE status = 'open' GROUP BY user_id`);
     for (const member of waiting) expect(Number(member.n)).toBeLessThanOrEqual(MAX_OPEN_ORDERS_PER_HORSE);
     levels.sort((a, b) => a - b);
-    expect(levels[Math.floor(levels.length / 2)]).toBeGreaterThanOrEqual(5);
-    expect(levels[Math.floor(levels.length / 2)]).toBeLessThanOrEqual(7);
+    expect(levels[Math.floor(levels.length / 2)]).toBeGreaterThanOrEqual(12);
+    expect(levels[Math.floor(levels.length / 2)]).toBeLessThanOrEqual(15);
   });
 
   it("let a visitor's own waiting order trade when a sample member meets it", async () => {
+    await newSpan();
     const member = await signIn(test.app, DEMO_ACCOUNTS.member, DEMO_PASSWORD);
     // The member bids a quarter dollar above the best bid, where there is room, so theirs is the first order sellers meet.
     const state = newSampleTraderState();
@@ -288,6 +298,7 @@ describe("sample members trading while someone watches", () => {
       );
       return Number(rows[0]!.n);
     };
+    await newSpan();
     const start = await takenToday();
     const state = newSampleTraderState();
     const random = sequence(99);
@@ -301,6 +312,35 @@ describe("sample members trading while someone watches", () => {
     expect(await takenToday()).toBe(start + 2);
   });
 
+  it("go on from where the six-hour span stood when they first traded in it, after a restart", async () => {
+    await newSpan();
+    // Time stands still here: once the shares at the usual pace are traded, the slower pace allows one more trade.
+    const now = Date.now();
+    const random = sequence(5);
+    const tradesIn = async (state: SampleTraderState, most: number, quietTurns: number) => {
+      let made = 0;
+      let quiet = 0;
+      for (let index = 0; index < most && quiet < quietTurns; index += 1) {
+        noteMarketView(now);
+        const result = await sampleTradersTick(test.ctx, state, { now, random });
+        if (result.acted && result.action === "trade") {
+          made += 1;
+          quiet = 0;
+        } else quiet += 1;
+      }
+      return made;
+    };
+    const first = newSampleTraderState();
+    expect(await tradesIn(first, 1_000, 60)).toBeGreaterThanOrEqual(60);
+    expect(await getState(test.ctx.db, SPAN_KEY)).toEqual(first.span);
+
+    // A server that restarts starts with a fresh state, in the same span: it carries on from the same first look
+    // instead of trading 60 shares more.
+    const second = newSampleTraderState();
+    expect(await tradesIn(second, 100, 100)).toBeLessThanOrEqual(1);
+    expect(second.span).toEqual(first.span);
+  });
+
   it("run on a timer that never holds the process open, and stop", () => {
     vi.useFakeTimers();
     try {
@@ -312,4 +352,85 @@ describe("sample members trading while someone watches", () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe("a first run of the sample history that stops part way", () => {
+  it("is finished by a later start, one at a time: the history kept as it is, orders waiting, the sample members trading", async () => {
+    const other = await createTestApp({ sampleTraders: true });
+    try {
+      const db = other.ctx.db;
+      expect(await seedDemo(other.ctx)).toBe(true);
+      const sodaPop = (await findOfferingRow(db, { slug: "soda-pop" }))!.id;
+      const count = async (sql: string) => Number((await db.query(sql, [sodaPop]))[0]!.n);
+      const tradesMade = () => count(`SELECT COUNT(*) AS n FROM market_trades WHERE offering_id = $1`);
+      const ordersWaiting = () => count(`SELECT COUNT(*) AS n FROM market_orders WHERE offering_id = $1 AND status = 'open'`);
+      const sam = (await db.query(`SELECT id FROM users WHERE email = $1`, [DEMO_ACCOUNTS.member]))[0]!.id;
+      const samBids = () =>
+        db.query(`SELECT id FROM market_orders WHERE offering_id = $1 AND user_id = $2 AND status = 'open' AND side = 'buy'`, [
+          sodaPop,
+          sam,
+        ]);
+
+      // The server stops part way through its first run: here its database goes away after 300 steps.
+      let steps = 0;
+      const stopping: AppContext = {
+        ...other.ctx,
+        db: {
+          ...db,
+          tx: (work) => {
+            steps += 1;
+            if (steps > 300) throw new Error("The server stopped.");
+            return db.tx(work);
+          },
+        },
+      };
+      await expect(seedDemoMarket(stopping)).rejects.toThrow("The server stopped.");
+      const made = await tradesMade();
+      expect(made).toBeGreaterThan(100);
+      expect(await ordersWaiting()).toBe(0);
+      expect(await getState(db, "demo_market")).toMatchObject({ run: expect.any(String) });
+      noteMarketView(Date.now());
+      expect(await sampleTradersTick(other.ctx, newSampleTraderState(), { random: sequence(3) })).toEqual({
+        acted: false,
+        reason: "no sample history",
+      });
+
+      // While the run may still be going on, another start leaves it alone.
+      expect(await seedDemoMarket(other.ctx)).toBe(false);
+      expect(await tradesMade()).toBe(made);
+
+      // Minutes later with nothing heard from it, two starts at once: one of them finishes it.
+      await db.query(
+        `UPDATE platform_state SET value = jsonb_set(value, '{beatAt}', to_jsonb(now() - interval '5 minutes')) WHERE key = $1`,
+        ["demo_market"],
+      );
+      expect((await Promise.all([seedDemoMarket(other.ctx), seedDemoMarket(other.ctx)])).sort()).toEqual([false, true]);
+      expect(await getState(db, "demo_market")).toBe(true);
+      expect(await tradesMade()).toBe(made);
+      const market: MarketDto = (await request(other.app).get("/api/offerings/soda-pop/market").expect(200)).body;
+      expect(market.bids.length).toBeGreaterThanOrEqual(12);
+      expect(market.asks.length).toBeGreaterThanOrEqual(12);
+      expect(await samBids()).toHaveLength(1);
+      expect(await seedDemoMarket(other.ctx)).toBe(false);
+
+      // Earlier code marked a run "started", with no time: it is left alone while the market has been busy lately,
+      // and finished once it has been quiet for a few minutes. The member visitors sign in as still has one bid.
+      await setState(db, "demo_market", "started");
+      expect(await seedDemoMarket(other.ctx)).toBe(false);
+      await db.query(`UPDATE audit_log SET created_at = created_at - interval '5 minutes' WHERE entity_id = $1`, [sodaPop]);
+      expect(await seedDemoMarket(other.ctx)).toBe(true);
+      expect(await getState(db, "demo_market")).toBe(true);
+      expect(await tradesMade()).toBe(made);
+      expect(await samBids()).toHaveLength(1);
+      const again: MarketDto = (await request(other.app).get("/api/offerings/soda-pop/market").expect(200)).body;
+      expect(again.bids.map((level) => level.priceCents)).toEqual(market.bids.map((level) => level.priceCents));
+      expect(again.asks.map((level) => level.priceCents)).toEqual(market.asks.map((level) => level.priceCents));
+
+      // And the sample members trade.
+      const results = await turns(40, newSampleTraderState(), sequence(11), undefined, other.ctx);
+      expect(results.some((result) => result.acted && result.action === "trade")).toBe(true);
+    } finally {
+      await other.close();
+    }
+  }, 120_000);
 });

@@ -153,10 +153,12 @@ real market:
 
 No money moves: a trade moves sample shares between sample accounts. On a site
 without sample data the market stays off. The sample data gives Soda Pop's
-market about 1,900 past trades: months of quiet trading, then three busy weeks
+market about 1,400 past trades: months of quiet trading, then three busy weeks
 with trades every 8 to 30 minutes from 7am to 11pm New York time. While someone
-has a market open, sample members keep trading in it, about three small trades
-a minute, so its prices move as they watch; `SAMPLE_TRADERS=off` stops them.
+has a market open, sample members keep trading in it, a share at a time, so its
+prices move as they watch. They slow down and then pause as the newest six-hour
+bar of shares traded nears the tallest recent one, and make no more than 1,500
+trades a day; `SAMPLE_TRADERS=off` stops them.
 
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
 laid out like an exchange's advanced view, with each horse's market named like

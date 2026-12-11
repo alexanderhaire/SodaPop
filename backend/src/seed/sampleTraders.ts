@@ -1,7 +1,9 @@
 /**
  * Sample members who keep trading in Soda Pop's shares while someone watches
  * a market, so the trading screen moves the way a real market's does: a small
- * trade every so often, and waiting orders that follow a price that wanders.
+ * trade every so often, and waiting orders that follow a price that wanders,
+ * a quarter dollar apart on each side, with more shares further out, as in a
+ * busy market's book.
  *
  * They act only on a site showing sample data with the practice market on,
  * once the sample history is in (demoMarket.ts), while the market is not
@@ -47,14 +49,30 @@ export const PREMIUM = { lowest: -0.04, highest: 0.1 } as const;
 /** The premium it settles towards over hours of watching, as the sample history's does. */
 const USUAL_PREMIUM = 0.02;
 /** Their waiting orders stand up to this many quarter dollars from the fair price. */
-const FURTHEST_STEPS = 6;
+const FURTHEST_STEPS = 16;
 const STEP = 25;
-/** Prices on each side of the book they keep it at. */
-const LEVELS = { fewest: 5, most: 7 } as const;
-/** The waiting orders one sample member keeps, well under the market's limit. */
-const MOST_WAITING = 8;
+/**
+ * Prices on each side of the book they keep it at, each a quarter dollar from
+ * the next: never fewer than 12 for long, as a rule 14, as many as the sample
+ * history leaves (demoMarket.ts), and never more than 15. Only the prices
+ * within reach of the fair price count: an order far off, such as the
+ * stable's, is not one of the steps.
+ */
+export const LEVELS = { fewest: 12, usual: 14, most: 15 } as const;
+/**
+ * The waiting orders one sample member keeps. Ana and Marcus hold both sides
+ * between them (Priya has no shares left to offer, and Reed seldom sells), and
+ * each stays under the market's limit with room for the trade that takes an
+ * order.
+ */
+const MOST_WAITING = 16;
 /** After this long without a turn, the fair price starts again from the last trade. */
 const FORGET_MS = 10 * 60_000;
+
+/** The shares a waiting order holds `steps` quarter dollars out from the top of its side, the top being the first: more further out. */
+export function sharesAtStep(steps: number): number {
+  return 2 + Math.round(steps * 0.7);
+}
 
 /**
  * The bars of shares traded under the chart's six-hour candles, the span a
@@ -64,10 +82,13 @@ const FORGET_MS = 10 * 60_000;
  * two minutes apart, spread over the rest of the span, and stop at 90% of it
  * until the next span starts, while the waiting orders keep moving. Wherever
  * a span stood when they first traded in it, they may still add 60 shares at
- * the usual pace and 30 more slowly.
+ * the usual pace and 30 more slowly. That first look is kept with the
+ * platform's state (SPAN_KEY), so a server that restarts, or a second one on
+ * the same database, carries on from it instead of starting the count again.
  */
 const SPAN = { shown: 45, slow: 0.6, full: 0.9, freeShares: 60, slowShares: 30, hours: 6 } as const;
 const SLOW_TRADE_GAP_MS = 2 * 60_000;
+export const SPAN_KEY = "sample_traders_span";
 
 /** Where the chart's six-hour span holding `$2` starts, as marketCandles counts them: from midnight on SodaPop's calendar. */
 const SPAN_START = `(date_trunc('day', $2::timestamptz AT TIME ZONE $3::text)
@@ -100,6 +121,12 @@ export function lastMarketView(): number {
 
 // --- one turn ---------------------------------------------------------------------------------------
 
+interface SpanStart {
+  start: string;
+  from: number;
+  tallest: number;
+}
+
 export interface SampleTraderState {
   /** The price their orders gather around. It wanders, and is drawn back towards the book value plus the premium. */
   fairCents: number | null;
@@ -109,7 +136,7 @@ export interface SampleTraderState {
   /** The sample members who trade, found at the first turn. */
   members: AuthUser[] | null;
   /** The six-hour span they trade in: when it starts, the shares traded in it when they first did, and the tallest bar before it. */
-  span: { start: string; from: number; tallest: number } | null;
+  span: SpanStart | null;
   /** Once the span's bar is tall, the soonest the next trade may be, in milliseconds since 1970. */
   nextTradeAt: number;
 }
@@ -169,6 +196,36 @@ interface Waiting {
 }
 
 /**
+ * The first look at the six-hour span starting at `start`, when it held
+ * `units` shares traded: kept with the platform's state, and taken from there
+ * when a server has already looked at this span. When two look at once, the
+ * first to record it wins and both go by its record.
+ */
+async function firstLook(db: Queryable, offeringId: string, start: string, units: number): Promise<SpanStart> {
+  const kept = await getState<Partial<SpanStart>>(db, SPAN_KEY);
+  if (kept?.start === start && typeof kept.from === "number" && typeof kept.tallest === "number") {
+    return { start, from: kept.from, tallest: kept.tallest };
+  }
+  const before = (await marketCandles(db, offeringId, "6h"))
+    .filter((candle) => Date.parse(candle.start) < Date.parse(start))
+    .slice(-SPAN.shown);
+  const look: SpanStart = { start, from: units, tallest: Math.max(0, ...before.map((candle) => candle.units)) };
+  // Only a later span replaces the one recorded.
+  const recorded = await db.query(
+    `INSERT INTO platform_state (key, value) VALUES ($1, $2::jsonb)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+      WHERE COALESCE((platform_state.value->>'start')::timestamptz < (EXCLUDED.value->>'start')::timestamptz, true)
+     RETURNING key`,
+    [SPAN_KEY, JSON.stringify(look)],
+  );
+  if (recorded.length > 0) return look;
+  const theirs = await getState<Partial<SpanStart>>(db, SPAN_KEY);
+  return theirs?.start === start && typeof theirs.from === "number" && typeof theirs.tallest === "number"
+    ? { start, from: theirs.from, tallest: theirs.tallest }
+    : look;
+}
+
+/**
  * How the six-hour span the chart's newest bar counts stands against the bars
  * before it (SPAN): trades go at the usual pace ("free"), a few minutes apart
  * ("slow"), or wait for the next span ("full").
@@ -190,10 +247,7 @@ async function spanPace(
   const start = isoRequired(current.start);
   const units = Number(current.units);
   if (state.span?.start !== start) {
-    const before = (await marketCandles(db, offeringId, "6h"))
-      .filter((candle) => Date.parse(candle.start) < Date.parse(start))
-      .slice(-SPAN.shown);
-    state.span = { start, from: units, tallest: Math.max(0, ...before.map((candle) => candle.units)) };
+    state.span = await firstLook(db, offeringId, start, units);
     state.nextTradeAt = 0;
   }
   const { from, tallest } = state.span;
@@ -220,7 +274,8 @@ function levelsOf(orders: readonly Waiting[], side: OrderSide): { priceCents: nu
  * market. Mostly a one-share trade at the best price on the other side, as
  * often as the chart's newest bar of shares traded allows (SPAN); otherwise a
  * waiting order added, moved to where the price is now, or taken away so the
- * book keeps 5 to 7 prices on each side. Time and randomness can be passed in.
+ * book keeps 12 to 15 prices on each side, a quarter dollar apart. Time and
+ * randomness can be passed in.
  */
 export async function sampleTradersTick(ctx: AppContext, state: SampleTraderState, options: TickOptions = {}): Promise<TickResult> {
   const now = options.now ?? Date.now();
@@ -351,24 +406,29 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     levelsOn(order.side).splice(0, levelsOn(order.side).length, ...left);
   };
 
-  /**
-   * A price for a waiting order: from the fair price outwards a quarter dollar at a time, never meeting the other
-   * side. Where the book is short of prices, the nearest one nobody waits at; otherwise mostly near the top.
-   */
-  const priceFor = (side: OrderSide, fillGap: boolean): number | undefined => {
-    const top =
-      side === "buy"
-        ? Math.min(Math.floor(fair / STEP) * STEP, (asks[0]?.priceCents ?? Number.POSITIVE_INFINITY) - STEP)
-        : Math.max(Math.ceil(fair / STEP) * STEP, (bids[0]?.priceCents ?? 0) + STEP);
-    const choices = Array.from({ length: FURTHEST_STEPS + 1 }, (_, steps) => top + (side === "buy" ? -steps : steps) * STEP).filter(inBand);
+  /** The prices on a side within reach of the fair price, where the book's steps are counted. */
+  const reached = (side: OrderSide) => levelsOn(side).filter((level) => Math.abs(level.priceCents - fair) <= (FURTHEST_STEPS + 1) * STEP);
+
+  /** The best price a new waiting order on a side may have: at the fair price, and never meeting the other side. */
+  const topOf = (side: OrderSide) =>
+    side === "buy"
+      ? Math.min(Math.floor(fair / STEP) * STEP, (asks[0]?.priceCents ?? Number.POSITIVE_INFINITY) - STEP)
+      : Math.max(Math.ceil(fair / STEP) * STEP, (bids[0]?.priceCents ?? 0) + STEP);
+  /** The shares that wait at a price: more the further out from the top of its side it is (sharesAtStep). */
+  const usualShares = (side: OrderSide, price: number) =>
+    sharesAtStep(Math.max(1, 1 + Math.round((side === "buy" ? topOf(side) - price : price - topOf(side)) / STEP)));
+  /** As many, give or take one, so the sizes are not all alike. */
+  const sharesFor = (side: OrderSide, price: number) => Math.max(1, usualShares(side, price) + Math.round((random() - 0.5) * 2));
+
+  /** Where a new waiting order goes: from the top of its side outwards a quarter dollar at a time, the nearest price nobody waits at. */
+  const gapOn = (side: OrderSide): number | undefined => {
+    const top = topOf(side);
     const taken = new Set(levelsOn(side).map((level) => level.priceCents));
-    if (fillGap) return choices.find((price) => !taken.has(price)) ?? choices[0];
-    let price: number | undefined;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      price = choices[Math.floor(random() * (random() * 0.6 + 0.4) * choices.length)];
-      if (price !== undefined && !taken.has(price)) break;
+    for (let steps = 0; steps <= FURTHEST_STEPS; steps += 1) {
+      const price = top + (side === "buy" ? -steps : steps) * STEP;
+      if (inBand(price) && !taken.has(price)) return price;
     }
-    return price;
+    return undefined;
   };
 
   /**
@@ -399,21 +459,22 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
       ? mayBuy(member)
       : free(member) >= 1 || (!roomToWait(member) && waitingOf(member).some((order) => order.side === "sell"));
 
-  // A side short of prices gets a new order at the nearest empty one; one at the fewest, now and then.
-  const short = Math.min(bids.length, asks.length);
-  if (short < LEVELS.fewest || (short < LEVELS.most && random() < 0.2)) {
-    const side: OrderSide = bids.length <= asks.length ? "buy" : "sell";
-    const price = priceFor(side, true);
-    const member = choose(
-      members.filter((candidate) => mayWait(candidate, side)),
-      side,
-    );
+  // A side short of prices gets a new order at the nearest empty one: always below the fewest, now and then below the
+  // usual. Someone with room for another order places it, so the book gains a price instead of moving one.
+  const [bidSteps, askSteps] = [reached("buy").length, reached("sell").length];
+  const short = Math.min(bidSteps, askSteps);
+  if (short < LEVELS.fewest || (short < LEVELS.usual && random() < 0.2)) {
+    const side: OrderSide = bidSteps <= askSteps ? "buy" : "sell";
+    const price = gapOn(side);
+    const able = members.filter((candidate) => mayWait(candidate, side));
+    const roomy = able.filter(roomToWait);
+    const member = choose(roomy.length > 0 ? roomy : able, side);
     if (price === undefined || !member) return rest("nothing to do");
-    return addOrder(side, price, member, 2 + Math.floor(random() * 7), false);
+    return addOrder(side, price, member, sharesFor(side, price), false);
   }
 
   // A side with too many prices loses the sample members' order furthest from the top.
-  const crowded = bids.length > LEVELS.most ? "buy" : asks.length > LEVELS.most ? "sell" : null;
+  const crowded = bidSteps > LEVELS.most ? "buy" : askSteps > LEVELS.most ? "sell" : null;
   if (crowded && random() < 0.5) {
     const furthest = ours(crowded).sort((a, b) => distance(b) - distance(a))[0];
     if (furthest) {
@@ -464,17 +525,38 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
     return { acted: true, action: "trade", side: input.side, priceCents: level.priceCents, units, memberId: member.id };
   }
 
-  // One of their waiting orders moves to where the price is now: one of those furthest from it.
-  const theirs = [...ours("buy"), ...ours("sell")].sort((a, b) => distance(b) - distance(a));
-  const moving = theirs[Math.floor(random() * Math.min(theirs.length, 3))];
+  // One of their waiting orders moves to where the price is now: the one furthest from it on a side, to the nearest
+  // price nobody waits at, so the steps between stay filled. A price left empty inside a side, as when trades take
+  // the last shares at its top, is filled first. Otherwise, about half the time, the order whose size is most out of
+  // line with how far out it now stands is placed again at its price, with about as many shares as wait there: as
+  // the price moves, sizes still grow outwards. Else mostly the furthest on the side further from the price moves.
+  const theirs = [...ours("buy"), ...ours("sell")];
+  const ownerOf = (order: Waiting) => members.find((member) => member.id === order.userId)!;
+  const ends = (["buy", "sell"] as const)
+    .map((side) => ours(side).sort((a, b) => distance(b) - distance(a))[0])
+    .filter((order): order is Waiting => order !== undefined)
+    .sort((a, b) => distance(b) - distance(a));
+  const filling = ends.find((order) => {
+    const gap = gapOn(order.side);
+    return gap !== undefined && (order.side === "buy" ? gap > order.priceCents : gap < order.priceCents);
+  });
+  const misfit = theirs
+    .map((order) => ({ order, usual: usualShares(order.side, order.priceCents) }))
+    // An offer to sell grows only as far as its member's shares not yet offered allow.
+    .filter(({ order, usual }) => order.side === "buy" || order.left > usual || free(ownerOf(order)) + order.left >= usual)
+    .map(({ order, usual }) => ({ order, off: Math.abs(usual - order.left) }))
+    .sort((a, b) => b.off - a.off)[0];
+  const resize = !filling && misfit !== undefined && misfit.off >= 3 && random() < 0.5;
+  const moving = filling ?? (resize ? misfit.order : ends[ends.length > 1 && random() < 0.35 ? 1 : 0]);
   if (!moving) return rest("nothing to do");
-  const owner = members.find((member) => member.id === moving.userId)!;
+  const owner = ownerOf(moving);
   if (!(await withdraw(moving))) return rest("refused");
   forgetOrder(moving);
-  const price = priceFor(moving.side, random() < 0.5);
-  if (price === undefined)
+  const price = resize ? moving.priceCents : gapOn(moving.side);
+  if (price === undefined) {
     return { acted: true, action: "tidy", side: moving.side, priceCents: moving.priceCents, units: moving.left, memberId: owner.id };
-  return addOrder(moving.side, price, owner, moving.left, true);
+  }
+  return addOrder(moving.side, price, owner, sharesFor(moving.side, price), true);
 }
 
 // --- the timer ----------------------------------------------------------------------------------------

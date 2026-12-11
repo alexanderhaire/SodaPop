@@ -15,7 +15,7 @@ import { reopenDueMarkets } from "./services/market.ts";
 import { pruneProgramAccess } from "./services/programs.ts";
 import { closeDueRaceVotes } from "./services/raceVotes.ts";
 import { seedDemo } from "./seed/demo.ts";
-import { seedDemoMarket } from "./seed/demoMarket.ts";
+import { demoMarketUnderWay, seedDemoMarket } from "./seed/demoMarket.ts";
 import { startSampleTraders } from "./seed/sampleTraders.ts";
 
 loadDotEnv();
@@ -51,17 +51,44 @@ if (config.seedDemo) {
   if (seeded) console.log("[seed] loaded sample stables and horses (demo mode)");
 }
 const app = createApp(ctx);
-const server = app.listen(config.port, config.host, () => {
+// Express 5 hands a failure to listen (the port already in use, say) to this callback instead of throwing it.
+const server = app.listen(config.port, config.host, (error?: Error) => {
+  if (error) {
+    const reason =
+      (error as NodeJS.ErrnoException).code === "EADDRINUSE"
+        ? "another program is using that port. Stop it, or set PORT to a free port."
+        : error.message;
+    console.error(`[server] Cannot listen on ${config.host}:${config.port}: ${reason}`);
+    void shutdown(null, 1);
+    return;
+  }
   const hasWebApp = fs.existsSync(path.join(config.frontendDist, "index.html"));
   console.log(
     `[server] SodaPop listening on http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port} ` +
       `(${config.env}, ${db.kind}${hasWebApp ? "" : ", API only – run the web app with npm run dev"})`,
   );
+
+  // Sample trades for the practice market, once, on a site showing sample data.
+  // Once listening, so a large first run never holds up the health check, and a server that cannot listen makes none.
+  void seedSampleTrades();
 });
 
-// Sample trades for the practice market, once, on a site showing sample data.
-// After listening, so a large first run never holds up the health check.
-void seedDemoMarket(ctx).catch((error) => console.error("[seed] sample trades failed", error));
+/**
+ * Make the sample trades (seedDemoMarket). A run another start holds is looked
+ * at again each minute until it is done: one a server began and did not
+ * finish, as when it restarted part way, is taken over once it has gone
+ * unheard for a few minutes.
+ */
+async function seedSampleTrades(): Promise<void> {
+  try {
+    for (let looks = 0; !(await seedDemoMarket(ctx)) && (await demoMarketUnderWay(db)) && !stopping; looks += 1) {
+      if (looks === 0) console.log("[seed] another start is making the sample trades, or stopped part way: looking again each minute");
+      await new Promise((resolve) => setTimeout(resolve, 60_000).unref());
+    }
+  } catch (error) {
+    console.error("[seed] sample trades failed", error);
+  }
+}
 
 // Sample members keep trading in the practice market while someone watches it, once those trades are in.
 // Their first turn comes 6 to 20 seconds from now, well after the server is listening.
@@ -102,16 +129,18 @@ const countVotes = async () => {
 void countVotes();
 setInterval(() => void countVotes(), 30 * 1000).unref();
 
-async function shutdown(signal: string): Promise<void> {
+/** Stop: on a signal (exit code 0), or when the server cannot listen (1). */
+async function shutdown(signal: string | null, code = 0): Promise<void> {
   if (stopping) return;
   stopping = true;
-  console.log(`[server] ${signal} received, shutting down`);
+  if (signal) console.log(`[server] ${signal} received, shutting down`);
   sampleTraders?.stop();
   server.close();
-  // Give in-flight requests a moment, then close the database cleanly.
+  // Give in-flight requests a moment, then close the database cleanly; stop anyway if that hangs.
+  setTimeout(() => process.exit(code), 5_000).unref();
   await new Promise((resolve) => setTimeout(resolve, 250));
   await db.close().catch(() => undefined);
-  process.exit(0);
+  process.exit(code);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
