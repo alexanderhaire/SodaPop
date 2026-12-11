@@ -16,7 +16,10 @@ import {
   type StableShareStatementDto,
   type StatementDto,
 } from "@sodapop/shared";
+import { findOfferingRow } from "../src/offerings/read.ts";
 import { DEMO_ACCOUNTS, seedDemo } from "../src/seed/demo.ts";
+import { lockOffering } from "../src/services/common.ts";
+import { bookValuePerShare, loadValueHistory } from "../src/services/value.ts";
 import { ADMIN, createTestApp, signIn, type TestApp } from "./helpers.ts";
 
 const DEMO_PASSWORD = "sodapop-demo-2026";
@@ -103,6 +106,24 @@ describe("sample data", () => {
       expect(races).toHaveLength(4);
       for (const race of races) expect(Number(race.posted)).toBe(Number(race.net_cents));
     }
+  });
+
+  it("values a share today the same from the books' totals as from the whole history", async () => {
+    const offerings = await test.ctx.db.query(`SELECT o.id, o.status, h.name FROM offerings o JOIN horses h ON h.id = o.horse_id ORDER BY h.name`);
+    const valued: string[] = [];
+    for (const offering of offerings) {
+      const row = (await findOfferingRow(test.ctx.db, { id: offering.id }))!;
+      const history = await loadValueHistory(test.ctx.db, row);
+      const today = await bookValuePerShare(test.ctx.db, row);
+      expect(today, offering.name).toBe(history?.points.at(-1)?.perShareCents ?? null);
+      // The row as an order or a trade reads it, under its lock, gives the same.
+      expect(await test.ctx.db.tx(async (tx) => bookValuePerShare(tx, await lockOffering(tx, offering.id))), offering.name).toBe(today);
+      if (today !== null) valued.push(`${offering.name}: ${offering.status}`);
+    }
+    // One horse racing and one whose books have closed, so both ways of finding the last day are covered.
+    expect(valued).toEqual(expect.arrayContaining(["Soda Pop: active", "Cream Soda: wound_up"]));
+    const sodaPop = (await findOfferingRow(test.ctx.db, { slug: "soda-pop" }))!;
+    expect(await bookValuePerShare(test.ctx.db, sodaPop)).toBeGreaterThan(5_000);
   });
 
   it("has owners choosing Soda Pop's next race, with the last vote counted and this one sealed", async () => {

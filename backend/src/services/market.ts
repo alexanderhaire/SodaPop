@@ -65,7 +65,7 @@ import { conflict, forbidden, HttpError, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
 import { getState } from "../platform.ts";
 import { declareInsider } from "./board.ts";
-import { findOfferingRow } from "../offerings/read.ts";
+import { OFFERING_SELECT } from "../offerings/read.ts";
 import { lockOffering } from "./common.ts";
 import { memberLimit } from "./licences.ts";
 import { checkHorseLimitThroughStable } from "./stableShares.ts";
@@ -160,7 +160,8 @@ async function pendingChosenRace(db: Queryable, offeringId: string): Promise<Cho
   return (await pendingChosenRaces(db, offeringId))[0] ?? null;
 }
 
-export async function currentPause(db: Queryable, offeringId: string): Promise<MarketPauseDto | null> {
+/** `chosen` is the answer of pendingChosenRaces, for a caller that has it already. */
+export async function currentPause(db: Queryable, offeringId: string, chosen?: readonly ChosenRace[]): Promise<MarketPauseDto | null> {
   const paused = await db.query(
     `SELECT * FROM market_pauses WHERE offering_id = $1 AND ended_at IS NULL ORDER BY CASE kind WHEN 'sodapop' THEN 0 ELSE 1 END, started_at`,
     [offeringId],
@@ -168,7 +169,7 @@ export async function currentPause(db: Queryable, offeringId: string): Promise<M
   const first = paused[0];
   if (first) return { kind: first.kind as PauseKind, since: isoRequired(first.started_at), note: first.note, id: first.id };
   const day = today();
-  const race = (await pendingChosenRaces(db, offeringId)).find((chosen) => chosen.raceDate <= day);
+  const race = (chosen ?? (await pendingChosenRaces(db, offeringId))).find((due) => due.raceDate <= day);
   if (race) {
     return {
       kind: "race_day",
@@ -178,6 +179,21 @@ export async function currentPause(db: Queryable, offeringId: string): Promise<M
     };
   }
   return null;
+}
+
+/**
+ * Insider groups already looked up, by member. One sweep of the book asks
+ * about the same member at every fill, and nothing a fill does changes the
+ * answer, so each sweep keeps its own for as long as it runs and no longer.
+ */
+type InsiderKinds = Map<string, InsiderKind | null>;
+
+async function insiderKindKnown(db: Queryable, row: Row, userId: string, known: InsiderKinds): Promise<InsiderKind | null> {
+  const found = known.get(userId);
+  if (found !== undefined) return found;
+  const kind = await insiderKindOf(db, row, userId);
+  known.set(userId, kind);
+  return kind;
 }
 
 /** Which insider group a member belongs to for this horse, if any. */
@@ -197,11 +213,17 @@ export async function insiderKindOf(db: Queryable, row: Row, userId: string): Pr
   return (found.declared as InsiderKind | null) ?? null;
 }
 
-async function insiderBlock(db: Queryable, offeringId: string, pause: MarketPauseDto | null): Promise<string | null> {
+async function insiderBlock(
+  db: Queryable,
+  offeringId: string,
+  pause: MarketPauseDto | null,
+  /** The answer of pendingChosenRaces, for a caller that has it already. */
+  chosen?: readonly ChosenRace[],
+): Promise<string | null> {
   if (pause) {
     return "People who work with the horse cannot trade while trading is paused: news or a result is pending.";
   }
-  const race = await pendingChosenRace(db, offeringId);
+  const race = chosen ? (chosen[0] ?? null) : await pendingChosenRace(db, offeringId);
   return race
     ? `People who work with the horse cannot trade from the moment the owners chose its next race until the result is posted (${race.track}, ${race.raceDate}).`
     : null;
@@ -254,15 +276,27 @@ async function unitsOf(db: Queryable, offeringId: string, userId: string) {
   };
 }
 
+interface RestingCheck {
+  /**
+   * The auction that ends a pause. People who work with the horse take no
+   * part in it: the price there is set on news they had first, and a waiting
+   * order they could cancel or leave as the news suited them.
+   */
+  reopening?: boolean;
+  /**
+   * Shares the member's bids ahead of this one are set to buy in the same
+   * auction. There every order is checked before any trades, so the shares a
+   * member holds do not yet show what the earlier bids will add.
+   */
+  alreadyBuying?: number;
+  known?: InsiderKinds;
+}
+
 /**
  * Whether a resting order may still trade when it is matched. Orders are
  * checked when placed; this catches what changed since: an identity check
  * withdrawn, an insider's window closing, a limit falling as a licence runs
  * out, a call for money falling due.
- *
- * `reopening` is the auction that ends a pause. People who work with the
- * horse take no part in it: the price there is set on news they had first,
- * and a waiting order they could cancel or leave as the news suited them.
  */
 async function restingOrderProblem(
   db: Queryable,
@@ -270,9 +304,9 @@ async function restingOrderProblem(
   row: Row,
   rule: ResaleRule,
   order: Row,
-  reopening = false,
+  { reopening = false, alreadyBuying = 0, known = new Map() }: RestingCheck = {},
 ): Promise<string | null> {
-  if (await insiderKindOf(db, row, order.user_id)) {
+  if (await insiderKindKnown(db, row, order.user_id, known)) {
     if (reopening) {
       return "Cancelled when trading reopened: people who work with the horse take no part in the auction that reopens it. You can place the order again now.";
     }
@@ -284,13 +318,15 @@ async function restingOrderProblem(
     if (problem) return problem;
     const { maxUnits: cap } = await memberLimit(db, row, row.horse_breed, order.user_id);
     if (cap === null) return null;
-    const { owned } = await unitsOf(db, row.id, order.user_id);
+    const held = (await unitsOf(db, row.id, order.user_id)).owned + alreadyBuying;
     const left = Number(order.units) - Number(order.units_filled);
-    if (owned + left > cap) {
-      return `One member may hold up to ${cap} shares in this horse, and with the shares you hold this order would now pass that. Place a smaller one.`;
+    if (held + left > cap) {
+      return `One member may hold up to ${cap} shares in this horse, and with the shares you hold${
+        alreadyBuying > 0 ? " and your orders ahead of it" : ""
+      } this order would now pass that. Place a smaller one.`;
     }
     try {
-      await checkHorseLimitThroughStable(db, row, order.user_id, owned, left, cap);
+      await checkHorseLimitThroughStable(db, row, order.user_id, held, left, cap);
     } catch (error) {
       if (error instanceof HttpError) return error.message;
       throw error;
@@ -314,14 +350,15 @@ async function closeOrder(db: Queryable, orderId: string, reason: string, at: Da
   );
 }
 
-async function fillOrder(db: Queryable, orderId: string, units: number, at: Date): Promise<void> {
+/** Mark both orders of a trade with the shares it moved. */
+async function fillOrders(db: Queryable, buyOrderId: string, sellOrderId: string, units: number, at: Date): Promise<void> {
   await db.query(
     `UPDATE market_orders
-        SET units_filled = units_filled + $2,
-            status = CASE WHEN units_filled + $2 = units THEN 'filled' ELSE status END,
-            closed_at = CASE WHEN units_filled + $2 = units THEN $3 ELSE closed_at END
-      WHERE id = $1`,
-    [orderId, units, at],
+        SET units_filled = units_filled + $3,
+            status = CASE WHEN units_filled + $3 = units THEN 'filled' ELSE status END,
+            closed_at = CASE WHEN units_filled + $3 = units THEN $4 ELSE closed_at END
+      WHERE id IN ($1, $2)`,
+    [buyOrderId, sellOrderId, units, at],
   );
 }
 
@@ -335,9 +372,13 @@ async function executeTrade(
   /** The side whose arriving order took a waiting one; null in an auction. */
   taker: OrderSide | null,
   at: Date,
+  known: InsiderKinds,
 ): Promise<Row> {
   const auction = taker === null;
-  const [buyerInsider, sellerInsider] = await Promise.all([insiderKindOf(db, row, buy.user_id), insiderKindOf(db, row, sell.user_id)]);
+  const [buyerInsider, sellerInsider] = await Promise.all([
+    insiderKindKnown(db, row, buy.user_id, known),
+    insiderKindKnown(db, row, sell.user_id, known),
+  ]);
   const moved = await db.query(
     `UPDATE holdings SET units = units - $3 WHERE offering_id = $1 AND user_id = $2 AND units >= $3 RETURNING units`,
     [row.id, sell.user_id, units],
@@ -351,8 +392,7 @@ async function executeTrade(
             acquired_at = CASE WHEN holdings.units = 0 THEN EXCLUDED.acquired_at ELSE holdings.acquired_at END`,
     [row.id, buy.user_id, units, ownerOf(row) === buy.user_id, at],
   );
-  await fillOrder(db, buy.id, units, at);
-  await fillOrder(db, sell.id, units, at);
+  await fillOrders(db, buy.id, sell.id, units, at);
   const id = newId();
   await db.query(
     `INSERT INTO market_trades
@@ -373,11 +413,34 @@ async function executeTrade(
   return { id, units, price_cents: priceCents };
 }
 
-async function openOrders(db: Queryable, offeringId: string, side: "buy" | "sell"): Promise<Row[]> {
+/** The best price on each side of the book, read off the book's index: two rows, however deep the book is. */
+async function bestPrices(db: Queryable, offeringId: string): Promise<{ bidCents: number | null; askCents: number | null }> {
+  const best = await one(
+    db,
+    `SELECT (SELECT limit_price_cents FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'buy'
+              ORDER BY limit_price_cents DESC LIMIT 1) AS bid_cents,
+            (SELECT limit_price_cents FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'sell'
+              ORDER BY limit_price_cents LIMIT 1) AS ask_cents`,
+    [offeringId],
+  );
+  const cents = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+  return { bidCents: cents(best?.bid_cents), askCents: cents(best?.ask_cents) };
+}
+
+/**
+ * The waiting orders that could trade with the other side as it stands: bids
+ * at or above the lowest ask, or asks at or below the highest bid, best
+ * first. No other order can trade at any price, so an auction reads these
+ * and leaves the rest of the book where it is.
+ */
+async function crossingOrders(db: Queryable, offeringId: string, side: "buy" | "sell", otherSideBestCents: number): Promise<Row[]> {
   return db.query(
-    `SELECT * FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = $2
-      ORDER BY limit_price_cents ${side === "buy" ? "DESC" : "ASC"}, seq`,
-    [offeringId, side],
+    side === "buy"
+      ? `SELECT * FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'buy' AND limit_price_cents >= $2
+          ORDER BY limit_price_cents DESC, seq`
+      : `SELECT * FROM market_orders WHERE offering_id = $1 AND status = 'open' AND side = 'sell' AND limit_price_cents <= $2
+          ORDER BY limit_price_cents, seq`,
+    [offeringId, otherSideBestCents],
   );
 }
 
@@ -397,28 +460,33 @@ async function referencePrice(db: Queryable, row: Row): Promise<{ cents: number;
  */
 async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleRule, at: Date): Promise<number> {
   let traded = 0;
+  const known: InsiderKinds = new Map();
   for (let round = 0; round < 25; round += 1) {
-    const [bids, asks] = await Promise.all([openOrders(db, row.id, "buy"), openOrders(db, row.id, "sell")]);
-    const bestBid = bids[0];
-    const bestAsk = asks[0];
-    if (!bestBid || !bestAsk || Number(bestBid.limit_price_cents) < Number(bestAsk.limit_price_cents)) return traded;
+    // Nearly every call finds a book that does not cross (every order placed starts here), so look before reading it.
+    const best = await bestPrices(db, row.id);
+    if (best.bidCents === null || best.askCents === null || best.bidCents < best.askCents) return traded;
+    const [bids, asks] = await Promise.all([
+      crossingOrders(db, row.id, "buy", best.askCents),
+      crossingOrders(db, row.id, "sell", best.bidCents),
+    ]);
 
-    // Orders whose owners can no longer trade leave the book before the price is set.
-    const crossing = [
-      ...bids.filter((bid) => Number(bid.limit_price_cents) >= Number(bestAsk.limit_price_cents)),
-      ...asks.filter((ask) => Number(ask.limit_price_cents) <= Number(bestBid.limit_price_cents)),
-    ];
+    // Orders whose owners can no longer trade leave the book before the price is set. Bids are taken best first, the
+    // order they fill in, and each member's are counted together: two that fit one by one may not fit side by side.
+    const left = (order: Row) => Number(order.units) - Number(order.units_filled);
+    const buying = new Map<string, number>();
     let dropped = false;
-    for (const order of crossing) {
-      const problem = await restingOrderProblem(db, config, row, rule, order, true);
+    for (const order of [...bids, ...asks]) {
+      const alreadyBuying = order.side === "buy" ? (buying.get(order.user_id) ?? 0) : 0;
+      const problem = await restingOrderProblem(db, config, row, rule, order, { reopening: true, alreadyBuying, known });
       if (problem) {
         await closeOrder(db, order.id, problem, at);
         dropped = true;
+      } else if (order.side === "buy") {
+        buying.set(order.user_id, alreadyBuying + left(order));
       }
     }
     if (dropped) continue;
 
-    const left = (order: Row) => Number(order.units) - Number(order.units_filled);
     const price = auctionPrice(
       bids.map((bid) => ({ limitPriceCents: Number(bid.limit_price_cents), units: left(bid) })),
       asks.map((ask) => ({ limitPriceCents: Number(ask.limit_price_cents), units: left(ask) })),
@@ -439,7 +507,7 @@ async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleR
         break;
       }
       const units = Math.min(toFill, left(buy), left(sell));
-      await executeTrade(db, row, buy, sell, units, price.priceCents, null, at);
+      await executeTrade(db, row, buy, sell, units, price.priceCents, null, at, known);
       traded += units;
       toFill -= units;
       if (left(buy) === 0) b += 1;
@@ -452,6 +520,7 @@ async function runAuction(db: Queryable, config: Config, row: Row, rule: ResaleR
 /** Match an incoming order against the book, at the resting orders' prices. */
 async function matchIncoming(db: Queryable, config: Config, row: Row, rule: ResaleRule, order: Row, at: Date): Promise<number> {
   let traded = 0;
+  const known: InsiderKinds = new Map();
   const buying = order.side === "buy";
   while (Number(order.units) - Number(order.units_filled) > 0) {
     const counter = await one(
@@ -469,7 +538,7 @@ async function matchIncoming(db: Queryable, config: Config, row: Row, rule: Resa
       await closeOrder(db, order.id, "Cancelled: it would have traded with your own order.", at);
       break;
     }
-    const problem = await restingOrderProblem(db, config, row, rule, counter);
+    const problem = await restingOrderProblem(db, config, row, rule, counter, { known });
     if (problem) {
       await closeOrder(db, counter.id, problem, at);
       continue;
@@ -484,6 +553,7 @@ async function matchIncoming(db: Queryable, config: Config, row: Row, rule: Resa
       Number(counter.limit_price_cents),
       order.side,
       at,
+      known,
     );
     traded += units;
   }
@@ -653,9 +723,10 @@ export async function placeOrder(
     }
 
     const id = newId();
-    await tx.query(
+    const [order] = await tx.query(
       `INSERT INTO market_orders (id, offering_id, user_id, side, type, limit_price_cents, units, source, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING *`,
       [id, row.id, user.id, input.side, type, limitPriceCents, input.units, source, at],
     );
     await audit(tx, {
@@ -666,11 +737,7 @@ export async function placeOrder(
       detail: { orderId: id, side: input.side, type, units: input.units, limitPriceCents, source },
     });
 
-    let unitsTraded = 0;
-    if (!pause) {
-      const order = await one(tx, `SELECT * FROM market_orders WHERE id = $1`, [id]);
-      unitsTraded = await matchIncoming(tx, ctx.config, row, rule, order!, at);
-    }
+    const unitsTraded = pause ? 0 : await matchIncoming(tx, ctx.config, row, rule, order!, at);
     // What a market order could not trade at once is cancelled, never left waiting.
     if (type === "market" && unitsTraded < input.units) {
       const band = `within ${MARKET_ORDER_BAND_BPS / 100}% of the best price`;
@@ -716,6 +783,9 @@ export async function cancelOrder(ctx: AppContext, user: AuthUser, orderId: stri
 /** Reopen one horse's market if a pause has ended and its orders cross. Returns the shares traded. */
 export async function reopenMarket(ctx: AppContext, offeringId: string): Promise<number> {
   if (!(await practiceMarketOn(ctx.db, ctx.config))) return 0;
+  // A paused market's orders stay crossed for as long as the pause lasts, and every look at the market comes
+  // through here: see that it is still paused without taking the horse's lock. The answer is checked again under it.
+  if (await currentPause(ctx.db, offeringId)) return 0;
   return ctx.db.tx(async (tx) => {
     const row = await lockOffering(tx, offeringId);
     const availability = marketAvailability(row, true, today());
@@ -734,17 +804,25 @@ export async function reopenSoon(ctx: AppContext, offeringId: string): Promise<v
   }
 }
 
-/** For the background loop: reopen every market whose orders cross and that is no longer paused. */
+/**
+ * Reopen every market whose orders cross and that is no longer paused: for
+ * the background loop, and before a page or an assistant reads a market. One
+ * market that cannot reopen is logged and left; it never stops the others or
+ * the read that came through here.
+ */
 export async function reopenDueMarkets(ctx: AppContext): Promise<void> {
   if (!(await practiceMarketOn(ctx.db, ctx.config))) return;
+  // The best bid and the lowest ask of each racing horse, read off the book's index: two rows a horse, not its book.
   const crossed = await ctx.db.query(
-    `SELECT b.offering_id
-       FROM (SELECT offering_id, MAX(limit_price_cents) AS bid FROM market_orders WHERE status = 'open' AND side = 'buy' GROUP BY offering_id) b
-       JOIN (SELECT offering_id, MIN(limit_price_cents) AS ask FROM market_orders WHERE status = 'open' AND side = 'sell' GROUP BY offering_id) a
-         ON a.offering_id = b.offering_id
-      WHERE b.bid >= a.ask`,
+    `SELECT o.id AS offering_id
+       FROM offerings o
+      WHERE o.status = 'active' AND o.closed_at IS NOT NULL
+        AND (SELECT limit_price_cents FROM market_orders WHERE offering_id = o.id AND status = 'open' AND side = 'buy'
+              ORDER BY limit_price_cents DESC LIMIT 1)
+         >= (SELECT limit_price_cents FROM market_orders WHERE offering_id = o.id AND status = 'open' AND side = 'sell'
+              ORDER BY limit_price_cents LIMIT 1)`,
   );
-  for (const { offering_id } of crossed) await reopenMarket(ctx, offering_id);
+  for (const { offering_id } of crossed) await reopenSoon(ctx, offering_id);
 }
 
 /** When a partnership ends, its waiting orders go with it. */
@@ -795,7 +873,8 @@ export async function liftPause(ctx: AppContext, user: AuthUser, pauseId: string
     );
     await audit(tx, { actorUserId: user.id, action: "market.resume", entity: "offering", entityId: row.id, detail: { pauseId } });
   });
-  await reopenMarket(ctx, found.offering_id);
+  // The pause is lifted whatever happens next: a reopening that fails is tried again by the next look at the market.
+  await reopenSoon(ctx, found.offering_id);
 }
 
 /** The stable posted its news: a "news coming" pause ends with it. Called inside the posting's transaction. */
@@ -992,33 +1071,33 @@ export async function marketCandles(db: Queryable, offeringId: string, interval:
 /** Every horse on the public list whose shares trade here now, open or paused, busiest first. */
 export async function listMarkets(ctx: AppContext): Promise<MarketSummaryDto[]> {
   if (!(await practiceMarketOn(ctx.db, ctx.config))) return [];
-  const ids = await ctx.db.query(
-    `SELECT o.id FROM offerings o WHERE o.audience = 'public' AND o.status = 'active' AND o.closed_at IS NOT NULL ORDER BY o.closed_at, o.id`,
+  const rows = await ctx.db.query(
+    `${OFFERING_SELECT} WHERE o.audience = 'public' AND o.status = 'active' AND o.closed_at IS NOT NULL ORDER BY o.closed_at, o.id`,
   );
-  const markets: MarketSummaryDto[] = [];
-  for (const { id } of ids) {
-    const row = await findOfferingRow(ctx.db, { id });
-    if (!row || !marketAvailability(row, true, today()).on) continue;
-    const [pause, bids, asks, bookValue, stats] = await Promise.all([
-      currentPause(ctx.db, row.id),
-      levels(ctx.db, row.id, "buy"),
-      levels(ctx.db, row.id, "sell"),
-      bookValuePerShare(ctx.db, row),
-      marketStats(ctx.db, row.id),
-    ]);
-    markets.push({
-      offeringId: row.id,
-      slug: row.horse.slug,
-      horseName: row.horse.name,
-      stableName: row.stable.name,
-      state: pause ? "paused" : "open",
-      bestBidCents: bids[0]?.priceCents ?? null,
-      bestAskCents: asks[0]?.priceCents ?? null,
-      bookValuePerShareCents: bookValue,
-      stats,
-    });
-  }
-  return markets.sort((a, b) => b.stats.volume24hCents - a.stats.volume24hCents);
+  const summaries = await Promise.all(
+    rows.map(async (row): Promise<MarketSummaryDto | null> => {
+      if (!marketAvailability(row, true, today()).on) return null;
+      const [pause, best, bookValue, stats] = await Promise.all([
+        currentPause(ctx.db, row.id),
+        bestPrices(ctx.db, row.id),
+        bookValuePerShare(ctx.db, row),
+        marketStats(ctx.db, row.id),
+      ]);
+      return {
+        offeringId: row.id,
+        slug: row.horse.slug,
+        horseName: row.horse.name,
+        stableName: row.stable.name,
+        state: pause ? "paused" : "open",
+        bestBidCents: best.bidCents,
+        bestAskCents: best.askCents,
+        bookValuePerShareCents: bookValue,
+        stats,
+      };
+    }),
+  );
+  // Busiest first; horses that traded the same amount keep the order they were read in.
+  return summaries.filter((market) => market !== null).sort((a, b) => b.stats.volume24hCents - a.stats.volume24hCents);
 }
 
 export async function listMyOrders(
@@ -1073,9 +1152,11 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
     };
   }
   const rule = availability.rule;
-  const [pause, chosenRace, bids, asks, trades, stats, days, bookValue] = await Promise.all([
-    currentPause(ctx.db, row.id),
-    pendingChosenRace(ctx.db, row.id),
+  // The races owners chose decide both the pause and the insiders' window, so they are read once for the two.
+  const chosen = await pendingChosenRaces(ctx.db, row.id);
+  const chosenRace = chosen[0] ?? null;
+  const [pause, bids, asks, trades, stats, days, bookValue] = await Promise.all([
+    currentPause(ctx.db, row.id, chosen),
     levels(ctx.db, row.id, "buy"),
     levels(ctx.db, row.id, "sell"),
     ctx.db.query(`SELECT * FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 200`, [row.id]),
@@ -1095,7 +1176,7 @@ export async function buildMarket(ctx: AppContext, row: Row, user: AuthUser | nu
       listMyOrders(ctx.db, user.id, "open", row.id),
       listMyOrders(ctx.db, user.id, "finished", row.id, 10),
     ]);
-    const insiderBlocked = insider ? await insiderBlock(ctx.db, row.id, pause) : null;
+    const insiderBlocked = insider ? await insiderBlock(ctx.db, row.id, pause, chosen) : null;
     const roomToBuy = limit.maxUnits === null ? null : Math.max(limit.maxUnits - units.owned - units.bid, 0);
     const free = units.owned - units.offered;
     viewer = {

@@ -127,6 +127,32 @@ export function valueHistory(input: ValueInputs): ValueHistory {
   return { points, priceTags, through };
 }
 
+/**
+ * The books added up, for a caller that wants the value today and not the
+ * line. Money from a sale changes what the horse itself is counted at, so it
+ * stays dated; every other entry reaches the last point as part of one sum.
+ */
+export interface ValueTotals extends Omit<ValueInputs, "entries"> {
+  /** Every entry dated on or before `through`, other than money from a sale, added up. */
+  otherCents: Cents;
+  /** Money from a sale or a claim, by the day it came in. */
+  sales: readonly { entryDate: string; amountCents: Cents }[];
+}
+
+/** The last point `valueHistory` would give for the same books, from their totals. */
+export function valueToday(input: ValueTotals): ValuePoint {
+  const { otherCents, sales, ...books } = input;
+  const history = valueHistory({
+    ...books,
+    entries: [
+      // The sum stands in for the entries it adds up: any kind that is not money from a sale counts the same way.
+      { entryDate: input.closedOn, amountCents: otherCents, category: "other_income" },
+      ...sales.map((sale) => ({ ...sale, category: "sale_proceeds" as const })),
+    ],
+  });
+  return history.points.at(-1)!;
+}
+
 /** The value in effect on a date: the last point on or before it. Null before the books opened. */
 export function valueOn(points: readonly ValuePoint[], date: string): ValuePoint | null {
   let found: ValuePoint | null = null;

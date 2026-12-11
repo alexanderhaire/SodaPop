@@ -10,6 +10,7 @@ import {
   ordinal,
   perShare,
   valueHistory,
+  valueToday,
   WIND_UP_REASONS,
   type ValueEventDto,
   type ValueHistoryDto,
@@ -27,6 +28,22 @@ function finishWords(race: Row): string {
   const place = `${ordinal(race.finish_position)} of ${race.field_size}`;
   return race.dead_heat_count > 1 ? `Dead heat, ${place}` : place;
 }
+
+type WindUp = { effectiveOn: string; reason: WindUpReason } | null;
+
+const windUpOf = (row: Row): WindUp => (row.wind_up ? { effectiveOn: row.wind_up.effectiveOn, reason: row.wind_up.reason } : null);
+
+/** The last day the value runs to: today, or for a wound-up horse the day its books closed, after the last payout. */
+function lastDay(row: Row, closedOn: string, lastEntry: string | null, windUp: WindUp): string {
+  if (row.status !== "wound_up" || !row.wound_up_at) return today();
+  return [calendarDate(row.wound_up_at), closedOn, lastEntry ?? closedOn, windUp?.effectiveOn ?? closedOn].sort().at(-1)!;
+}
+
+/** The claiming races that put a price on the horse, from rows of `races`. */
+const claimingRacesOf = (races: readonly Row[]) =>
+  races
+    .filter((race) => race.claiming_price_cents !== null && isClaimingRace(race.race_class))
+    .map((race) => ({ raceDate: String(race.race_date), claimingPriceCents: Number(race.claiming_price_cents) }));
 
 /**
  * The history for an offering row (as `OFFERING_SELECT` or `lockOffering`
@@ -53,24 +70,17 @@ export async function loadValueHistory(db: Queryable, row: Row): Promise<ValueHi
     amountCents: Number(entry.amount_cents),
     category: entry.category,
   }));
-  const windUp: { effectiveOn: string; reason: WindUpReason } | null = row.wind_up
-    ? { effectiveOn: row.wind_up.effectiveOn, reason: row.wind_up.reason }
-    : null;
+  const windUp = windUpOf(row);
   // A wound-up horse's chart ends when its books closed, after the last payout.
-  const lastEntry = ledger.reduce((latest, entry) => (entry.entryDate > latest ? entry.entryDate : latest), closedOn);
-  const through =
-    row.status === "wound_up" && row.wound_up_at
-      ? [calendarDate(row.wound_up_at), lastEntry, windUp?.effectiveOn ?? closedOn].sort().at(-1)!
-      : today();
+  const lastEntry = ledger.reduce<string | null>((latest, entry) => (latest === null || entry.entryDate > latest ? entry.entryDate : latest), null);
+  const through = lastDay(row, closedOn, lastEntry, windUp);
 
   const history = valueHistory({
     unitsTotal: units,
     closedOn,
     valuationCents: Number(row.valuation_cents),
     entries: ledger,
-    claimingRaces: races
-      .filter((race) => race.claiming_price_cents !== null && isClaimingRace(race.race_class))
-      .map((race) => ({ raceDate: String(race.race_date), claimingPriceCents: Number(race.claiming_price_cents) })),
+    claimingRaces: claimingRacesOf(races),
     windUp,
     through,
   });
@@ -123,8 +133,46 @@ export async function loadValueHistory(db: Queryable, row: Row): Promise<ValueHi
   };
 }
 
-/** The value of one share on the books today. Null before the closing. */
+/**
+ * The value of one share on the books today: the last point of the history
+ * above. Null before the closing.
+ *
+ * Lists, the market and the sample traders ask for this many times a minute,
+ * so it reads the books added up by the database, not entry by entry, and
+ * leaves the races, payouts and calls that only the chart's notes need. The
+ * rule is the same one (shared/src/value.ts).
+ */
 export async function bookValuePerShare(db: Queryable, row: Row): Promise<number | null> {
-  const history = await loadValueHistory(db, row);
-  return history?.points.at(-1)?.perShareCents ?? null;
+  if (!row.closed_at) return null;
+  const closedOn = calendarDate(row.closed_at);
+  const windUp = windUpOf(row);
+  const woundUp = row.status === "wound_up" && Boolean(row.wound_up_at);
+  // A wound-up horse's last day is on or after its last entry, so every entry counts. For the rest it is today.
+  const countedTo = woundUp ? null : [today(), closedOn].sort().at(-1)!;
+  const [sums, races] = await Promise.all([
+    // One line for each day money from a sale came in, and one (with no day) for everything else.
+    db.query(
+      `SELECT CASE WHEN category = 'sale_proceeds' THEN entry_date END AS sale_date, SUM(amount_cents) AS cents, MAX(entry_date) AS last_entry
+         FROM ledger_entries
+        WHERE offering_id = $1 AND ($2::date IS NULL OR entry_date <= $2::date)
+        GROUP BY 1`,
+      [row.id, countedTo],
+    ),
+    db.query(
+      `SELECT race_date, race_class, claiming_price_cents
+         FROM races WHERE offering_id = $1 AND voided_at IS NULL AND claiming_price_cents IS NOT NULL ORDER BY race_date`,
+      [row.id],
+    ),
+  ]);
+  const lastEntry = sums.reduce<string | null>((latest, sum) => (latest === null || String(sum.last_entry) > latest ? String(sum.last_entry) : latest), null);
+  return valueToday({
+    unitsTotal: Number(row.units_total),
+    closedOn,
+    valuationCents: Number(row.valuation_cents),
+    otherCents: sums.reduce((total, sum) => (sum.sale_date === null ? total + Number(sum.cents) : total), 0),
+    sales: sums.filter((sum) => sum.sale_date !== null).map((sum) => ({ entryDate: String(sum.sale_date), amountCents: Number(sum.cents) })),
+    claimingRaces: claimingRacesOf(races),
+    windUp,
+    through: lastDay(row, closedOn, lastEntry, windUp),
+  }).perShareCents;
 }

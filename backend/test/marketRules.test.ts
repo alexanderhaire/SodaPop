@@ -263,6 +263,39 @@ describe("a bid that waits while the member's limit falls", () => {
   });
 });
 
+describe("two bids from one member that wait through a pause while the limit falls", () => {
+  it("are counted together when trading reopens, so the second does not fill past the limit", async () => {
+    const [ann, ben] = members as [Member, Member];
+    const buyer = members[5]!;
+    const horse = await newHorse([20, 20, 20], { maxUnitsPerMember: 20, licensedMaxUnitsPerMember: 120, jurisdiction: "Kentucky" });
+    const db = test.ctx.db;
+    for (const authority of ["us-ky", "hisa"]) {
+      await db.query(
+        `INSERT INTO owner_licences (id, user_id, authority, status, licence_number, expires_on, submitted_at, reviewed_at)
+         VALUES ($1, $2, $3, 'verified', 'L-2', $4, now(), now())`,
+        [randomUUID(), buyer.id, authority, today()],
+      );
+    }
+    const pause = await stable.agent.post(`/api/manage/offerings/${horse.id}/market/pause`).send({ note: "A workout report is coming." }).expect(201);
+    await order(horse, buyer, { side: "buy", units: 15, limitPriceCents: dollars(72), insiderRole: null }).expect(201);
+    await order(horse, buyer, { side: "buy", units: 15, limitPriceCents: dollars(70), insiderRole: null }).expect(201);
+    await order(horse, ann, { side: "sell", units: 20, limitPriceCents: dollars(70) }).expect(201);
+    await order(horse, ben, { side: "sell", units: 10, limitPriceCents: dollars(70) }).expect(201);
+
+    // The licences' last day was yesterday: the limit is back to 20. Each bid alone still fits it.
+    await db.query(`UPDATE owner_licences SET expires_on = $2 WHERE user_id = $1`, [buyer.id, daysFromToday(-1)]);
+    await admin.post(`/api/market/pauses/${pause.body.id}/lift`).send({}).expect(200);
+
+    expect(await holding(horse, buyer.id)).toBe(15);
+    const [first, second] = await ordersOf(horse, buyer.id);
+    expect(first).toMatchObject({ status: "filled", units_filled: 15 });
+    expect(second).toMatchObject({ status: "cancelled", units_filled: 0 });
+    expect(second!.cancel_reason).toMatch(/up to 20 shares.*your orders ahead of it/);
+    // The other fifteen shares on offer wait for another buyer.
+    expect((await market(horse)).asks).toEqual([{ priceCents: dollars(70), units: 15, orders: 2 }]);
+  });
+});
+
 describe("a market order and one far-off price", () => {
   it("is refused when the best price is a long way from the value on the books or the last price", async () => {
     const [ann, ben, cal] = members as [Member, Member, Member];

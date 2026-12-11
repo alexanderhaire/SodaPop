@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isClaimingRace, valueHistory, valueOn, type ValueInputs } from "../src/value.ts";
+import { isClaimingRace, valueHistory, valueOn, valueToday, type ValueInputs, type ValueLedgerEntry } from "../src/value.ts";
 
 const base: ValueInputs = {
   unitsTotal: 1_000,
@@ -112,6 +112,58 @@ describe("the value of a share on the books", () => {
     expect(valueOn(points, "2026-03-31")?.perShareCents).toBe(4_600);
     expect(valueOn(points, "2026-04-01")?.perShareCents).toBe(4_500);
     expect(valueOn(points, "2026-06-30")?.perShareCents).toBe(4_500);
+  });
+
+  it("gives the same value today from the books' totals as from every entry", () => {
+    // A small generator with a fixed seed, so a failure can be run again.
+    let state = 20261211;
+    const random = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+    // Days around the closing on 1 March, some before it and some after the last day shown.
+    const day = () => `2026-${pick(["02", "03", "03", "04", "05", "06", "07"])}-${String(1 + Math.floor(random() * 28)).padStart(2, "0")}`;
+    const reasons = ["sold", "claimed", "retired", "died"] as const;
+    for (let round = 0; round < 3_000; round += 1) {
+      const entries: ValueLedgerEntry[] = Array.from({ length: Math.floor(random() * 12) }, () => {
+        const sale = random() < 0.25;
+        return {
+          entryDate: day(),
+          // Sale money is sometimes taken back out again, as a correction would.
+          amountCents: sale ? (random() < 0.3 ? -1 : 1) * pick([900_000, 2_500_000]) : Math.floor(random() * 400_000) - 250_000 || 1,
+          category: sale ? "sale_proceeds" : pick(["training", "veterinary", "purse", "distribution", "capital_call"] as const),
+        };
+      });
+      const books: ValueInputs = {
+        unitsTotal: pick([1, 3, 1_000, 2_048]),
+        closedOn: "2026-03-01",
+        valuationCents: pick([0, 4_000_000, 1_234_567]),
+        entries,
+        claimingRaces: Array.from({ length: Math.floor(random() * 3) }, () => ({
+          raceDate: day(),
+          claimingPriceCents: pick([0, 1_600_000, 2_500_000]),
+        })),
+        windUp: random() < 0.4 ? { effectiveOn: day(), reason: pick(reasons) } : null,
+        through: pick(["2026-02-20", "2026-03-01", "2026-04-15", "2026-06-30", "2026-12-31"]),
+      };
+      const lastDay = books.through < books.closedOn ? books.closedOn : books.through;
+      const counted = entries.filter((entry) => entry.entryDate <= lastDay);
+      const today = valueToday({
+        ...books,
+        otherCents: counted.reduce((sum, entry) => (entry.category === "sale_proceeds" ? sum : sum + entry.amountCents), 0),
+        sales: counted.filter((entry) => entry.category === "sale_proceeds"),
+      });
+      const last = valueHistory(books).points.at(-1)!;
+      expect({ horseCents: today.horseCents, cashCents: today.cashCents, perShareCents: today.perShareCents }, JSON.stringify(books)).toEqual({
+        horseCents: last.horseCents,
+        cashCents: last.cashCents,
+        perShareCents: last.perShareCents,
+      });
+    }
   });
 
   it("knows which races put a price on the horse", () => {
