@@ -588,7 +588,10 @@ Tested on 9, 10 and 11 December 2026, in the sandbox this version was built in:
   the other, placed an order that waited, recorded as an assistant's,
   cancelled it, and turned a revoked key away. On the built web app's own
   server `/trade` and `/markets` opened the web app and `/trade/v1` answered
-  as the API. Every order the scripts placed was cancelled.
+  as the API. A key that had made 1,200 calls was refused the next one with a
+  429 that gave the seconds to wait, while a second key of the same member
+  and the market data addresses went on answering. Every order the scripts
+  placed was cancelled.
 - The site as an exchange first, on a local copy with the sample data, on 11
   December, in Chromium. As a member at 1,440 pixels wide: the front page
   (its leading market, its chart and its table of markets), the trading
