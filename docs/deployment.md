@@ -76,6 +76,7 @@ in production:
 | `SERVICING_FEE_MONTHLY_CENTS` | `7500` unless you change the price | SodaPop's flat monthly fee per horse, shown in every listing's costs. |
 | `TIME_ZONE` | `America/New_York` unless most of your racing is elsewhere | The one calendar SodaPop keeps: which day "today" is for the books, payouts, race dates and owners' votes, for every stable and member. Set it before launch; changing it later moves the line between one day and the next. |
 | `PUBLIC_URL` | The site's address, such as `https://sodapop.example`, with no path | Programs that sign in to a member's account through OAuth, Claude's apps among them, are told this address as the one that signs them in, and the links in assistants' answers start with it. Unset, it is read from each request, which works behind one proxy at one address. Set it once the site answers at more than one address, such as Railway's and your own domain. |
+| `CLIENT_IP_HEADER` | Leave it unset on Railway | The header the proxy in front puts each visitor's address in, which every rate limit counts by. On Railway it is `X-Real-IP` without being set. Behind Cloudflare, `CF-Connecting-IP`. Unset elsewhere, the address comes from the connection and `X-Forwarded-For`, as `TRUST_PROXY_HOPS` allows; `off` turns the header off on Railway too. Name only a header the proxy always sets. |
 | `PRACTICE_MARKET` | Leave it unset | Members can buy and sell shares with each other in a practice market only while the database holds sample data. On a site without sample data it never runs, whatever this says. `false` turns it off on a demonstration site too. |
 | `SAMPLE_TRADERS` | Leave it unset | While someone has a market open, sample members keep trading in the practice market, a share at a time, so its prices move. These trades slow down and then pause as the newest six-hour bar of shares traded nears a typical recent one: the 75th percentile of the 45 bars before it, times a factor from 0.8 to 1.4 chosen once for each span. A span they first see part way through may still take 60 shares at the usual pace and 30 more slowly. A visitor's order priced better than the fair price the sample members' orders gather around, an offer below it or a bid above it, is taken soon, 1 to 10 shares at a time, however tall the bar is, if its price is no more than 10% beyond the band they trade in (from the book value less 4% and $4 to the book value plus 10% and $4); one further off, such as an offer at $1 or a bid at $500, waits untaken, and the other side of the book stays empty until it is cancelled. They make no more than 1,500 trades a day, and their own orders cancelled without trading are cleared away, with their lines in the audit log, once 3 days old (checked hourly). It is on wherever sample data loads; `off` stops them. |
 
@@ -151,9 +152,19 @@ The public ones are on by default, read-only and need no settings:
 `/data/v1/...` for programs and `/mcp` for AI assistants (the README lists the
 addresses). They serve the public list only, and each has its own rate limit
 per address. In production the app trusts one proxy in front of it
-(`TRUST_PROXY_HOPS=1`, right for Railway). If there are more, such as
-Cloudflare in front of Railway, raise it, so the limits count real visitors'
-addresses and the links in answers use the public address.
+(`TRUST_PROXY_HOPS=1`) for the scheme and address a visitor used, so the
+links in answers use the public address.
+
+Every rate limit on the site counts visitors by their own address. Railway's
+edge sends it in the `X-Real-IP` header and sends no `X-Forwarded-For`, so on
+Railway the app reads that header by itself (`CLIENT_IP_HEADER`); without it,
+everyone who came through the same machine at Railway's edge would share one
+count, and a few people watching a trading screen would use it up for all of
+them. Behind another proxy, such as Cloudflare in front of Railway, set
+`CLIENT_IP_HEADER` to the header that proxy fills in (`CF-Connecting-IP` for
+Cloudflare), and keep visitors from reaching the site around it. Name only a
+header the proxy always sets: one a visitor's own value could get through
+would let them choose the address that is counted.
 
 A member's own MCP server, at `/mcp/member`, needs no settings either. It
 answers to a key the member made on their account page, or to a token from the

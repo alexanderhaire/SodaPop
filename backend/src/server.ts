@@ -70,6 +70,11 @@ const server = app.listen(config.port, config.host, (error?: Error) => {
     `[server] SodaPop listening on http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port} ` +
       `(${config.env}, ${db.kind}${hasWebApp ? "" : ", API only – run the web app with npm run dev"})`,
   );
+  if (config.clientIpHeader) {
+    console.log(
+      `[server] visitors' addresses, which the rate limits count, come from the ${config.clientIpHeader} header (CLIENT_IP_HEADER)`,
+    );
+  }
 
   // Sample trades for the practice market, once, on a site showing sample data.
   // Once listening, so a large first run never holds up the health check, and a server that cannot listen makes none.

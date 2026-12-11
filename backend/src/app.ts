@@ -10,6 +10,7 @@ import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import multer from "multer";
 import { authRoutes, loadUser } from "./auth.ts";
+import { clientAddressFrom } from "./clientAddress.ts";
 import type { AppContext } from "./context.ts";
 import { dataApiRoutes } from "./dataApi.ts";
 import { mcpRoutes } from "./mcp.ts";
@@ -79,6 +80,8 @@ export function createApp(ctx: AppContext): Express {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.trustProxy);
+  // Before every route and rate limit: the visitor's address, where the proxy in front names it in a header.
+  if (config.clientIpHeader) app.use(clientAddressFrom(config.clientIpHeader));
 
   app.use(
     helmet({

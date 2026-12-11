@@ -20,6 +20,13 @@ export interface Config {
   secureCookies: boolean;
   sessionTtlDays: number;
   trustProxy: boolean | number;
+  /**
+   * The request header a proxy in front puts the visitor's own address in, lower case (CLIENT_IP_HEADER), or
+   * null to take it from the connection and X-Forwarded-For as `trustProxy` allows. The rate limits count
+   * visitors by this address. Railway's edge sends X-Real-IP and no X-Forwarded-For, so on Railway in
+   * production it is x-real-ip unless set otherwise.
+   */
+  clientIpHeader: string | null;
   /** Extra browser origins allowed to call the API. Normally empty: the web app is same-origin. */
   allowedOrigins: string[];
   /** Created (or promoted) as the platform administrator at startup. */
@@ -80,6 +87,23 @@ function flag(value: string | undefined, fallback: boolean): boolean {
   return ["1", "true", "yes", "on"].includes(value.toLowerCase());
 }
 
+/**
+ * Where a visitor's address comes from (CLIENT_IP_HEADER): a header name, or "off" for the connection and
+ * X-Forwarded-For. Unset, it is x-real-ip in production on Railway, which sets RAILWAY_ENVIRONMENT_ID in every
+ * deployment and whose edge puts the address it was reached from in X-Real-IP. Name only a header the proxy in
+ * front always sets: one a visitor's own value could pass through would let them choose the address counted.
+ */
+function clientIpHeader(source: NodeJS.ProcessEnv, env: RuntimeEnv): string | null {
+  const named = source.CLIENT_IP_HEADER?.trim().toLowerCase();
+  if (named === "off" || named === "false" || named === "none") return null;
+  if (named) {
+    if (!/^[a-z0-9-]+$/.test(named))
+      throw new Error(`CLIENT_IP_HEADER must be a header name, such as X-Real-IP, or off, got "${source.CLIENT_IP_HEADER}"`);
+    return named;
+  }
+  return env === "production" && source.RAILWAY_ENVIRONMENT_ID ? "x-real-ip" : null;
+}
+
 function integer(value: string | undefined, fallback: number, label: string, min: number, max: number): number {
   if (value === undefined || value === "") return fallback;
   const parsed = Number(value);
@@ -107,6 +131,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     secureCookies: flag(source.SECURE_COOKIES, env === "production"),
     sessionTtlDays: integer(source.SESSION_TTL_DAYS, 30, "SESSION_TTL_DAYS", 1, 365),
     trustProxy: env === "production" ? integer(source.TRUST_PROXY_HOPS, 1, "TRUST_PROXY_HOPS", 0, 10) : false,
+    clientIpHeader: clientIpHeader(source, env),
     allowedOrigins: (source.ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((origin) => origin.trim())
