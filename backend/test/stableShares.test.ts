@@ -300,17 +300,16 @@ describe("the stable's account", () => {
     await stable.agent.post(`/api/manage/stable-entries/${mirrored.id}/reverse`).send({}).expect(409);
   });
 
-  it("charges the stable's own fee one month at a time, and only once a month", async () => {
+  it("has no fee to charge until a month has ended, and takes the stable's own costs", async () => {
+    // The shares were issued today. The fee for this month can be charged once the month is over, for the days
+    // from today to its end, so for now there is nothing to charge.
     const view = await office();
     const month = today().slice(0, 7);
-    expect(view.current!.feeMonths).toEqual([expect.objectContaining({ month, charged: false, amountCents: dollars(20.2) })]);
-    const charged = await stable.agent.post(`/api/manage/stable-shares/${fundId}/fees`).send({ month }).expect(201);
-    await stable.agent.post(`/api/manage/stable-shares/${fundId}/fees`).send({ month }).expect(409);
+    expect(view.current!.feeMonths).toEqual([]);
+    const running = await stable.agent.post(`/api/manage/stable-shares/${fundId}/fees`).send({ month }).expect(400);
+    expect(running.body.error.message).toMatch(/is not over yet\. A month's fee can be charged once the month has ended\.$/);
     await stable.agent.post(`/api/manage/stable-shares/${fundId}/fees`).send({ month: "2020-01" }).expect(400);
-    // Charged by mistake: reverse it, and the month can be charged again.
-    await stable.agent.post(`/api/manage/stable-entries/${charged.body.id}/reverse`).send({}).expect(200);
-    await stable.agent.post(`/api/manage/stable-entries/${charged.body.id}/reverse`).send({}).expect(409);
-    await stable.agent.post(`/api/manage/stable-shares/${fundId}/fees`).send({ month }).expect(201);
+    expect((await office()).current!.entries.filter((entry) => entry.category === "stable_fee")).toEqual([]);
 
     await stable.agent
       .post(`/api/manage/stable-shares/${fundId}/entries`)
@@ -324,7 +323,28 @@ describe("the stable's account", () => {
       .post(`/api/manage/stable-shares/${fundId}/entries`)
       .send({ entryDate: today(), category: "horse_payout", amountCents: dollars(100), memo: "Not by hand" })
       .expect(400);
-    expect((await office()).current!.balanceCents).toBe(dollars(12_520 - 20.2 - 100));
+    expect((await office()).current!.balanceCents).toBe(dollars(12_520 - 100));
+  });
+
+  it("refuses a payout or a call for money that comes to less than a cent a share", async () => {
+    // The stable has 1,000 shares, so under $10 cannot be shared out fairly: the odd cents all go to the largest owners.
+    const before = (await office()).current!;
+    const payout = await stable.agent
+      .post(`/api/manage/stable-shares/${fundId}/payouts`)
+      .send({ declaredOn: today(), totalCents: 999, memo: "A little each" })
+      .expect(400);
+    expect(payout.body.error.message).toBe("A payout has to come to at least one cent a share: $10 for the stable's 1,000 shares.");
+    expect(payout.body.error.fields.totalCents).toBe("Enter at least $10");
+    const call = await stable.agent
+      .post(`/api/manage/stable-shares/${fundId}/calls`)
+      .send({ calledOn: today(), dueOn: today(), totalCents: 999, purpose: "Small change" })
+      .expect(400);
+    expect(call.body.error.message).toBe("A call for money has to come to at least one cent a share: $10 for the stable's 1,000 shares.");
+    expect(call.body.error.fields.totalCents).toBe("Enter at least $10");
+    const after = (await office()).current!;
+    expect(after.balanceCents).toBe(before.balanceCents);
+    expect(after.payouts).toEqual([]);
+    expect(after.calls).toEqual([]);
   });
 
   it("pays owners in proportion to their shares, one payout at a time", async () => {
@@ -334,7 +354,7 @@ describe("the stable's account", () => {
       .expect(201);
     await stable.agent
       .post(`/api/manage/stable-shares/${fundId}/payouts`)
-      .send({ declaredOn: today(), totalCents: dollars(1), memo: "Another" })
+      .send({ declaredOn: today(), totalCents: dollars(10), memo: "Another" })
       .expect(409);
     await stable.agent
       .post(`/api/manage/stable-shares/${fundId}/payouts`)
@@ -350,7 +370,7 @@ describe("the stable's account", () => {
     await stable.agent.post(`/api/manage/stable-payouts/${payout.body.id}/cancel`).send({}).expect(409);
     view = await office();
     expect(view.current!.payouts[0]!.status).toBe("paid");
-    expect(view.current!.balanceCents).toBe(dollars(12_520 - 20.2 - 100 - 1_000));
+    expect(view.current!.balanceCents).toBe(dollars(12_520 - 100 - 1_000));
   });
 
   it("asks owners for more money, and the principals cannot let themselves off", async () => {
@@ -373,7 +393,7 @@ describe("the stable's account", () => {
       .expect(200);
     const view = await office();
     expect(view.current!.calls[0]!.status).toBe("settled");
-    expect(view.current!.balanceCents).toBe(dollars(12_520 - 20.2 - 100 - 1_000 + 30.5 + 449.5));
+    expect(view.current!.balanceCents).toBe(dollars(12_520 - 100 - 1_000 + 30.5 + 449.5));
   });
 });
 

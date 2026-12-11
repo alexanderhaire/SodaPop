@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dollars } from "../src/money.ts";
-import { ordinal, purseShareForFinish, purseTable, type PurseSchedule } from "../src/purse.ts";
+import { ordinal, pursePaidBps, purseRuleProblem, purseShareForFinish, purseTable, type PurseSchedule } from "../src/purse.ts";
 
 const standard: PurseSchedule = {
   id: "test-standard",
@@ -90,6 +90,38 @@ describe("purseTable", () => {
       const total = rows.reduce((sum, row) => sum + row.amountCents, 0);
       expect(total).toBeLessThanOrEqual(dollars(87_000));
     }
+  });
+});
+
+describe("purseRuleProblem", () => {
+  it("lets a split pay a little over the purse, as some tracks do, but not far over", () => {
+    // Churchill Downs: 1.5% to each horse from sixth down comes to 116.5% of the purse with twenty starters.
+    const churchill: PurseSchedule = { ...standard, placeBps: [5_600, 2_000, 1_000, 500, 300], alsoRan: { kind: "bps_each", bps: 150 } };
+    expect(pursePaidBps(churchill, 20)).toBe(11_650);
+    expect(purseRuleProblem(churchill)).toBeNull();
+    expect(purseRuleProblem(standard)).toBeNull();
+    // 20% to every also-ran pays 140% with seven starters and 240% with twelve.
+    const generous: PurseSchedule = { ...standard, placeBps: [6_000, 2_000, 1_000, 500, 500], alsoRan: { kind: "bps_each", bps: 2_000 } };
+    expect(pursePaidBps(generous, 12)).toBe(24_000);
+    expect(purseTable(dollars(100_000), generous, 12).reduce((sum, row) => sum + row.amountCents, 0)).toBe(dollars(240_000));
+    expect(purseRuleProblem(generous)).toBe("With 7 starters this pays out 140% of the purse. The most a purse split can pay is 125%");
+    // Every field up to twenty starters is checked, so a split that only goes over with a full gate is caught too.
+    const creeping: PurseSchedule = { ...generous, alsoRan: { kind: "bps_each", bps: 167 } };
+    expect(purseRuleProblem(creeping)).toBe("With 20 starters this pays out 125.05% of the purse. The most a purse split can pay is 125%");
+    expect(purseRuleProblem({ ...generous, alsoRan: { kind: "bps_each", bps: 166 } })).toBeNull();
+  });
+
+  it("makes sure the winner is always paid", () => {
+    expect(purseRuleProblem({ ...standard, placeBps: [0, 6_000, 4_000] })).toBe("The winner's share of the purse must be more than zero");
+    // 5% each off the top: with twenty-five starters the twenty also-rans take the whole purse.
+    const offTheTop: PurseSchedule = { ...standard, alsoRan: { kind: "bps_each_off_top", bps: 500 } };
+    expect(purseShareForFinish({ purseCents: dollars(100_000), schedule: offTheTop, finishPosition: 1, fieldSize: 25 })).toBe(0);
+    expect(purseRuleProblem(offTheTop)).toBe("With 25 starters the also-rans would take the whole purse and leave the winner nothing");
+    expect(purseRuleProblem({ ...standard, alsoRan: { kind: "bps_each_off_top", bps: 125 } })).toBeNull();
+  });
+
+  it("still refuses places that add up to more than the purse", () => {
+    expect(purseRuleProblem({ ...standard, placeBps: [7_000, 4_000] })).toBe("The places add up to more than 100% of the purse");
   });
 });
 

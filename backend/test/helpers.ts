@@ -202,3 +202,26 @@ export async function createVerifiedMember(test: TestApp, admin: Agent, email: s
   await admin.patch(`/api/admin/users/${member.id}`).send({ kycStatus: "verified" }).expect(200);
   return member;
 }
+
+/** The statements the server sends to the database while `action` runs. */
+export async function statementsDuring(test: TestApp, action: () => Promise<unknown>): Promise<string[]> {
+  const db = test.ctx.db;
+  const transaction = db.tx;
+  const seen: string[] = [];
+  db.tx = ((fn) =>
+    transaction.call(db, (tx) =>
+      fn({
+        query: (sql, params) => {
+          seen.push(sql.trim());
+          return tx.query(sql, params);
+        },
+        exec: (sql) => tx.exec(sql),
+      }),
+    )) as typeof db.tx;
+  try {
+    await action();
+  } finally {
+    db.tx = transaction;
+  }
+  return seen;
+}

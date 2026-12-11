@@ -26,6 +26,7 @@ import {
 import { LEDGER_CATEGORY_KEYS, MANUAL_LEDGER_CATEGORIES, type LedgerCategory } from "./ledger.ts";
 import { MAX_CENTS } from "./money.ts";
 import { OFFERING_LIMITS } from "./offering.ts";
+import { purseRuleProblem } from "./purse.ts";
 import { claimRule, RACE_VOTE_LIMITS } from "./raceVotes.ts";
 import { purseTakeBps } from "./settlement.ts";
 import {
@@ -165,9 +166,10 @@ export const purseScheduleSchema = z
     alsoRan: alsoRanSchema,
     note: text(500).optional(),
   })
-  .refine((schedule) => schedule.placeBps.reduce((sum, value) => sum + value, 0) <= 10_000, {
-    message: "The places add up to more than 100% of the purse",
-    path: ["placeBps"],
+  .superRefine((schedule, ctx) => {
+    // Shown beside the purse split, which is the one field the listing form has for it.
+    const problem = purseRuleProblem(schedule);
+    if (problem) ctx.addIssue({ code: "custom", path: ["placeBps"], message: problem });
   });
 
 export const raceTermsSchema = z.object({

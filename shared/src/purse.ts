@@ -6,7 +6,7 @@
  * statement is always the source of truth and can override the estimate.
  */
 
-import { bpsOf, type Bps, type Cents, BPS_DENOMINATOR, assertCents } from "./money.ts";
+import { bpsOf, formatBps, type Bps, type Cents, BPS_DENOMINATOR, assertCents } from "./money.ts";
 
 export type AlsoRanRule =
   /** Nothing is paid beyond the listed places. */
@@ -49,6 +49,76 @@ export function validatePurseSchedule(schedule: PurseSchedule): void {
   if (schedule.alsoRan.kind === "flat_each" && (schedule.alsoRan.cents < 0 || !Number.isSafeInteger(schedule.alsoRan.cents))) {
     throw new RangeError("also-ran payment must be a non-negative whole number of cents");
   }
+}
+
+/** What a purse split a stable sets is held to. */
+export const PURSE_RULE_LIMITS = {
+  /**
+   * The most a split may pay out in all, as a share of the purse: 125%. Some tracks add money for the also-rans on
+   * top of the purse (Churchill's 1.5% each comes to 116.5% with twenty starters), so the ceiling is above 100%.
+   */
+  maxPaidBps: 12_500,
+  /** The ceiling is checked for every field from two starters to a full gate of twenty. */
+  minStarters: 2,
+  maxStarters: 20,
+  /** The largest field a race result can have. The winner must be paid in every field up to this. */
+  largestField: 30,
+} as const;
+
+type PurseRule = Pick<PurseSchedule, "placeBps" | "alsoRan">;
+
+/**
+ * The share of the purse a split pays out in all with that many starters, in basis points. A flat payment to each
+ * also-ran is money on top of the purse, not a share of it, and is not counted.
+ */
+export function pursePaidBps(schedule: PurseRule, fieldSize: number): number {
+  const listed = schedule.placeBps.slice(0, fieldSize).reduce((sum, bps) => sum + bps, 0);
+  const alsoRans = Math.max(fieldSize - schedule.placeBps.length, 0);
+  switch (schedule.alsoRan.kind) {
+    case "bps_each":
+      return listed + alsoRans * schedule.alsoRan.bps;
+    case "bps_each_off_top": {
+      const offTheTop = alsoRans * schedule.alsoRan.bps;
+      return offTheTop + Math.ceil((Math.max(BPS_DENOMINATOR - offTheTop, 0) * listed) / BPS_DENOMINATOR);
+    }
+    case "split_remainder":
+      return alsoRans > 0 ? Math.max(listed, BPS_DENOMINATOR) : listed;
+    case "none":
+    case "flat_each":
+      return listed;
+  }
+}
+
+/** Whether the winner is paid anything with that many starters. */
+function winnerIsPaid(schedule: PurseRule, fieldSize: number): boolean {
+  if ((schedule.placeBps[0] ?? 0) <= 0) return false;
+  if (schedule.alsoRan.kind !== "bps_each_off_top") return true;
+  const alsoRans = Math.max(fieldSize - schedule.placeBps.length, 0);
+  return alsoRans * schedule.alsoRan.bps < BPS_DENOMINATOR;
+}
+
+/**
+ * What is wrong with a purse split a stable sets, in words for the person setting it; null when nothing is.
+ *
+ * This is checked when a split is set, on a listing. `validatePurseSchedule` below stays as it was, so a result can
+ * still be recorded for a horse whose split was saved before this check existed.
+ */
+export function purseRuleProblem(schedule: PurseRule): string | null {
+  if (schedule.placeBps.reduce((sum, bps) => sum + bps, 0) > BPS_DENOMINATOR) {
+    return "The places add up to more than 100% of the purse";
+  }
+  if ((schedule.placeBps[0] ?? 0) <= 0) return "The winner's share of the purse must be more than zero";
+  const { minStarters, maxStarters, largestField, maxPaidBps } = PURSE_RULE_LIMITS;
+  for (let starters = minStarters; starters <= largestField; starters += 1) {
+    if (!winnerIsPaid(schedule, starters)) {
+      return `With ${starters} starters the also-rans would take the whole purse and leave the winner nothing`;
+    }
+    const paid = pursePaidBps(schedule, starters);
+    if (starters <= maxStarters && paid > maxPaidBps) {
+      return `With ${starters} starters this pays out ${formatBps(paid)} of the purse. The most a purse split can pay is ${formatBps(maxPaidBps)}`;
+    }
+  }
+  return null;
 }
 
 function amountForPosition(

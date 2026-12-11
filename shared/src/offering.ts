@@ -14,7 +14,7 @@
  * has paid the same amount into the horse's operating account.
  */
 
-import { bpsOf, ceilDiv, type Bps, type Cents, BPS_DENOMINATOR } from "./money.ts";
+import { bpsOf, ceilDiv, formatUsd, type Bps, type Cents, BPS_DENOMINATOR, MAX_CENTS } from "./money.ts";
 
 export type DealStructure = "prepaid" | "pay_as_you_go";
 
@@ -91,6 +91,18 @@ export function validateOfferingTerms(terms: OfferingTerms): void {
   ) {
     throw new RangeError("placement fee must be between 0% and 15%");
   }
+  // Every amount worked out from these terms has to fit in the books (MAX_CENTS). The largest is the price of all
+  // the shares together: it covers the valuation, the reserve and the setup costs, and no closing raises more or
+  // asks more of the stable. So terms that pass here can be priced and closed on without an amount out of range.
+  const most = formatUsd(MAX_CENTS);
+  if (terms.valuationCents > MAX_CENTS) throw new RangeError(`the valuation cannot be more than ${most}`);
+  if (terms.monthlyCostCents > MAX_CENTS) throw new RangeError(`the monthly cost cannot be more than ${most}`);
+  if (terms.setupCostsCents > MAX_CENTS) throw new RangeError(`the setup costs cannot be more than ${most}`);
+  if (terms.unitsTotal * priceOfOneShare(terms) > MAX_CENTS) {
+    throw new RangeError(
+      `with this valuation, reserve and setup costs, all the shares together would cost more than ${most}, which is the most SodaPop keeps books for`,
+    );
+  }
 }
 
 export interface ClosingStatement {
@@ -149,6 +161,11 @@ function reserveTarget(terms: OfferingTerms): Cents {
  */
 export function unitPrice(terms: OfferingTerms): Cents {
   validateOfferingTerms(terms);
+  return priceOfOneShare(terms);
+}
+
+/** The share price itself. The terms are checked by the callers: `validateOfferingTerms` uses it for its last check. */
+function priceOfOneShare(terms: OfferingTerms): Cents {
   const capitalization = terms.valuationCents + reserveTarget(terms) + terms.setupCostsCents;
   const numerator = BigInt(capitalization) * BigInt(BPS_DENOMINATOR);
   const denominator = BigInt(terms.unitsTotal) * BigInt(BPS_DENOMINATOR - terms.placementFeeBps);

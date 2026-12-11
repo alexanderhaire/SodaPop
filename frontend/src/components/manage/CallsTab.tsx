@@ -126,9 +126,9 @@ function NewCall({ data, onClose, onDone }: { data: ManageOfferingDto; onClose: 
 
       <p className="mt-4 text-sm leading-relaxed text-ink-soft">
         When you make the call, every owner sees what they owe and by when. Nothing goes on the ledger yet. SodaPop does not collect the money:
-        owners pay the stable, and each payment goes on the ledger the day you record it. The stable owes its own part too. You can cancel the
-        call until the first payment is recorded. If the horse's shares are trading, the offers waiting in its market are cancelled: an
-        owner cannot sell until their part is paid.
+        owners pay the stable, and each payment goes on the ledger the day you record it. The stable owes its own part too, and cannot waive
+        it. You can cancel the call until the first payment is recorded. If the horse's shares are trading, the offers waiting in its market
+        are cancelled: an owner cannot sell until their part is paid.
       </p>
       <ErrorNotice error={save.error} className="mt-4" />
       <DialogActions>
@@ -195,13 +195,11 @@ function RecordCallPayment({
 function WaiveLine({
   call,
   line,
-  isStable,
   onClose,
   onDone,
 }: {
   call: CapitalCallDto;
   line: CapitalCallLineDto;
-  isStable: boolean;
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
@@ -222,7 +220,6 @@ function WaiveLine({
         Waiving means {line.fullName} will not be asked for this <span className="figure text-ink">{usd2(line.amountCents)}</span>. Nothing goes
         on the ledger for it, so the call brings in that much less and the account is short by the same amount.
       </p>
-      {isStable && <p className="font-medium text-ink">This is the stable's own part. If you waive it, the other owners carry the cost alone.</p>}
       <p>This cannot be undone. The other owners still owe their parts.</p>
     </ConfirmDialog>
   );
@@ -272,6 +269,7 @@ function CallCard({
 }) {
   const open = call.status === "open";
   const overdue = open && call.dueOn < bookToday();
+  const stableIds = new Set(holders.filter((holder) => holder.isStable).map((holder) => holder.userId));
   const paid = sumOf(call.lines, "paid");
   const waived = sumOf(call.lines, "waived");
   const due = sumOf(call.lines, "due");
@@ -339,9 +337,12 @@ function CallCard({
                     <Button size="sm" onClick={() => onPay(line)} aria-label={`Record the payment from ${line.fullName}`}>
                       Record payment
                     </Button>
-                    <Button size="sm" variant="danger" onClick={() => onWaive(line)} aria-label={`Waive the amount owed by ${line.fullName}`}>
-                      Waive
-                    </Button>
+                    {/* The server does not let the stable waive its own part: the other owners would carry it alone. */}
+                    {!stableIds.has(line.userId) && (
+                      <Button size="sm" variant="danger" onClick={() => onWaive(line)} aria-label={`Waive the amount owed by ${line.fullName}`}>
+                        Waive
+                      </Button>
+                    )}
                   </>
                 ) : null
               }
@@ -438,13 +439,7 @@ export function CallsTab({ data, notify }: TabProps) {
         {paying && <RecordCallPayment call={paying.call} line={paying.line} onClose={() => setPaying(null)} onDone={done} />}
       </Dialog>
       {waiving && (
-        <WaiveLine
-          call={waiving.call}
-          line={waiving.line}
-          isStable={holders.some((holder) => holder.isStable && holder.userId === waiving.line.userId)}
-          onClose={() => setWaiving(null)}
-          onDone={done}
-        />
+        <WaiveLine call={waiving.call} line={waiving.line} onClose={() => setWaiving(null)} onDone={done} />
       )}
       {cancelling && <CancelCall call={cancelling} onClose={() => setCancelling(null)} onDone={done} />}
     </div>

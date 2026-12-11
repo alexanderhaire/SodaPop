@@ -10,6 +10,7 @@ import {
   formatFeeMonth,
   horseSharesThroughStable,
   LEDGER_CATEGORIES,
+  moneyThroughStable,
   priceStableFund,
   REVERSIBLE_STABLE_ACCOUNT_CATEGORIES,
   type ManageStableFundDto,
@@ -63,6 +64,14 @@ const FUND_SELECT = /* sql */ `
   SELECT f.*, s.owner_user_id, s.name AS stable_name, s.slug AS stable_slug, to_jsonb(s.*) AS stable
     FROM stable_funds f
     JOIN stables s ON s.id = f.stable_id`;
+
+/** A part of an amount by shares, rounded down to the cent, in whole numbers. A part of a debt rounds to the larger debt. */
+function partRoundedDown(amountCents: number, units: number, unitsTotal: number): number {
+  const product = BigInt(amountCents) * BigInt(units);
+  const total = BigInt(unitsTotal);
+  const quotient = product / total;
+  return Number(product < 0n && product % total !== 0n ? quotient - 1n : quotient);
+}
 
 /** The stable's current offering of its own shares: the one not withdrawn, if any. */
 export async function currentFundOf(db: Queryable, stableId: string): Promise<Row | null> {
@@ -516,8 +525,9 @@ export async function buildStableShareStatement(db: Queryable, fundId: string, u
       fraction: part,
       pursesSinceCents: money.pursesCents,
       billsSinceCents: money.billsCents,
-      myPursesCents: Math.round(money.pursesCents * part),
-      myBillsCents: Math.round(money.billsCents * part),
+      // Whole-number arithmetic: the same fractions multiplied together can land a cent off.
+      myPursesCents: moneyThroughStable(money.pursesCents, units, unitsTotal, horse.stableUnits, horse.unitsTotal),
+      myBillsCents: moneyThroughStable(money.billsCents, units, unitsTotal, horse.stableUnits, horse.unitsTotal),
     };
   });
   return {
@@ -525,7 +535,8 @@ export async function buildStableShareStatement(db: Queryable, fundId: string, u
     units,
     fraction,
     balanceCents,
-    myBalanceCents: Math.floor((balanceCents * units) / unitsTotal),
+    // In whole numbers, rounded down: the product can pass what a floating-point number holds exactly.
+    myBalanceCents: partRoundedDown(balanceCents, units, unitsTotal),
     entries,
     horses,
     payouts: payoutLines.map((row) => ({

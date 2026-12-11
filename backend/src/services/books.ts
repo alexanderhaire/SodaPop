@@ -28,8 +28,10 @@ import { calendarDate, today } from "../lib/dates.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
 import { newId } from "../lib/security.ts";
 import {
+  assertCentAShare,
   balanceOf,
   holdersOf,
+  insertOwnerLines,
   isManager,
   lockManagedOffering,
   lockOffering,
@@ -349,6 +351,8 @@ export async function declareDistribution(
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["active"], BOOKS_CLOSED);
     assertBookDate(offering, input.declaredOn, "The distribution date");
+    // A final payout is whatever is left, however little: it must equal the whole balance, so it cannot be split up.
+    if (input.kind !== "final") assertCentAShare(Number(offering.units_total), input.totalCents, "payout", "this horse's");
     // One payout waiting at a time, like calls for money: a request sent twice
     // (a double click, a retry) cannot pay owners twice.
     const waiting = await one(tx, `SELECT 1 FROM distributions WHERE offering_id = $1 AND status = 'declared' LIMIT 1`, [offeringId]);
@@ -381,15 +385,7 @@ export async function declareDistribution(
        VALUES ($1, $2, $3, $4, $5, $6, 'declared', $7)`,
       [id, offeringId, input.declaredOn, input.kind, input.totalCents, input.memo, user.id],
     );
-    for (const [index, holder] of holders.entries()) {
-      const amount = amounts[index] ?? 0;
-      if (amount <= 0) continue;
-      await tx.query(
-        `INSERT INTO distribution_lines (id, distribution_id, user_id, units, amount_cents, status)
-         VALUES ($1, $2, $3, $4, $5, 'pending')`,
-        [newId(), id, holder.userId, holder.units, amount],
-      );
-    }
+    await insertOwnerLines(tx, "distribution_lines", id, holders, amounts);
     await postEntry(tx, {
       offeringId,
       entryDate: input.declaredOn,
@@ -526,6 +522,7 @@ export async function createCapitalCall(
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["active"], BOOKS_CLOSED);
     assertBookDate(offering, input.calledOn, "The call date");
+    assertCentAShare(Number(offering.units_total), input.totalCents, "call for money", "this horse's");
     const open = await one(tx, `SELECT COUNT(*) AS n FROM capital_calls WHERE offering_id = $1 AND status = 'open'`, [
       offeringId,
     ]);
@@ -545,15 +542,7 @@ export async function createCapitalCall(
        VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)`,
       [id, offeringId, input.calledOn, input.dueOn, input.totalCents, input.purpose, user.id],
     );
-    for (const [index, holder] of holders.entries()) {
-      const amount = amounts[index] ?? 0;
-      if (amount <= 0) continue;
-      await tx.query(
-        `INSERT INTO capital_call_lines (id, capital_call_id, user_id, units, amount_cents, status)
-         VALUES ($1, $2, $3, $4, $5, 'due')`,
-        [newId(), id, holder.userId, holder.units, amount],
-      );
-    }
+    await insertOwnerLines(tx, "capital_call_lines", id, holders, amounts);
     const offersCancelled = await cancelOpenOrders(
       tx,
       offeringId,
@@ -618,6 +607,8 @@ export async function settleCallLine(
         createdBy: user.id,
       });
     } else {
+      // The stable runs the horse's books: letting itself off would leave the other owners to carry its part.
+      if (line.user_id === offering.owner_user_id) throw conflict("The stable's principals cannot waive their own part of a call.");
       await tx.query(`UPDATE capital_call_lines SET status = 'waived' WHERE id = $1`, [lineId]);
     }
     await tx.query(

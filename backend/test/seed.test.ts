@@ -224,7 +224,8 @@ describe("sample data", () => {
     const sodaPop: OfferingDetailDto = (await member.get("/api/offerings/soda-pop").expect(200)).body;
     expect(sodaPop.raceVotes.find((vote) => vote.status === "open")).toMatchObject({ sharesEligible: 275 });
 
-    // The stable has this month's fee still to charge. Another stable's offering waits for SodaPop.
+    // The stable's fee is on the books for every month that has ended; this month's is not offered until it is over.
+    // Another stable's offering waits for SodaPop.
     const stable = await signIn(test.app, DEMO_ACCOUNTS.stable, DEMO_PASSWORD);
     const cherryFizz = ((await stable.get("/api/my/stables").expect(200)).body as StableDto[]).find(
       (candidate) => candidate.slug === "cherry-fizz-racing",
@@ -232,7 +233,10 @@ describe("sample data", () => {
     const office: ManageStableSharesDto = (await stable.get(`/api/manage/stables/${cherryFizz.id}/shares`).expect(200)).body;
     expect(office.current!.balanceCents).toBe(statement.balanceCents);
     expect(office.current!.owners.map((owner) => owner.units)).toEqual([895, 40, 35, 30]);
-    expect(office.current!.feeMonths.filter((month) => !month.charged)).toHaveLength(1);
+    const feeMonths = office.current!.feeMonths;
+    expect(feeMonths.length).toBeGreaterThanOrEqual(3);
+    // $12,600 paid in at 2% a year is $252: $21 for each whole month, and the shares were issued on the first of one.
+    for (const month of feeMonths) expect(month).toMatchObject({ charged: true, amountCents: 2_100, days: null });
     const admin = await signIn(test.app, ADMIN.email, ADMIN.password);
     const overview = await admin.get("/api/admin/overview").expect(200);
     expect(overview.body.stableFundsToReview.map((item: { stable: StableDto }) => item.stable.name)).toEqual(["Root Beer Stables"]);

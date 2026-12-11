@@ -62,6 +62,18 @@ export function bpsOf(amount: Cents, bps: Bps): Cents {
   return quotient;
 }
 
+/**
+ * `numerator ÷ denominator` to the nearest whole number, a half rounding away from zero. Whole-number arithmetic
+ * throughout, so it is exact whatever the size of the amounts. The denominator must be positive.
+ */
+export function divideRounded(numerator: bigint, denominator: bigint): bigint {
+  if (denominator <= 0n) throw new RangeError("denominator must be positive");
+  const quotient = numerator / denominator;
+  const remainder = numerator % denominator;
+  const away = (remainder < 0n ? -remainder : remainder) * 2n >= denominator;
+  return away ? quotient + (numerator < 0n ? -1n : 1n) : quotient;
+}
+
 /** Integer division rounding up (for non-negative operands). */
 export function ceilDiv(numerator: number, denominator: number): number {
   if (denominator <= 0) throw new RangeError("denominator must be positive");
@@ -141,7 +153,8 @@ export function formatUsd(amount: Cents, options: FormatUsdOptions = {}): string
   const wholeText = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const showCents = mode === "always" || (mode === "auto" && fraction !== 0);
   const body = showCents ? `${wholeText}.${fraction.toString().padStart(2, "0")}` : wholeText;
-  const sign = negative ? "−" : options.signed && amount > 0 ? "+" : "";
+  // An amount that rounds to nothing is shown as plain $0, never "−$0" or "+$0".
+  const sign = abs === 0 ? "" : negative ? "−" : options.signed ? "+" : "";
   return `${sign}$${body}`;
 }
 
@@ -153,9 +166,14 @@ export function formatBps(bps: Bps, maxDecimals = 2): string {
   return `${text}%`;
 }
 
-/** Parse user-typed dollars ("1,250.50", "$95") into cents. Returns null when not a valid amount. */
+/**
+ * Parse user-typed dollars ("1,250.50", "$95") into cents. Returns null when not a valid amount.
+ * A comma only ever separates thousands: "12,50" and "0,5" are not read as $1,250 and $5.
+ */
 export function parseDollarsToCents(input: string): Cents | null {
-  const cleaned = input.replace(/[$,\s]/g, "");
+  const typed = input.replace(/[$\s]/g, "");
+  if (typed.includes(",") && !/^-?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(typed)) return null;
+  const cleaned = typed.replace(/,/g, "");
   if (!/^-?\d*(\.\d{0,2})?$/.test(cleaned) || cleaned === "" || cleaned === "-" || cleaned === ".") {
     return null;
   }

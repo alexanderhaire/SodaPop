@@ -22,7 +22,7 @@ import { StablePayouts } from "../../components/stableOffice/Payouts.tsx";
 import { StableFundStatusBadge } from "../../components/stableShares.tsx";
 import { Badge, Button, ErrorNotice, LinkButton, Notice, PageLoading, Tabs } from "../../components/ui.tsx";
 import { api, ApiError } from "../../lib/api.ts";
-import { calendarDateOf, formatDate, plural, todayIso } from "../../lib/format.ts";
+import { calendarDateOf, formatDate, plural } from "../../lib/format.ts";
 import { useSession } from "../../lib/session.tsx";
 
 type Section = "reservations" | "close" | "account" | "payouts" | "calls" | "owners" | "terms";
@@ -46,11 +46,10 @@ function sectionsFor(status: StableFundStatus): Section[] {
 
 /** What is waiting in each section. */
 function sectionCounts(office: ManageStableFundDto): Partial<Record<Section, number>> {
-  const thisMonth = todayIso().slice(0, 7);
   return {
     reservations: office.reservations.filter((reservation) => reservation.status === "reserved").length,
-    // A month still running is not yet overdue for its fee.
-    account: office.feeMonths.filter((month) => !month.charged && month.month < thisMonth).length,
+    // Only months that have ended are listed, so every one not yet charged is waiting.
+    account: office.feeMonths.filter((month) => !month.charged).length,
     payouts: office.payouts
       .filter((payout) => payout.status === "declared")
       .flatMap((payout) => payout.lines)

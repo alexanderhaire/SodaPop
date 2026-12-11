@@ -55,7 +55,9 @@ to a whole dollar. The reserve is the estimated monthly cost times the number of
 and the rest goes into the reserve. The stable pays into the reserve for the shares it keeps, at the same rate per
 share. Unsold shares stay with the stable.
 
-**A race.** The purse is divided by finishing position using the track's own schedule. From the horse's share:
+**A race.** The purse is divided by finishing position using the track's own schedule. A schedule a stable writes
+itself is refused if it leaves the winner nothing or pays out more than 125% of the purse in any field of 2 to 20
+starters. From the horse's share:
 the jockey (typically 10% of a win, 5% of second and third, otherwise a flat mount fee of about $125), the trainer
 (typically 10% of purse money for first to third), a barn-staff bonus on wins (a custom, 1% to 3%), any deductions the
 state requires (New York: 2% to the horsemen's association and 1% to the jockey injury fund), per-start charges, and
@@ -65,7 +67,8 @@ statement differs, the stable enters the statement's figures instead.
 **The bills.** Trainer's day rate, vet, farrier, transport, insurance, supplies, bookkeeping, the stable's monthly fee
 if it charges one, and SodaPop's servicing fee.
 
-**Payouts and calls.** Divided by shares to the cent. A final payout must equal the whole balance.
+**Payouts and calls.** Divided by shares to the cent, and never less than a cent a share. A final payout must equal
+the whole balance. The stable owes its part of a call like any owner and cannot waive it.
 
 **The honest picture.** The average U.S. starter earned $32,959 in purses in 2025 before any deduction, against a
 commonly quoted $50,000 to $60,000 a year to keep a horse in training. The median runner earns far less than the
@@ -647,12 +650,13 @@ stable earns its fee by choosing and training horses better than average. Its re
 purses against costs), is what members should judge it on, and SodaPop already keeps those books.
 
 **Fees, once.** Members of a horse already pay the stable's fees on that horse: a monthly management fee, a share of
-purses or a share of the gain on a sale (section 4). A stable fund that owns part of the same horses must not pay
-them twice. As built, the stable's fee on the fund is a yearly percentage of the money members paid in, charged
-monthly, and shown in percent and in dollars before anyone buys. Every management fee a horse pays the stable after
-the fund's shares are issued, monthly or as a share of a purse, goes into the fund's account rather than to the
-stable's principals, so the fund's members do not pay a horse's fee on top of the fund's. The horse's bills (the
-trainer's day rate, the vet, the farrier) are costs, not fees, and are shared as they are now.
+purses or a share of the gain on a sale (section 4). A stable fund that owns part of the same horses must not pay them
+twice. As built, the stable's fee on the fund is a yearly percentage of the money members paid in, charged a month at
+a time once the month has ended, and shown in percent and in dollars before anyone buys. The month the shares were
+issued in is charged by the day, and no twelve months come to more than the yearly fee. Every management fee a horse
+pays the stable after the fund's shares are issued, monthly or as a share of a purse, goes into the fund's account
+rather than to the stable's principals, so the fund's members do not pay a horse's fee on top of the fund's. The
+horse's bills (the trainer's day rate, the vet, the farrier) are costs, not fees, and are shared as they are now.
 
 **Votes.** A fund's members leave the running of its horses to the stable; that is what its fee pays for. So the
 stable's part of a horse still does not vote on the next race, and its view is the trainer's pick. The owners who
@@ -689,7 +693,8 @@ business or an investment fund:
 - **Licence limits count through the stable.** Owning 25% of a stable that holds 40% of a horse is owning 10% of the
   horse, Florida's line; 12.5% of that stable reaches the 5% line of Kentucky and HISA (section 5). The limit check
   adds what a member owns through a stable to what they own directly, both when they reserve shares in the horse and
-  when they reserve shares in the stable. Built.
+  when they reserve shares in the stable. What they own directly is what they have reserved while the horse's shares
+  are on sale, and afterwards what they hold plus what their open bids in the practice market would add. Built.
 
 **What is built.** A stable can sell shares in itself. Its listing shows its horses and its part of each, its record
 across all of them, and its fee in percent and dollars. SodaPop reviews each listing as it does a horse's, records the

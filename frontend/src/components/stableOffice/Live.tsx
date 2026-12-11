@@ -592,8 +592,9 @@ export function CloseOffering({ office, notify }: FundSectionProps) {
                 <li>
                   The stable's account opens with <strong className="figure text-ink">{usd2(closing.paidInCents)}</strong>, what members
                   paid in.
+                  {/* The monthly figure is a plain twelfth, to give an idea of what a month costs. */}
                   {closing.feeBps > 0 &&
-                    ` The stable's fee of ${pct(closing.feeBps)} a year comes to ${usd2(closing.feeYearlyCents)} a year, ${usd2(closing.feeMonthlyCents)} a month, charged from that account a month at a time.`}
+                    ` The stable's fee of ${pct(closing.feeBps)} a year comes to ${usd2(closing.feeYearlyCents)} a year, ${usd2(closing.feeMonthlyCents)} a month, charged from that account a month at a time, once each month has ended.`}
                 </li>
               )}
               <li>Closing cannot be undone, and shares once issued cannot be refunded here.</li>

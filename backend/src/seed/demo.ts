@@ -389,59 +389,12 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
       { category: "professional_fees", day: 15, amount: 100, memo: "Bookkeeping", payee: "Stride Accounting (sample)" },
     ]);
   }
-  // --- Cherry Fizz sells shares in itself ------------------------------------------
-  // A fund of its horses: a share of the stable is a share of its part of each
-  // one. Sold by invitation, under Regulation D, to accredited members Dana
-  // already knew from Soda Pop. It closed a month after Soda Pop did, so from
-  // then on his management fees and the stable's part of his payouts go
-  // through the stable's own account.
-  const cherryFizzShares = await createStableFund(ctx, dana, cherryFizz.id, {
-    unitsTotal: 1_000,
-    unitsRetained: 600,
-    unitPriceCents: dollars(120),
-    feeBps: 200,
-    priceBasis:
-      "The stable's 725 shares of Soda Pop at his $40,000 valuation ($29,000), Thunder Bolt at her $30,000 purchase price, and $61,000 of the stable's own cash, horse van and tack: $120,000 in all, or $120 a share.",
-    useOfMoney:
-      "The stable's part of Thunder Bolt's bills as she comes to the races, and claiming one or two more horses this year. The money stays in the stable's account, which owners can read on SodaPop.",
-    minUnitsToClose: 100,
-    maxUnitsPerMember: 40,
-    closesOn: null,
-    riskNotes:
-      "The stable has two horses racing or in training. If one is injured or claimed, a large part of what a share is worth goes with it. The stable can buy and sell horses without asking its owners.",
-  });
-  await submitStableFund(ctx, dana, cherryFizzShares.id);
-  await reviewStableFund(ctx, admin, cherryFizzShares.id, {
-    decision: "approve",
-    notes:
-      "Private offering to accredited members the stable already knows. Counsel's structure: the stable manages and is the largest owner of each horse.",
-    securitiesPath: "reg_d_506b",
-  });
-  const fundInvite = await one(db, "SELECT invite_code FROM stable_funds WHERE id = $1", [cherryFizzShares.id]);
-  for (const [member, units] of [
-    [ana, 40],
-    [marcus, 35],
-    [sam, 30],
-  ] as const) {
-    await resolveStableFund(db, cherryFizz.slug, member, fundInvite!.invite_code);
-    const reservation = await reserveStableShares(ctx, member, cherryFizzShares.id, { units, acknowledgements: stableAcknowledgements });
-    await markStableReservationFunded(ctx, dana, reservation.id, { paymentMethod: "ach", paymentReference: "Sample payment" });
-  }
-  await closeStableFund(ctx, dana, cherryFizzShares.id, { asOf: new Date(`${dateAt(4, 1)}T14:00:00Z`) });
-  await db.query(
-    `UPDATE stable_funds SET created_at = $2, submitted_at = $2, reviewed_at = $3, went_live_at = $3, closes_on = $4 WHERE id = $1`,
-    [cherryFizzShares.id, new Date(`${dateAt(5, 6)}T15:00:00Z`), new Date(`${dateAt(5, 9)}T15:00:00Z`), dateAt(4, 1)],
-  );
-  await db.query(`UPDATE stable_fund_invites SET accepted_at = $2 WHERE fund_id = $1`, [
-    cherryFizzShares.id,
-    new Date(`${dateAt(5, 10)}T15:00:00Z`),
-  ]);
-  await db.query(`UPDATE stable_fund_reservations SET created_at = $2, funded_at = $3 WHERE fund_id = $1`, [
-    cherryFizzShares.id,
-    new Date(`${dateAt(5, 12)}T15:00:00Z`),
-    new Date(`${dateAt(5, 20)}T15:00:00Z`),
-  ]);
 
+  // The records below are made in the order things happened. What goes through a
+  // stable's account is decided by when a record is made, not by the date typed
+  // on it, so everything that happened before Cherry Fizz issued shares in itself
+  // is recorded before it does: Soda Pop's first race, and the whole of Cream
+  // Soda's partnership, which was over by then.
   await recordRace(
     ctx,
     dana,
@@ -456,232 +409,6 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
       jockeyName: "C. Marlow (sample)",
     }),
   );
-  await recordRace(
-    ctx,
-    dana,
-    sodaPop.id,
-    race({
-      raceDate: dateAt(4, 22),
-      track: "Ellis Park",
-      raceClass: "allowance",
-      purseCents: dollars(55_000),
-      fieldSize: 8,
-      finishPosition: 6,
-      jockeyName: "C. Marlow (sample)",
-      notes: "Broke slowly and was wide throughout.",
-    }),
-  );
-  await recordRace(
-    ctx,
-    dana,
-    sodaPop.id,
-    race({
-      raceDate: dateAt(3, 19),
-      track: "Churchill Downs",
-      raceClass: "allowance_optional_claiming",
-      purseCents: dollars(48_000),
-      fieldSize: 8,
-      finishPosition: 1,
-      jockeyName: "C. Marlow (sample)",
-      notes: "Sat second, took over at the eighth pole, won by a length and a quarter.",
-    }),
-  );
-  await recordRace(
-    ctx,
-    dana,
-    sodaPop.id,
-    race({
-      raceDate: dateAt(1, 14),
-      track: "Churchill Downs",
-      raceClass: "allowance",
-      purseCents: dollars(60_000),
-      fieldSize: 10,
-      finishPosition: 5,
-      jockeyName: "C. Marlow (sample)",
-    }),
-  );
-  const sodaPopDistribution = await declareDistribution(ctx, dana, sodaPop.id, {
-    declaredOn: dateAt(2, 5),
-    totalCents: dollars(6_000),
-    memo: "Part of the Churchill Downs win, after topping the reserve back up",
-    kind: "earnings",
-  });
-  await markDistributionPaid(ctx, dana, sodaPopDistribution.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
-
-  // The stable's own account: its fee each month, its own costs, and part of
-  // Soda Pop's payout passed on to everyone who owns the stable.
-  await addStableEntry(ctx, dana, cherryFizzShares.id, {
-    entryDate: dateAt(3, 28),
-    category: "stable_cost",
-    amountCents: dollars(450),
-    memo: "Accounts for the stable's owners, first quarter (Stride Accounting, sample)",
-  });
-  const stablePayout = await declareStablePayout(ctx, dana, cherryFizzShares.id, {
-    declaredOn: dateAt(2, 12),
-    totalCents: dollars(1_000),
-    memo: "Part of the stable's share of Soda Pop's payout after his Churchill Downs win",
-  });
-  await markStablePayoutPaid(ctx, dana, stablePayout.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
-  const feeMonths = await feeMonthsFor(db, (await one(db, "SELECT * FROM stable_funds WHERE id = $1", [cherryFizzShares.id]))!);
-  // Every month's fee is on the books except this month's, which is not over yet.
-  for (const { month } of feeMonths.slice(0, -1)) await chargeStableFee(ctx, dana, cherryFizzShares.id, month);
-
-  await update(
-    dana,
-    sodaPop.id,
-    dateAt(5, 2),
-    "general",
-    "Welcome to the Soda Pop partnership",
-    "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.",
-  );
-  await update(
-    dana,
-    sodaPop.id,
-    dateAt(5, 26),
-    "race_result",
-    "Third at Ellis Park",
-    "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.",
-  );
-  await update(
-    dana,
-    sodaPop.id,
-    dateAt(3, 20),
-    "race_result",
-    "Winner at Churchill Downs!",
-    "Everything went right. He broke sharply, sat second and wore down the leader inside the final furlong. After the jockey, the trainer, the barn and my management fee, most of the purse reached the operating account. I am proposing a distribution once the reserve is back to twelve months.",
-  );
-  await update(
-    dana,
-    sodaPop.id,
-    dateAt(2, 9),
-    "health",
-    "Three weeks at the farm",
-    "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.",
-  );
-  await update(
-    dana,
-    sodaPop.id,
-    dateAt(2, 12),
-    "owners_note",
-    "Visiting him at the farm",
-    "Stonewall Farm is happy to have owners visit on Saturday mornings while he is turned out. Reply to this note and I will set it up.",
-    "owners",
-  );
-  await update(
-    dana,
-    sodaPop.id,
-    dateAt(1, 15),
-    "race_result",
-    "Fifth at Churchill Downs",
-    "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.",
-  );
-
-  // Owners chose his last race, and passed over the trainer's pick to do it. He ran fifth.
-  const optionIds = async (voteId: string) =>
-    (await db.query(`SELECT id FROM race_vote_options WHERE vote_id = $1 ORDER BY position`, [voteId])).map((row) => row.id as string);
-  const at = (date: string, time: string) => new Date(`${date}T${time}:00Z`);
-  const churchillVote = await openRaceVote(
-    ctx,
-    dana,
-    sodaPop.id,
-    {
-      options: [
-        {
-          raceDate: dateAt(1, 14),
-          track: "Churchill Downs",
-          raceNumber: 8,
-          raceName: null,
-          raceClass: "allowance",
-          surface: "dirt",
-          distance: "6 furlongs",
-          purseCents: dollars(60_000),
-          claimingPriceCents: null,
-          conditions: "For three-year-olds and upward which have never won two races other than maiden, claiming or starter.",
-        },
-        {
-          raceDate: dateAt(1, 16),
-          track: "Churchill Downs",
-          raceNumber: 4,
-          raceName: null,
-          raceClass: "allowance_optional_claiming",
-          surface: "dirt",
-          distance: "6 furlongs",
-          purseCents: dollars(48_000),
-          claimingPriceCents: dollars(50_000),
-          conditions: null,
-        },
-      ],
-      trainerPick: 1,
-      closesAt: at(dateAt(1, 7), "22:00").toISOString(),
-      note: "Reed's pick is the optional claiming race. The field is easier, and if he were claimed, $50,000 is more than he is valued at. The allowance pays more, but the field will be stronger.",
-      eligibleAndFit: true,
-    },
-    at(dateAt(1, 3), "15:00"),
-  );
-  const [churchillAllowance, churchillOptional] = await optionIds(churchillVote.id);
-  await castRaceBallot(ctx, ana, churchillVote.id, { optionId: churchillAllowance! }, at(dateAt(1, 4), "09:10"));
-  await castRaceBallot(ctx, reed, churchillVote.id, { optionId: churchillOptional! }, at(dateAt(1, 4), "11:45"));
-  await castRaceBallot(ctx, marcus, churchillVote.id, { optionId: churchillOptional! }, at(dateAt(1, 5), "19:30"));
-  await castRaceBallot(ctx, sam, churchillVote.id, { optionId: churchillAllowance! }, at(dateAt(1, 6), "12:05"));
-  await closeDueRaceVotes(db, at(dateAt(1, 7), "22:00"));
-
-  // Owners are choosing his next race now. The count stays sealed until the vote closes.
-  const opened = new Date(Date.now() - 26 * 3_600_000);
-  const nextVote = await openRaceVote(
-    ctx,
-    dana,
-    sodaPop.id,
-    {
-      options: [
-        {
-          raceDate: daysFromNow(10),
-          track: "Turfway Park",
-          raceNumber: 7,
-          raceName: null,
-          raceClass: "allowance",
-          surface: "synthetic",
-          distance: "6 1/2 furlongs",
-          purseCents: dollars(46_000),
-          claimingPriceCents: null,
-          conditions: "For three-year-olds and upward which have never won two races other than maiden, claiming or starter.",
-        },
-        {
-          raceDate: daysFromNow(11),
-          track: "Turfway Park",
-          raceNumber: 3,
-          raceName: null,
-          raceClass: "claiming",
-          surface: "synthetic",
-          distance: "6 furlongs",
-          purseCents: dollars(34_000),
-          claimingPriceCents: dollars(40_000),
-          conditions: null,
-        },
-        {
-          raceDate: daysFromNow(18),
-          track: "Fair Grounds",
-          raceNumber: 6,
-          raceName: null,
-          raceClass: "allowance",
-          surface: "dirt",
-          distance: "6 furlongs",
-          purseCents: dollars(52_000),
-          claimingPriceCents: null,
-          conditions: null,
-        },
-      ],
-      trainerPick: 0,
-      closesAt: `${daysFromNow(3)}T22:00:00.000Z`,
-      note: "Reed's pick is the Turfway allowance: he has trained well on the synthetic track and the trip suits him. The claiming race is the easiest of the three, but anyone licensed to claim could buy him for $40,000. Fair Grounds pays the most, but it means a van ride to New Orleans and about $1,400 in shipping and stabling, paid from the reserve.",
-      eligibleAndFit: true,
-    },
-    opened,
-  );
-  const [turfwayAllowance, , fairGrounds] = await optionIds(nextVote.id);
-  const hoursAfter = (hours: number) => new Date(opened.getTime() + hours * 3_600_000);
-  await castRaceBallot(ctx, ana, nextVote.id, { optionId: turfwayAllowance! }, hoursAfter(2));
-  await castRaceBallot(ctx, marcus, nextVote.id, { optionId: fairGrounds! }, hoursAfter(5));
-  await castRaceBallot(ctx, priya, nextVote.id, { optionId: turfwayAllowance! }, hoursAfter(20));
 
   // --- 2. Cream Soda: bought, raced, claimed away, wound up ------------------------
   const creamSoda = await createListing(
@@ -868,6 +595,286 @@ export async function seedDemo(ctx: AppContext): Promise<boolean> {
     "Final distribution paid",
     "The final accounts are attached to the ledger. Owners put in more than they got back on this one, and the statement shows exactly where it went. Thank you for being part of it.",
   );
+
+  // --- Cherry Fizz sells shares in itself ------------------------------------------
+  // A fund of its horses: a share of the stable is a share of its part of each
+  // one. Sold by invitation, under Regulation D, to accredited members Dana
+  // already knew from Soda Pop. It closed a month after Soda Pop did, so his
+  // management fees and the stable's part of his payouts recorded from here on
+  // go through the stable's own account.
+  const cherryFizzShares = await createStableFund(ctx, dana, cherryFizz.id, {
+    unitsTotal: 1_000,
+    unitsRetained: 600,
+    unitPriceCents: dollars(120),
+    feeBps: 200,
+    priceBasis:
+      "The stable's 725 shares of Soda Pop at his $40,000 valuation ($29,000), Thunder Bolt at her $30,000 purchase price, and $61,000 of the stable's own cash, horse van and tack: $120,000 in all, or $120 a share.",
+    useOfMoney:
+      "The stable's part of Thunder Bolt's bills as she comes to the races, and claiming one or two more horses this year. The money stays in the stable's account, which owners can read on SodaPop.",
+    minUnitsToClose: 100,
+    maxUnitsPerMember: 40,
+    closesOn: null,
+    riskNotes:
+      "The stable has two horses racing or in training. If one is injured or claimed, a large part of what a share is worth goes with it. The stable can buy and sell horses without asking its owners.",
+  });
+  await submitStableFund(ctx, dana, cherryFizzShares.id);
+  await reviewStableFund(ctx, admin, cherryFizzShares.id, {
+    decision: "approve",
+    notes:
+      "Private offering to accredited members the stable already knows. Counsel's structure: the stable manages and is the largest owner of each horse.",
+    securitiesPath: "reg_d_506b",
+  });
+  const fundInvite = await one(db, "SELECT invite_code FROM stable_funds WHERE id = $1", [cherryFizzShares.id]);
+  for (const [member, units] of [
+    [ana, 40],
+    [marcus, 35],
+    [sam, 30],
+  ] as const) {
+    await resolveStableFund(db, cherryFizz.slug, member, fundInvite!.invite_code);
+    const reservation = await reserveStableShares(ctx, member, cherryFizzShares.id, { units, acknowledgements: stableAcknowledgements });
+    await markStableReservationFunded(ctx, dana, reservation.id, { paymentMethod: "ach", paymentReference: "Sample payment" });
+  }
+  await closeStableFund(ctx, dana, cherryFizzShares.id, { asOf: new Date(`${dateAt(4, 1)}T14:00:00Z`) });
+  await db.query(
+    `UPDATE stable_funds SET created_at = $2, submitted_at = $2, reviewed_at = $3, went_live_at = $3, closes_on = $4 WHERE id = $1`,
+    [cherryFizzShares.id, new Date(`${dateAt(5, 6)}T15:00:00Z`), new Date(`${dateAt(5, 9)}T15:00:00Z`), dateAt(4, 1)],
+  );
+  await db.query(`UPDATE stable_fund_invites SET accepted_at = $2 WHERE fund_id = $1`, [
+    cherryFizzShares.id,
+    new Date(`${dateAt(5, 10)}T15:00:00Z`),
+  ]);
+  await db.query(`UPDATE stable_fund_reservations SET created_at = $2, funded_at = $3 WHERE fund_id = $1`, [
+    cherryFizzShares.id,
+    new Date(`${dateAt(5, 12)}T15:00:00Z`),
+    new Date(`${dateAt(5, 20)}T15:00:00Z`),
+  ]);
+
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(4, 22),
+      track: "Ellis Park",
+      raceClass: "allowance",
+      purseCents: dollars(55_000),
+      fieldSize: 8,
+      finishPosition: 6,
+      jockeyName: "C. Marlow (sample)",
+      notes: "Broke slowly and was wide throughout.",
+    }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(3, 19),
+      track: "Churchill Downs",
+      raceClass: "allowance_optional_claiming",
+      purseCents: dollars(48_000),
+      fieldSize: 8,
+      finishPosition: 1,
+      jockeyName: "C. Marlow (sample)",
+      notes: "Sat second, took over at the eighth pole, won by a length and a quarter.",
+    }),
+  );
+  await recordRace(
+    ctx,
+    dana,
+    sodaPop.id,
+    race({
+      raceDate: dateAt(1, 14),
+      track: "Churchill Downs",
+      raceClass: "allowance",
+      purseCents: dollars(60_000),
+      fieldSize: 10,
+      finishPosition: 5,
+      jockeyName: "C. Marlow (sample)",
+    }),
+  );
+  const sodaPopDistribution = await declareDistribution(ctx, dana, sodaPop.id, {
+    declaredOn: dateAt(2, 5),
+    totalCents: dollars(6_000),
+    memo: "Part of the Churchill Downs win, after topping the reserve back up",
+    kind: "earnings",
+  });
+  await markDistributionPaid(ctx, dana, sodaPopDistribution.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
+
+  // The stable's own account: its fee each month, its own costs, and part of
+  // Soda Pop's payout passed on to everyone who owns the stable.
+  await addStableEntry(ctx, dana, cherryFizzShares.id, {
+    entryDate: dateAt(3, 28),
+    category: "stable_cost",
+    amountCents: dollars(450),
+    memo: "Accounts for the stable's owners, first quarter (Stride Accounting, sample)",
+  });
+  const stablePayout = await declareStablePayout(ctx, dana, cherryFizzShares.id, {
+    declaredOn: dateAt(2, 12),
+    totalCents: dollars(1_000),
+    memo: "Part of the stable's share of Soda Pop's payout after his Churchill Downs win",
+  });
+  await markStablePayoutPaid(ctx, dana, stablePayout.id, null, { paymentMethod: "ach", paymentReference: "Sample payout" });
+  const feeMonths = await feeMonthsFor(db, (await one(db, "SELECT * FROM stable_funds WHERE id = $1", [cherryFizzShares.id]))!);
+  // The fee for every month that has ended is on the books. This month's can be charged once it is over.
+  for (const { month } of feeMonths) await chargeStableFee(ctx, dana, cherryFizzShares.id, month);
+
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(5, 2),
+    "general",
+    "Welcome to the Soda Pop partnership",
+    "The offering has closed and the operating account is funded. Thank you all. He goes back to the track this month; I will post every workout, every vet visit and every bill here.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(5, 26),
+    "race_result",
+    "Third at Ellis Park",
+    "A good return. He was a little fresh early, settled on the turn and stayed on for third. The purse and every deduction are on the ledger.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(3, 20),
+    "race_result",
+    "Winner at Churchill Downs!",
+    "Everything went right. He broke sharply, sat second and wore down the leader inside the final furlong. After the jockey, the trainer, the barn and my management fee, most of the purse reached the operating account. I am proposing a distribution once the reserve is back to twelve months.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(2, 9),
+    "health",
+    "Three weeks at the farm",
+    "He came out of the win a touch body-sore, nothing on the X-rays. The vet and Reed both want to give him three weeks of turnout. Costs are lower this month as a result.",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(2, 12),
+    "owners_note",
+    "Visiting him at the farm",
+    "Stonewall Farm is happy to have owners visit on Saturday mornings while he is turned out. Reply to this note and I will set it up.",
+    "owners",
+  );
+  await update(
+    dana,
+    sodaPop.id,
+    dateAt(1, 15),
+    "race_result",
+    "Fifth at Churchill Downs",
+    "A tougher field and he needed the run after the break. He galloped out well. We will look for an easier spot next time.",
+  );
+
+  // Owners chose his last race, and passed over the trainer's pick to do it. He ran fifth.
+  const optionIds = async (voteId: string) =>
+    (await db.query(`SELECT id FROM race_vote_options WHERE vote_id = $1 ORDER BY position`, [voteId])).map((row) => row.id as string);
+  const at = (date: string, time: string) => new Date(`${date}T${time}:00Z`);
+  const churchillVote = await openRaceVote(
+    ctx,
+    dana,
+    sodaPop.id,
+    {
+      options: [
+        {
+          raceDate: dateAt(1, 14),
+          track: "Churchill Downs",
+          raceNumber: 8,
+          raceName: null,
+          raceClass: "allowance",
+          surface: "dirt",
+          distance: "6 furlongs",
+          purseCents: dollars(60_000),
+          claimingPriceCents: null,
+          conditions: "For three-year-olds and upward which have never won two races other than maiden, claiming or starter.",
+        },
+        {
+          raceDate: dateAt(1, 16),
+          track: "Churchill Downs",
+          raceNumber: 4,
+          raceName: null,
+          raceClass: "allowance_optional_claiming",
+          surface: "dirt",
+          distance: "6 furlongs",
+          purseCents: dollars(48_000),
+          claimingPriceCents: dollars(50_000),
+          conditions: null,
+        },
+      ],
+      trainerPick: 1,
+      closesAt: at(dateAt(1, 7), "22:00").toISOString(),
+      note: "Reed's pick is the optional claiming race. The field is easier, and if he were claimed, $50,000 is more than he is valued at. The allowance pays more, but the field will be stronger.",
+      eligibleAndFit: true,
+    },
+    at(dateAt(1, 3), "15:00"),
+  );
+  const [churchillAllowance, churchillOptional] = await optionIds(churchillVote.id);
+  await castRaceBallot(ctx, ana, churchillVote.id, { optionId: churchillAllowance! }, at(dateAt(1, 4), "09:10"));
+  await castRaceBallot(ctx, reed, churchillVote.id, { optionId: churchillOptional! }, at(dateAt(1, 4), "11:45"));
+  await castRaceBallot(ctx, marcus, churchillVote.id, { optionId: churchillOptional! }, at(dateAt(1, 5), "19:30"));
+  await castRaceBallot(ctx, sam, churchillVote.id, { optionId: churchillAllowance! }, at(dateAt(1, 6), "12:05"));
+  await closeDueRaceVotes(db, at(dateAt(1, 7), "22:00"));
+
+  // Owners are choosing his next race now. The count stays sealed until the vote closes.
+  const opened = new Date(Date.now() - 26 * 3_600_000);
+  const nextVote = await openRaceVote(
+    ctx,
+    dana,
+    sodaPop.id,
+    {
+      options: [
+        {
+          raceDate: daysFromNow(10),
+          track: "Turfway Park",
+          raceNumber: 7,
+          raceName: null,
+          raceClass: "allowance",
+          surface: "synthetic",
+          distance: "6 1/2 furlongs",
+          purseCents: dollars(46_000),
+          claimingPriceCents: null,
+          conditions: "For three-year-olds and upward which have never won two races other than maiden, claiming or starter.",
+        },
+        {
+          raceDate: daysFromNow(11),
+          track: "Turfway Park",
+          raceNumber: 3,
+          raceName: null,
+          raceClass: "claiming",
+          surface: "synthetic",
+          distance: "6 furlongs",
+          purseCents: dollars(34_000),
+          claimingPriceCents: dollars(40_000),
+          conditions: null,
+        },
+        {
+          raceDate: daysFromNow(18),
+          track: "Fair Grounds",
+          raceNumber: 6,
+          raceName: null,
+          raceClass: "allowance",
+          surface: "dirt",
+          distance: "6 furlongs",
+          purseCents: dollars(52_000),
+          claimingPriceCents: null,
+          conditions: null,
+        },
+      ],
+      trainerPick: 0,
+      closesAt: `${daysFromNow(3)}T22:00:00.000Z`,
+      note: "Reed's pick is the Turfway allowance: he has trained well on the synthetic track and the trip suits him. The claiming race is the easiest of the three, but anyone licensed to claim could buy him for $40,000. Fair Grounds pays the most, but it means a van ride to New Orleans and about $1,400 in shipping and stabling, paid from the reserve.",
+      eligibleAndFit: true,
+    },
+    opened,
+  );
+  const [turfwayAllowance, , fairGrounds] = await optionIds(nextVote.id);
+  const hoursAfter = (hours: number) => new Date(opened.getTime() + hours * 3_600_000);
+  await castRaceBallot(ctx, ana, nextVote.id, { optionId: turfwayAllowance! }, hoursAfter(2));
+  await castRaceBallot(ctx, marcus, nextVote.id, { optionId: fairGrounds! }, hoursAfter(5));
+  await castRaceBallot(ctx, priya, nextVote.id, { optionId: turfwayAllowance! }, hoursAfter(20));
 
   // --- 3. Iron Comet: open, partly reserved ------------------------------------------
   const ironComet = await createListing(

@@ -204,8 +204,8 @@ function ChargeFee({
   const charge = useSave((input: { month: string }) => api.post<{ id: string }>(`/manage/stable-shares/${office.fund.id}/fees`, input));
   const [problem, setProblem] = useState<Error | null>(null);
   const closing = office.fund.closing;
-  const today = bookToday();
-  const dated = feeEntryDate(month.month, today);
+  // A month is offered only once it has ended, so its fee is dated its last day.
+  const dated = feeEntryDate(month.month, bookToday());
 
   return (
     <ConfirmDialog
@@ -226,9 +226,12 @@ function ChargeFee({
     >
       <HoldOpen saving={charge.isPending} />
       <p>
-        <span className="figure text-ink">{usd2(month.amountCents)}</span> comes out of the stable's account, dated {formatDate(dated)}
-        {dated === today ? ", today, as the month is still running" : ", the month's last day"}.
-        {closing && ` It is a twelfth of ${pct(closing.feeBps)} a year of the ${usd(closing.paidInCents)} members paid in.`}
+        <span className="figure text-ink">{usd2(month.amountCents)}</span> comes out of the stable's account, dated {formatDate(dated)}, the
+        month's last day.
+        {closing &&
+          (month.days
+            ? ` The shares were issued part way through ${month.label}, so it is charged for ${month.days.charged} of its ${month.days.inMonth} days: that part of a twelfth of ${pct(closing.feeBps)} a year of the ${usd(closing.paidInCents)} members paid in.`
+            : ` It is a twelfth of ${pct(closing.feeBps)} a year of the ${usd(closing.paidInCents)} members paid in.`)}
       </p>
       <p>The stable's owners see it on the account. If it was a mistake, reverse it.</p>
     </ConfirmDialog>
@@ -242,16 +245,27 @@ function FeeMonths({ office, onCharge }: { office: FundSectionProps["office"]; o
   if (!closing || closing.feeBps === 0) {
     return <p className="leading-relaxed text-ink-soft">The stable charges no fee, so there is nothing to charge.</p>;
   }
+  if (closing.feeYearlyCents <= 0) {
+    return <p className="leading-relaxed text-ink-soft">The fee comes to less than a cent a year, so there is nothing to charge.</p>;
+  }
+  // The yearly fee is the figure that binds. The monthly one is a plain twelfth, shown to give an idea: the months
+  // in the table can differ from it by a cent, so that twelve of them add up to the year exactly.
+  const terms = `${pct(closing.feeBps)} a year of the ${usd(closing.paidInCents)} members paid in comes to ${usd2(closing.feeYearlyCents)} a year, ${usd2(closing.feeMonthlyCents)} for a typical month.`;
   if (feeMonths.length === 0) {
-    return <p className="leading-relaxed text-ink-soft">The fee comes to less than a cent a month, so there is nothing to charge.</p>;
+    return (
+      <p className="leading-relaxed text-ink-soft">
+        {terms} A month's fee can be charged once the month has ended, and none has ended since the shares were issued. The first is
+        charged by the day, from the day they were issued.
+      </p>
+    );
   }
   const newestFirst = [...feeMonths].reverse();
   return (
     <div>
       <p className="leading-relaxed text-ink-soft">
-        {pct(closing.feeBps)} a year of the {usd(closing.paidInCents)} members paid in comes to {usd2(closing.feeMonthlyCents)} a month.
+        {terms} A month's fee can be charged once the month has ended, and the month the shares were issued in is charged by the day.
         Charge each month once; nothing is taken until you do.{" "}
-        {due.length > 0 ? `${plural(due.length, "month")} not charged yet.` : "Every month so far has been charged."}
+        {due.length > 0 ? `${plural(due.length, "month")} not charged yet.` : "Every month that has ended has been charged."}
       </p>
       <TableScroll label="The stable's fee, month by month" className="mt-4">
         <table className="w-full min-w-[420px] border-collapse">
@@ -267,7 +281,14 @@ function FeeMonths({ office, onCharge }: { office: FundSectionProps["office"]; o
           <tbody>
             {newestFirst.map((month) => (
               <tr key={month.month}>
-                <td className={TD}>{month.label}</td>
+                <td className={TD}>
+                  {month.label}
+                  {month.days && (
+                    <span className="block text-sm text-ink-faint">
+                      {month.days.charged} of its {month.days.inMonth} days
+                    </span>
+                  )}
+                </td>
                 <td className={TD_NUM}>{usd2(month.amountCents)}</td>
                 <td className={cx(TD, "text-right whitespace-nowrap")}>
                   {month.charged ? (
@@ -319,6 +340,7 @@ export function StableAccount({ office, notify }: FundSectionProps) {
             <Stat
               label="The stable's fee"
               value={closing.feeBps > 0 ? `${pct(closing.feeBps)} a year` : "None"}
+              // The monthly figure is a plain twelfth, to give an idea. What each month is charged is in the table below.
               hint={closing.feeBps > 0 ? `${usd2(closing.feeYearlyCents)} a year, ${usd2(closing.feeMonthlyCents)} a month` : undefined}
             />
           )}

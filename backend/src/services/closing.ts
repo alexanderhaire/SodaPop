@@ -9,10 +9,10 @@ import type { AuthUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { one } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
-import { calendarDate } from "../lib/dates.ts";
-import { conflict } from "../lib/errors.ts";
+import { calendarDate, today } from "../lib/dates.ts";
+import { badRequest, conflict } from "../lib/errors.ts";
 import { toEngineTerms } from "../offerings/mappers.ts";
-import { balanceOf, lockManagedOffering, postEntry, requireStatus } from "./common.ts";
+import { balanceOf, lockManagedOffering, postEntry, requireStatus, withEngineErrors } from "./common.ts";
 import { cancelOpenOrders } from "./market.ts";
 
 export interface CloseOptions {
@@ -59,7 +59,8 @@ export async function closeOffering(
     );
 
     const terms = toEngineTerms(offering);
-    const statement = closingStatement(terms, unitsSold);
+    // Terms the engine cannot close on are answered in words, like every other refusal here.
+    const statement = withEngineErrors(() => closingStatement(terms, unitsSold));
 
     if (statement.unitsHeldBySeller > 0) {
       await tx.query(
@@ -121,6 +122,16 @@ export async function windUp(ctx: AppContext, user: AuthUser, offeringId: string
   await ctx.db.tx(async (tx) => {
     const offering = await lockManagedOffering(tx, user, offeringId);
     requireStatus(offering, ["active"], "Only an active co-ownership can be wound up.");
+    // The date goes on the record owners keep and into the horse's value history, so it is held to the life of
+    // the co-ownership here as well as on the page.
+    if (input.effectiveOn > today()) {
+      throw badRequest("The wind-up date cannot be in the future.", { effectiveOn: "Use today's date or earlier" });
+    }
+    if (input.effectiveOn < calendarDate(offering.closed_at)) {
+      throw badRequest("The wind-up date is before the offering closed. A co-ownership cannot end before it began.", {
+        effectiveOn: "Use the day the offering closed or later",
+      });
+    }
     // Owners voting on a race for a horse that is leaving would be told it will run.
     if (await one(tx, `SELECT 1 FROM race_votes WHERE offering_id = $1 AND status = 'open'`, [offeringId])) {
       throw conflict("Owners are voting on this horse's next race. Call off the vote, and say why, before winding up.");

@@ -19,6 +19,7 @@ import { CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert, X } from "
 import { Link } from "react-router";
 import { parseDollarsToCents } from "@sodapop/shared";
 import { errorMessage } from "../lib/api.ts";
+import { keystroke } from "../lib/typing.ts";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -411,13 +412,20 @@ function AffixInput({ id, prefix, suffix, invalid, text, onText, onBlur, inputMo
  * Keeps what the user is typing separate from the parsed value, so "12." or an
  * empty box do not fight the keyboard. `format` is only applied when the value
  * changes from outside or the field loses focus.
+ *
+ * `parse` is told whether the box still holds the field's own formatting,
+ * edited a keystroke at a time: "1,250" with a digit added is "1,2500", and
+ * that comma is ours, not something the user typed. Once the user types a
+ * comma, pastes, or types over a selection, the text is theirs.
  */
-function useTypedNumber(value: number | null, format: (value: number) => string, parse: (text: string) => number | null) {
+function useTypedNumber(value: number | null, format: (value: number) => string, parse: (text: string, ours: boolean) => number | null) {
   const [text, setText] = useState(() => (value === null ? "" : format(value)));
   const lastEmitted = useRef<number | null>(value);
+  const ours = useRef(true);
   useEffect(() => {
     if (value !== lastEmitted.current) {
       lastEmitted.current = value;
+      ours.current = true;
       setText(value === null ? "" : format(value));
     }
     // `format` is stable in practice; re-running on every render would reset the caret.
@@ -426,13 +434,17 @@ function useTypedNumber(value: number | null, format: (value: number) => string,
   return {
     text,
     type(next: string, emit: (value: number | null) => void) {
+      const typed = keystroke(text, next);
+      if (typed === null || typed === ",") ours.current = false;
       setText(next);
-      const parsed = next.trim() === "" ? null : parse(next);
+      const parsed = next.trim() === "" ? null : parse(next, ours.current);
       lastEmitted.current = parsed;
       emit(parsed);
     },
     tidy() {
-      if (lastEmitted.current !== null) setText(format(lastEmitted.current));
+      if (lastEmitted.current === null) return;
+      ours.current = true;
+      setText(format(lastEmitted.current));
     },
   };
 }
@@ -452,8 +464,10 @@ const centsToText = (cents: number) => {
 
 /** Dollars in, integer cents out. */
 export function MoneyField({ label, hint, error, optional, className, value, onChange, placeholder, disabled }: NumericFieldProps) {
-  const typed = useTypedNumber(value, centsToText, (text) => {
-    const cents = parseDollarsToCents(text);
+  const typed = useTypedNumber(value, centsToText, (text, ours) => {
+    // A comma the user types has to group thousands: "12,50" is not read as $1,250. The commas this field put in
+    // when it tidied the amount are only for reading, so they do not get in the way of editing the digits.
+    const cents = parseDollarsToCents(ours ? text.replace(/,/g, "") : text);
     return cents === null || cents < 0 ? null : cents;
   });
   return (

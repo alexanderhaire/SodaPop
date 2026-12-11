@@ -22,13 +22,16 @@ import {
   formatUsd,
   horseRoomUnderLimit,
   horseSharesThroughStable,
+  issueMonthDays,
   priceStableFund,
   REVERSIBLE_STABLE_ACCOUNT_CATEGORIES,
   SECURITIES_PATHS,
   signedStableAmount,
   STABLE_SHARE_ACKNOWLEDGEMENT_KEYS,
   STABLE_SHARE_ACKNOWLEDGEMENT_VERSION,
+  stableFeeForMonth,
   stableRoomUnderHorseLimit,
+  stableUnitsWhileOpen,
   validateStableFundTerms,
   withinHorseLimit,
   type Breed,
@@ -51,7 +54,7 @@ import { audit } from "../lib/audit.ts";
 import { calendarDate, today } from "../lib/dates.ts";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId, newInviteCode } from "../lib/security.ts";
-import { withEngineErrors } from "./common.ts";
+import { assertCentAShare, insertOwnerLines, withEngineErrors } from "./common.ts";
 import { memberLimit } from "./licences.ts";
 import { postStableEntry, sharesIssuedOn, stableBalance } from "./stableAccount.ts";
 
@@ -117,13 +120,7 @@ export interface StableHorsePart {
 export async function stableHorseParts(db: Queryable, stableId: string): Promise<StableHorsePart[]> {
   const rows = await db.query(
     `SELECT o.*, h.name AS horse_name, h.slug AS horse_slug, h.breed AS horse_breed, h.status AS horse_status,
-            CASE WHEN o.status = 'active'
-                 THEN COALESCE((SELECT SUM(units) FROM holdings WHERE offering_id = o.id AND is_stable), 0)
-                 -- A listing closes only once its minimum, and at least one share, is paid for.
-                 ELSE o.units_total - GREATEST(COALESCE((SELECT SUM(units) FROM subscriptions
-                                                          WHERE offering_id = o.id AND status = 'funded'), 0),
-                                               o.min_units_to_close, 1)
-            END AS stable_units
+            COALESCE((SELECT SUM(units) FROM holdings WHERE offering_id = o.id AND is_stable), 0) AS stable_units_held
        FROM offerings o
        JOIN horses h ON h.id = o.horse_id
       WHERE o.stable_id = $1 AND o.status IN ('live', 'active')
@@ -138,7 +135,12 @@ export async function stableHorseParts(db: Queryable, stableId: string): Promise
     horseStatus: row.horse_status,
     breed: row.horse_breed,
     unitsTotal: Number(row.units_total),
-    stableUnits: Number(row.stable_units),
+    // Shares already paid for do not lower the most the stable could end up with: until the listing closes, a
+    // paid reservation can still be refunded.
+    stableUnits:
+      row.status === "active"
+        ? Number(row.stable_units_held)
+        : stableUnitsWhileOpen(Number(row.units_total), Number(row.min_units_to_close)),
     settled: row.status === "active",
     row,
   }));
@@ -155,13 +157,29 @@ async function memberStableUnits(db: Queryable, fundId: string, userId: string):
   return Number(row?.units ?? 0);
 }
 
-async function memberDirectUnits(db: Queryable, offeringId: string, userId: string): Promise<number> {
-  const row = await one(
-    db,
-    `SELECT COALESCE(SUM(units), 0) AS units FROM subscriptions
-      WHERE offering_id = $1 AND user_id = $2 AND status IN ('reserved', 'funded')`,
-    [offeringId, userId],
-  );
+/**
+ * Shares of a horse a member has in their own name, as they count against its limit.
+ *
+ * While the horse's shares are on sale, that is what they have reserved or paid for. Once its offering has
+ * closed, it is what they hold now, however they came by it, plus what their open orders to buy would add:
+ * shares bought from another owner count, and shares sold no longer do. This is the count the market itself
+ * uses when it checks an order to buy against the limit.
+ */
+async function memberDirectUnits(db: Queryable, offeringId: string, userId: string, closed: boolean): Promise<number> {
+  const row = closed
+    ? await one(
+        db,
+        `SELECT COALESCE((SELECT SUM(units) FROM holdings WHERE offering_id = $1 AND user_id = $2), 0)
+              + COALESCE((SELECT SUM(units - units_filled) FROM market_orders
+                           WHERE offering_id = $1 AND user_id = $2 AND status = 'open' AND side = 'buy'), 0) AS units`,
+        [offeringId, userId],
+      )
+    : await one(
+        db,
+        `SELECT COALESCE(SUM(units), 0) AS units FROM subscriptions
+          WHERE offering_id = $1 AND user_id = $2 AND status IN ('reserved', 'funded')`,
+        [offeringId, userId],
+      );
   return Number(row?.units ?? 0);
 }
 
@@ -209,7 +227,7 @@ export async function stableRoomFor(db: Queryable, fund: Row, userId: string): P
     const { maxUnits: cap } = await memberLimit(db, horse.row, horse.breed, userId);
     if (cap === null) continue;
     const left = stableRoomUnderHorseLimit({
-      directUnits: await memberDirectUnits(db, horse.offeringId, userId),
+      directUnits: await memberDirectUnits(db, horse.offeringId, userId, horse.settled),
       memberStableUnits: mine,
       fundUnitsTotal: terms.unitsTotal,
       stableUnitsInHorse: horse.stableUnits,
@@ -269,7 +287,7 @@ export async function checkHorseLimitThroughStable(
 export async function checkNewHorseAgainstStableOwners(db: Queryable, offering: Row): Promise<void> {
   const fund = await countingFundOf(db, offering.stable_id, true);
   if (!fund) return;
-  const stableMostUnits = Number(offering.units_total) - Math.max(Number(offering.min_units_to_close), 1);
+  const stableMostUnits = stableUnitsWhileOpen(Number(offering.units_total), Number(offering.min_units_to_close));
   const owners = await db.query(
     `SELECT user_id, SUM(units) AS units FROM stable_fund_reservations
       WHERE fund_id = $1 AND status IN ('reserved', 'funded')
@@ -281,7 +299,7 @@ export async function checkNewHorseAgainstStableOwners(db: Queryable, offering: 
     const { maxUnits: cap } = await memberLimit(db, offering, offering.horse_breed, owner.user_id);
     if (cap === null) continue;
     const look = {
-      directUnits: await memberDirectUnits(db, offering.id, owner.user_id),
+      directUnits: await memberDirectUnits(db, offering.id, owner.user_id, false),
       memberStableUnits: Number(owner.units),
       fundUnitsTotal: Number(fund.units_total),
       stableUnitsInHorse: stableMostUnits,
@@ -637,10 +655,13 @@ export async function closeStableFund(
   fundId: string,
   options: { asOf?: Date } = {},
 ): Promise<StableFundClosing> {
-  const closedAt = options.asOf ?? new Date();
   return ctx.db.tx(async (tx) => {
     const fund = await lockManagedFund(tx, user, fundId);
     requireFundStatus(fund, ["live"], "Only an open offering can be closed.");
+    // The moment the shares are issued. Whether a horse's payout or call goes through the stable's account is
+    // decided by comparing this with when that record was made, which the database stamps: so this is read from
+    // the database's clock too, and the two can never disagree by the difference between two machines' clocks.
+    const closedAt = options.asOf ?? new Date((await one(tx, `SELECT now() AS now`))!.now);
     const funded = await tx.query(
       `SELECT user_id, SUM(units) AS units, MIN(funded_at) AS since
          FROM stable_fund_reservations WHERE fund_id = $1 AND status = 'funded'
@@ -731,26 +752,44 @@ export async function addStableEntry(ctx: AppContext, user: AuthUser, fundId: st
   });
 }
 
-/** Months whose fee is on the books and not reversed. */
-async function chargedFeeMonths(db: Queryable, fundId: string): Promise<Set<string>> {
+/** Months whose fee is on the books and not reversed, with what each was charged. */
+async function chargedFeeMonths(db: Queryable, fundId: string): Promise<Map<string, number>> {
   const rows = await db.query(
-    `SELECT e.fee_month FROM stable_fund_entries e
+    `SELECT e.fee_month, e.amount_cents FROM stable_fund_entries e
       WHERE e.fund_id = $1 AND e.category = 'stable_fee' AND e.fee_month IS NOT NULL AND e.reverses_entry_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM stable_fund_entries r WHERE r.reverses_entry_id = e.id)`,
     [fundId],
   );
-  return new Set(rows.map((row) => row.fee_month as string));
+  return new Map(rows.map((row) => [row.fee_month as string, -Number(row.amount_cents)]));
 }
 
-export async function feeMonthsFor(db: Queryable, fund: Row): Promise<{ month: string; charged: boolean; amountCents: number }[]> {
+export interface FeeMonth {
+  month: string;
+  charged: boolean;
+  /** What the month's fee comes to, or what was charged once it is on the books. */
+  amountCents: number;
+  /** For the month the shares were issued in, when that was not its first day: the days the fee is charged for. */
+  days: { charged: number; inMonth: number } | null;
+}
+
+/**
+ * The months whose fee the stable can charge, oldest first: each month that has ended since its shares were
+ * issued. The month still running is not among them, and neither is a month whose fee comes to less than a cent.
+ */
+export async function feeMonthsFor(db: Queryable, fund: Row): Promise<FeeMonth[]> {
   const closing = closingOf(fund);
-  if (fund.status !== "active" || !closing || closing.feeMonthlyCents <= 0) return [];
+  if (fund.status !== "active" || !closing || closing.feeYearlyCents <= 0) return [];
+  const issuedOn = sharesIssuedOn(fund);
+  const issueDays = issueMonthDays(issuedOn);
   const charged = await chargedFeeMonths(db, fund.id);
-  return feeMonthsSince(sharesIssuedOn(fund), today()).map((month) => ({
-    month,
-    charged: charged.has(month),
-    amountCents: closing.feeMonthlyCents,
-  }));
+  return feeMonthsSince(issuedOn, today())
+    .map((month): FeeMonth => ({
+      month,
+      charged: charged.has(month),
+      amountCents: charged.get(month) ?? stableFeeForMonth(closing.feeYearlyCents, issuedOn, month),
+      days: month === issuedOn.slice(0, 7) && issueDays.charged < issueDays.inMonth ? issueDays : null,
+    }))
+    .filter((month) => month.charged || month.amountCents > 0);
 }
 
 export async function chargeStableFee(ctx: AppContext, user: AuthUser, fundId: string, month: string): Promise<{ id: string }> {
@@ -758,17 +797,32 @@ export async function chargeStableFee(ctx: AppContext, user: AuthUser, fundId: s
     const fund = await lockManagedFund(tx, user, fundId);
     requireRunning(fund);
     const closing = closingOf(fund)!;
-    if (closing.feeMonthlyCents <= 0) throw conflict("This stable charges no fee.");
-    const months = await feeMonthsFor(tx, fund);
-    const due = months.find((candidate) => candidate.month === month);
-    if (!due) throw badRequest("Pick a month from when the shares were issued to this one.");
-    if (due.charged) throw conflict(`The fee for ${formatFeeMonth(month)} is already on the books.`);
+    if (closing.feeYearlyCents <= 0) throw conflict("This stable charges no fee.");
+    // What is wrong with the request itself comes first, then what clashes with the books.
+    const issuedOn = sharesIssuedOn(fund);
+    const thisMonth = today().slice(0, 7);
+    if (month < issuedOn.slice(0, 7) || month > thisMonth) {
+      throw badRequest("Pick a month that has ended, starting with the month the shares were issued in.");
+    }
+    if (month === thisMonth) {
+      throw badRequest(`${formatFeeMonth(month)} is not over yet. A month's fee can be charged once the month has ended.`);
+    }
+    if ((await chargedFeeMonths(tx, fundId)).has(month)) throw conflict(`The fee for ${formatFeeMonth(month)} is already on the books.`);
+    // A twelfth of the yearly fee for a whole month, and the month the shares were issued in by the day, so that
+    // no twelve months ever come to more than the yearly fee.
+    const amountCents = stableFeeForMonth(closing.feeYearlyCents, issuedOn, month);
+    if (amountCents <= 0) throw conflict(`The fee for ${formatFeeMonth(month)} comes to less than a cent, so there is nothing to charge.`);
+    const days = issueMonthDays(issuedOn);
+    const partMonth = month === issuedOn.slice(0, 7) && days.charged < days.inMonth;
     const id = await postStableEntry(tx, {
       fundId,
       entryDate: feeEntryDate(month, today()),
       category: "stable_fee",
-      amountCents: -closing.feeMonthlyCents,
-      memo: `The stable's fee for ${formatFeeMonth(month)}: ${closing.feeBps / 100}% a year of ${formatUsd(closing.paidInCents)} paid in`,
+      amountCents: -amountCents,
+      memo:
+        `The stable's fee for ${formatFeeMonth(month)}` +
+        (partMonth ? `, for ${days.charged} of its ${days.inMonth} days from the day the shares were issued` : "") +
+        `: ${closing.feeBps / 100}% a year of ${formatUsd(closing.paidInCents)} paid in`,
       feeMonth: month,
       createdBy: user.id,
     });
@@ -777,7 +831,7 @@ export async function chargeStableFee(ctx: AppContext, user: AuthUser, fundId: s
       action: "stable_account.fee",
       entity: "stable_fund",
       entityId: fundId,
-      detail: { month, amountCents: closing.feeMonthlyCents },
+      detail: { month, amountCents },
     });
     return { id };
   });
@@ -824,6 +878,7 @@ export async function declareStablePayout(ctx: AppContext, user: AuthUser, fundI
     const fund = await lockManagedFund(tx, user, fundId);
     requireRunning(fund);
     assertAccountDate(fund, input.declaredOn, "The payout date");
+    assertCentAShare(Number(fund.units_total), input.totalCents, "payout", "the stable's");
     if (await one(tx, `SELECT 1 FROM stable_fund_payouts WHERE fund_id = $1 AND status = 'declared' LIMIT 1`, [fundId])) {
       throw conflict("A payout to owners is still waiting to be paid. Mark it paid, or cancel it, before declaring another.");
     }
@@ -841,14 +896,7 @@ export async function declareStablePayout(ctx: AppContext, user: AuthUser, fundI
        VALUES ($1, $2, $3, $4, $5, 'declared', $6)`,
       [id, fundId, input.declaredOn, input.totalCents, input.memo, user.id],
     );
-    for (const [index, holder] of holders.entries()) {
-      const amount = amounts[index] ?? 0;
-      if (amount <= 0) continue;
-      await tx.query(
-        `INSERT INTO stable_fund_payout_lines (id, payout_id, user_id, units, amount_cents, status) VALUES ($1, $2, $3, $4, $5, 'pending')`,
-        [newId(), id, holder.userId, holder.units, amount],
-      );
-    }
+    await insertOwnerLines(tx, "stable_fund_payout_lines", id, holders, amounts);
     await postStableEntry(tx, {
       fundId,
       entryDate: input.declaredOn,
@@ -942,6 +990,7 @@ export async function createStableCall(ctx: AppContext, user: AuthUser, fundId: 
     const fund = await lockManagedFund(tx, user, fundId);
     requireRunning(fund);
     assertAccountDate(fund, input.calledOn, "The call date");
+    assertCentAShare(Number(fund.units_total), input.totalCents, "call for money", "the stable's");
     if (await one(tx, `SELECT 1 FROM stable_fund_calls WHERE fund_id = $1 AND status = 'open'`, [fundId])) {
       throw conflict("There is already an open call for this stable. Settle or cancel it first.");
     }
@@ -953,14 +1002,7 @@ export async function createStableCall(ctx: AppContext, user: AuthUser, fundId: 
        VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)`,
       [id, fundId, input.calledOn, input.dueOn, input.totalCents, input.purpose, user.id],
     );
-    for (const [index, holder] of holders.entries()) {
-      const amount = amounts[index] ?? 0;
-      if (amount <= 0) continue;
-      await tx.query(
-        `INSERT INTO stable_fund_call_lines (id, call_id, user_id, units, amount_cents, status) VALUES ($1, $2, $3, $4, $5, 'due')`,
-        [newId(), id, holder.userId, holder.units, amount],
-      );
-    }
+    await insertOwnerLines(tx, "stable_fund_call_lines", id, holders, amounts);
     await audit(tx, {
       actorUserId: user.id,
       action: "stable_call.create",

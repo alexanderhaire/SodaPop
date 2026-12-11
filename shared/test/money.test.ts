@@ -98,6 +98,15 @@ describe("formatting and parsing", () => {
     expect(formatUsd(0)).toBe("$0");
   });
 
+  it("puts no sign on an amount that rounds to nothing", () => {
+    expect(formatUsd(-49, { cents: "never" })).toBe("$0");
+    expect(formatUsd(49, { cents: "never", signed: true })).toBe("$0");
+    expect(formatUsd(0, { signed: true })).toBe("$0");
+    // Fifty cents rounds to a dollar, so the sign stays.
+    expect(formatUsd(-50, { cents: "never" })).toBe("−$1");
+    expect(formatUsd(50, { cents: "never", signed: true })).toBe("+$1");
+  });
+
   it("formats basis points", () => {
     expect(formatBps(1_000)).toBe("10%");
     expect(formatBps(1_250)).toBe("12.5%");
@@ -117,6 +126,20 @@ describe("formatting and parsing", () => {
     expect(parseDollarsToCents("abc")).toBeNull();
     expect(parseDollarsToCents("12.345")).toBeNull();
     expect(parseDollarsToCents("")).toBeNull();
+  });
+
+  it("reads a comma only as a thousands separator", () => {
+    expect(parseDollarsToCents("1,250")).toBe(125_000);
+    expect(parseDollarsToCents("12,345,678.90")).toBe(1_234_567_890);
+    expect(parseDollarsToCents("-$1,250.5")).toBe(-125_050);
+    // A comma for the decimal point is not an amount here: "12,50" must not become $1,250.
+    expect(parseDollarsToCents("12,50")).toBeNull();
+    expect(parseDollarsToCents("0,5")).toBeNull();
+    expect(parseDollarsToCents("1,2,3")).toBeNull();
+    expect(parseDollarsToCents("1,2500")).toBeNull();
+    expect(parseDollarsToCents(",250")).toBeNull();
+    expect(parseDollarsToCents("0,500")).toBeNull();
+    expect(parseDollarsToCents("1.2,5")).toBeNull();
   });
 
   it("divides rounding up", () => {

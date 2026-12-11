@@ -7,7 +7,7 @@
  * exist" and "never pay out more than the account holds" hold under load.
  */
 
-import type { LedgerCategory, OfferingStatus } from "@sodapop/shared";
+import { formatUsd, type LedgerCategory, type OfferingStatus } from "@sodapop/shared";
 import type { AuthUser } from "../auth.ts";
 import { one, type Queryable, type Row } from "../db/index.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
@@ -118,6 +118,66 @@ export async function holdersOf(tx: Queryable, offeringId: string): Promise<{ us
     [offeringId],
   );
   return rows.map((row) => ({ userId: row.user_id, units: row.units }));
+}
+
+/**
+ * A payout or a call for money has to come to at least a cent a share. Below that the odd cents cannot be shared
+ * out: they all go to the largest owners, so a hundred payouts of one cent would pay differently from one of a dollar.
+ * `shares` is every share there is, of the horse or of the stable.
+ */
+export function assertCentAShare(
+  shares: number,
+  totalCents: number,
+  what: "payout" | "call for money",
+  whose: "this horse's" | "the stable's",
+): void {
+  if (totalCents >= shares) return;
+  throw badRequest(
+    `A ${what} has to come to at least one cent a share: ${formatUsd(shares)} for ${whose} ${shares.toLocaleString("en-US")} shares.`,
+    { totalCents: `Enter at least ${formatUsd(shares)}` },
+  );
+}
+
+const OWNER_LINE_TABLES = {
+  distribution_lines: { parent: "distribution_id", status: "pending" },
+  capital_call_lines: { parent: "capital_call_id", status: "due" },
+  stable_fund_payout_lines: { parent: "payout_id", status: "pending" },
+  stable_fund_call_lines: { parent: "call_id", status: "due" },
+} as const;
+
+/**
+ * Write each owner's line of a payout or a call for money in one statement, however many owners there are.
+ * `amounts` is the split from allocateProRata, in the owners' order. Ids are made here in that order, and an owner
+ * whose part rounds to nothing gets no line, just as when the lines were written one at a time.
+ */
+export async function insertOwnerLines(
+  tx: Queryable,
+  table: keyof typeof OWNER_LINE_TABLES,
+  parentId: string,
+  holders: readonly { userId: string; units: number }[],
+  amounts: readonly number[],
+): Promise<void> {
+  const ids: string[] = [];
+  const userIds: string[] = [];
+  const units: number[] = [];
+  const cents: number[] = [];
+  holders.forEach((holder, index) => {
+    const amount = amounts[index] ?? 0;
+    if (amount <= 0) return;
+    ids.push(newId());
+    userIds.push(holder.userId);
+    units.push(holder.units);
+    cents.push(amount);
+  });
+  if (ids.length === 0) return;
+  const { parent, status } = OWNER_LINE_TABLES[table];
+  await tx.query(
+    `INSERT INTO ${table} (id, ${parent}, user_id, units, amount_cents, status)
+     SELECT line.id, $1::uuid, line.user_id, line.units, line.amount_cents, '${status}'
+       FROM unnest($2::uuid[], $3::uuid[], $4::int[], $5::bigint[]) WITH ORDINALITY AS line (id, user_id, units, amount_cents, position)
+      ORDER BY line.position`,
+    [parentId, ids, userIds, units, cents],
+  );
 }
 
 /** Run engine code, turning its range errors into a 400 the form can show. */

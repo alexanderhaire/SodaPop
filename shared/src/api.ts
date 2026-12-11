@@ -737,11 +737,15 @@ export interface StableReservationDto {
   fundedAt: string | null;
 }
 
+/** A month whose fee the stable can charge: one that has ended since its shares were issued. */
 export interface StableFeeMonthDto {
   month: string;
   label: string;
+  /** What the month's fee comes to, or what was charged once it is on the books. */
   amountCents: number;
   charged: boolean;
+  /** For the month the shares were issued in, when that was not its first day: the days the fee is charged for. */
+  days: { charged: number; inMonth: number } | null;
 }
 
 /** Everything the stable sees in its office. */

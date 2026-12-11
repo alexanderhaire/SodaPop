@@ -5,16 +5,19 @@
 
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { closingStatement, dollars, settleRace, unitPrice, runningCostBasis } from "@sodapop/shared";
+import { closingStatement, dollars, MAX_CENTS, settleRace, unitPrice, runningCostBasis } from "@sodapop/shared";
 import {
   ADMIN,
   acknowledgements,
   createTestApp,
   createVerifiedMember,
   createVerifiedStable,
+  daysFromToday,
+  goLive,
   sampleListing,
   signIn,
   signUp,
+  statementsDuring,
   today,
   type Agent,
   type TestApp,
@@ -132,6 +135,29 @@ describe("listing and review", () => {
     const page = await owner.get(`/api/offerings/${slug}`).expect(200);
     expect(page.body.status).toBe("live");
     expect(page.body.compliance.securitiesPath).toBe("reg_cf");
+  });
+
+  it("refuses a purse split that pays out far more than the purse", async () => {
+    const listing = sampleListing(stableId, {}, "Generous Split");
+    // 20% of the purse to every horse from sixth down: 140% with seven starters, 240% with twelve.
+    const purseSchedule = { ...listing.purseSchedule, placeBps: [6_000, 2_000, 1_000, 500, 500], alsoRan: { kind: "bps_each", bps: 2_000 } };
+    const refused = await owner.post("/api/manage/listings").send({ ...listing, purseSchedule }).expect(400);
+    expect(refused.body.error.code).toBe("validation_failed");
+    expect(refused.body.error.fields["purseSchedule.placeBps"]).toBe(
+      "With 7 starters this pays out 140% of the purse. The most a purse split can pay is 125%",
+    );
+    // 5% each off the top would leave the winner nothing in a field of twenty-five.
+    const offTheTop = { ...listing.purseSchedule, alsoRan: { kind: "bps_each_off_top", bps: 500 } };
+    const nothingLeft = await owner.post("/api/manage/listings").send({ ...listing, purseSchedule: offTheTop }).expect(400);
+    expect(nothingLeft.body.error.fields["purseSchedule.placeBps"]).toMatch(/leave the winner nothing/);
+  });
+
+  it("refuses terms too large to keep books for, in plain words", async () => {
+    const huge = sampleListing(stableId, { valuationCents: MAX_CENTS }, "Heavy Purse");
+    const refused = await owner.post("/api/manage/listings").send(huge).expect(400);
+    expect(refused.body.error.message).toBe(
+      "With this valuation, reserve and setup costs, all the shares together would cost more than $50,000,000,000, which is the most SodaPop keeps books for.",
+    );
   });
 });
 
@@ -258,6 +284,21 @@ describe("closing", () => {
     // No more reservations, payments or refunds once closed.
     await alice.agent.post(`/api/offerings/${offeringId}/reservations`).send({ units: 1, acknowledgements }).expect(409);
     await owner.post(`/api/manage/offerings/${offeringId}/close`).send({}).expect(409);
+  });
+
+  it("answers in plain words when a horse's saved terms are too large to close on", async () => {
+    // Terms like these can no longer be saved. A listing saved before that was checked still gets an answer, not a server error.
+    const heavy = await goLive(owner, admin, sampleListing(stableId, { minUnitsToClose: 1 }, "Heavy Going"));
+    const erin = await createVerifiedMember(test, admin, "erin@example.test", "Erin Example");
+    const reserved = await erin.agent.post(`/api/offerings/${heavy.id}/reservations`).send({ units: 1, acknowledgements }).expect(201);
+    await owner.post(`/api/manage/subscriptions/${reserved.body.id}/fund`).send({ paymentMethod: "wire", paymentReference: null }).expect(200);
+    await test.ctx.db.query(`UPDATE offerings SET valuation_cents = $2 WHERE id = $1`, [heavy.id, MAX_CENTS]);
+    const refused = await owner.post(`/api/manage/offerings/${heavy.id}/close`).send({}).expect(400);
+    expect(refused.body.error.message).toMatch(/all the shares together would cost more than \$50,000,000,000/);
+    // Nothing was closed, so with terms that fit it closes as usual.
+    await test.ctx.db.query(`UPDATE offerings SET valuation_cents = $2 WHERE id = $1`, [heavy.id, dollars(60_000)]);
+    const closed = await owner.post(`/api/manage/offerings/${heavy.id}/close`).send({}).expect(200);
+    expect(closed.body.unitsSold).toBe(1);
   });
 
   it("shows the books to owners and managers only", async () => {
@@ -484,6 +525,76 @@ describe("distributions and capital calls", () => {
     expect(await balanceOf()).toBe(before);
   });
 
+  it("refuses a payout or a call for money that comes to less than a cent a share", async () => {
+    // With 1,000 shares, under $10 cannot be shared out fairly: the odd cents all go to the largest owners,
+    // and a hundred payouts of one cent would pay them the whole dollar.
+    const before = await balanceOf();
+    const payout = await owner
+      .post(`/api/manage/offerings/${offeringId}/distributions`)
+      .send({ declaredOn: today(), totalCents: 999, memo: "A little each", kind: "earnings" })
+      .expect(400);
+    expect(payout.body.error.message).toBe("A payout has to come to at least one cent a share: $10 for this horse's 1,000 shares.");
+    expect(payout.body.error.fields.totalCents).toBe("Enter at least $10");
+    const call = await owner
+      .post(`/api/manage/offerings/${offeringId}/capital-calls`)
+      .send({ calledOn: today(), dueOn: today(), totalCents: 999, purpose: "Small change" })
+      .expect(400);
+    expect(call.body.error.message).toBe("A call for money has to come to at least one cent a share: $10 for this horse's 1,000 shares.");
+    expect(call.body.error.fields.totalCents).toBe("Enter at least $10");
+    expect(await balanceOf()).toBe(before);
+
+    // A cent a share is the least that can be paid, and then every owner gets a cent for each share.
+    const smallest = await owner
+      .post(`/api/manage/offerings/${offeringId}/distributions`)
+      .send({ declaredOn: today(), totalCents: 1_000, memo: "A cent a share", kind: "earnings" })
+      .expect(201);
+    const view = await owner.get(`/api/manage/offerings/${offeringId}`).expect(200);
+    const lines: { units: number; amountCents: number }[] = view.body.distributions.find((d: { id: string }) => d.id === smallest.body.id).lines;
+    expect(lines).toHaveLength(4);
+    for (const line of lines) expect(line.amountCents).toBe(line.units);
+    await owner.post(`/api/manage/distributions/${smallest.body.id}/cancel`).send({}).expect(200);
+    expect(await balanceOf()).toBe(before);
+  });
+
+  it("writes every owner's line of a payout or a call in one statement", async () => {
+    const linesWritten = (statements: string[], table: string) => statements.filter((sql) => sql.startsWith(`INSERT INTO ${table} `));
+    let payoutId = "";
+    const payout = await statementsDuring(test, async () => {
+      const declared = await owner
+        .post(`/api/manage/offerings/${offeringId}/distributions`)
+        .send({ declaredOn: today(), totalCents: dollars(500), memo: "Counted", kind: "earnings" })
+        .expect(201);
+      payoutId = declared.body.id;
+    });
+    expect(linesWritten(payout, "distribution_lines")).toHaveLength(1);
+    let callId = "";
+    const call = await statementsDuring(test, async () => {
+      const created = await owner
+        .post(`/api/manage/offerings/${offeringId}/capital-calls`)
+        .send({ calledOn: today(), dueOn: today(), totalCents: dollars(500), purpose: "Counted" })
+        .expect(201);
+      callId = created.body.id;
+    });
+    expect(linesWritten(call, "capital_call_lines")).toHaveLength(1);
+
+    // The lines are what they always were: one for each of the four owners, largest first, adding up to the total.
+    const view = await owner.get(`/api/manage/offerings/${offeringId}`).expect(200);
+    const holders: { userId: string; units: number }[] = view.body.holders;
+    const expected = holders.map((holder) => ({ userId: holder.userId, units: holder.units, amountCents: (dollars(500) * holder.units) / 1_000 }));
+    const strip = (lines: { userId: string; units: number; amountCents: number }[]) =>
+      lines.map((line) => ({ userId: line.userId, units: line.units, amountCents: line.amountCents }));
+    expect(strip(view.body.distributions.find((d: { id: string }) => d.id === payoutId).lines)).toEqual(expected);
+    expect(strip(view.body.capitalCalls.find((c: { id: string }) => c.id === callId).lines)).toEqual(expected);
+    const ids = await test.ctx.db.query(
+      `SELECT id FROM distribution_lines WHERE distribution_id = $1 UNION ALL SELECT id FROM capital_call_lines WHERE capital_call_id = $2`,
+      [payoutId, callId],
+    );
+    expect(new Set(ids.map((row) => row.id)).size).toBe(8);
+
+    await owner.post(`/api/manage/distributions/${payoutId}/cancel`).send({}).expect(200);
+    await owner.post(`/api/manage/capital-calls/${callId}/cancel`).send({}).expect(200);
+  });
+
   it("raises a capital call pro rata and books money only when it arrives", async () => {
     const before = await balanceOf();
     const call = await owner
@@ -494,7 +605,7 @@ describe("distributions and capital calls", () => {
     // Only one open call at a time.
     await owner
       .post(`/api/manage/offerings/${offeringId}/capital-calls`)
-      .send({ calledOn: today(), dueOn: today(), totalCents: dollars(1), purpose: "Another one" })
+      .send({ calledOn: today(), dueOn: today(), totalCents: dollars(10), purpose: "Another one" })
       .expect(409);
 
     const view = await owner.get(`/api/manage/offerings/${offeringId}`).expect(200);
@@ -523,6 +634,33 @@ describe("distributions and capital calls", () => {
     await owner.post(`/api/manage/capital-calls/${call.body.id}/cancel`).send({}).expect(409);
   });
 
+  it("does not let the stable waive its own part of a call", async () => {
+    const call = await owner
+      .post(`/api/manage/offerings/${offeringId}/capital-calls`)
+      .send({ calledOn: today(), dueOn: today(), totalCents: dollars(1_000), purpose: "Feed and bedding" })
+      .expect(201);
+    const view = await owner.get(`/api/manage/offerings/${offeringId}`).expect(200);
+    const stableUserId: string = view.body.holders.find((holder: { isStable: boolean }) => holder.isStable).userId;
+    const lines: { id: string; userId: string; amountCents: number }[] = view.body.capitalCalls.find((c: { id: string }) => c.id === call.body.id).lines;
+    const stableLine = lines.find((line) => line.userId === stableUserId)!;
+    expect(stableLine.amountCents).toBe(dollars(890));
+
+    // Waiving it would leave the other owners to carry the cost: the stable holds 890 of the 1,000 shares.
+    const before = await balanceOf();
+    const refused = await owner.post(`/api/manage/capital-calls/${call.body.id}/lines/${stableLine.id}`).send({ action: "waived" }).expect(409);
+    expect(refused.body.error.message).toBe("The stable's principals cannot waive their own part of a call.");
+    const still = await owner.get(`/api/manage/offerings/${offeringId}`).expect(200);
+    const stillOwed = still.body.capitalCalls.find((c: { id: string }) => c.id === call.body.id).lines.find((line: { id: string }) => line.id === stableLine.id);
+    expect(stillOwed.status).toBe("due");
+
+    // A member's part can still be waived, and the stable's own part paid.
+    for (const line of lines) {
+      const action = line.id === stableLine.id ? { action: "paid", paymentMethod: "wire", paymentReference: null } : { action: "waived" };
+      await owner.post(`/api/manage/capital-calls/${call.body.id}/lines/${line.id}`).send(action).expect(200);
+    }
+    expect(await balanceOf()).toBe(before + dollars(890));
+  });
+
   it("exports the owner list for the stewards without formulas", async () => {
     const csv = await owner.get(`/api/manage/offerings/${offeringId}/owners.csv`).expect(200);
     expect(csv.headers["content-type"]).toMatch(/text\/csv/);
@@ -533,6 +671,25 @@ describe("distributions and capital calls", () => {
 });
 
 describe("wind-up", () => {
+  it("takes a wind-up date only from the day the offering closed to today", async () => {
+    const windUp = { reason: "sold", note: "Sold privately to another stable for a fair price." };
+    const future = await owner
+      .post(`/api/manage/offerings/${offeringId}/wind-up`)
+      .send({ ...windUp, effectiveOn: daysFromToday(1) })
+      .expect(400);
+    expect(future.body.error.message).toBe("The wind-up date cannot be in the future.");
+    expect(future.body.error.fields.effectiveOn).toBe("Use today's date or earlier");
+    // The offering closed today, so yesterday is before the co-ownership began.
+    const early = await owner
+      .post(`/api/manage/offerings/${offeringId}/wind-up`)
+      .send({ ...windUp, effectiveOn: daysFromToday(-1) })
+      .expect(400);
+    expect(early.body.error.message).toBe("The wind-up date is before the offering closed. A co-ownership cannot end before it began.");
+    expect(early.body.error.fields.effectiveOn).toBe("Use the day the offering closed or later");
+    const page = await owner.get(`/api/offerings/${slug}`).expect(200);
+    expect(page.body.status).toBe("active");
+  });
+
   it("needs the account emptied by a final distribution first", async () => {
     const windUp = { reason: "sold", note: "Sold privately to another stable for a fair price.", effectiveOn: today() };
     const early = await owner.post(`/api/manage/offerings/${offeringId}/wind-up`).send(windUp).expect(409);

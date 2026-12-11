@@ -27,6 +27,31 @@ describe("SodaPop's calendar", () => {
     }
   });
 
+  it("begins a day at its first moment when the clocks skip midnight or come back to it", () => {
+    // Havana's clocks go from midnight straight to 1 am on Mar 8, 2026, so that day begins at 1 am.
+    expect(startOfDayIn("America/Havana", "2026-03-07").toISOString()).toBe("2026-03-07T05:00:00.000Z");
+    expect(startOfDayIn("America/Havana", "2026-03-08").toISOString()).toBe("2026-03-08T05:00:00.000Z");
+    expect(startOfDayIn("America/Havana", "2026-03-09").toISOString()).toBe("2026-03-09T04:00:00.000Z");
+    // Amman's went back from 1 am to midnight on Oct 29, 2021: the day begins at the first of its two midnights.
+    expect(startOfDayIn("Asia/Amman", "2021-10-29").toISOString()).toBe("2021-10-28T21:00:00.000Z");
+    const days = [
+      ["America/Havana", "2026-03-08"],
+      ["America/Santiago", "2026-09-06"],
+      ["Atlantic/Azores", "2026-03-29"],
+      ["Asia/Amman", "2021-10-29"],
+      ["Antarctica/Casey", "2023-03-09"],
+    ] as const;
+    for (const [zone, day] of days) {
+      const start = startOfDayIn(zone, day);
+      expect(dateIn(zone, start)).toBe(day);
+      expect(dateIn(zone, new Date(start.getTime() - 1))).toBe(addCalendarDays(day, -1));
+    }
+    // New York changes its clocks at 2 am, so its days begin where they always did.
+    expect(startOfDayIn(NEW_YORK, "2026-03-08").toISOString()).toBe("2026-03-08T05:00:00.000Z");
+    expect(startOfDayIn(NEW_YORK, "2026-11-01").toISOString()).toBe("2026-11-01T04:00:00.000Z");
+    expect(startOfDayIn(NEW_YORK, "2026-12-19").toISOString()).toBe("2026-12-19T05:00:00.000Z");
+  });
+
   it("counts and adds calendar days, and names the zone plainly", () => {
     expect(addCalendarDays("2026-12-31", 1)).toBe("2027-01-01");
     expect(addCalendarDays("2026-03-01", -1)).toBe("2026-02-28");

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { dollars } from "../src/money.ts";
+import { dollars, MAX_CENTS } from "../src/money.ts";
 import {
   closingStatement,
   priceOffering,
   stakeSummary,
   unitPrice,
+  validateOfferingTerms,
   type OfferingTerms,
 } from "../src/offering.ts";
 
@@ -146,5 +147,28 @@ describe("validation", () => {
     expect(() => unitPrice({ ...base, placementFeeBps: 2_000 })).toThrow(RangeError);
     expect(() => unitPrice({ ...base, reserveMonths: 40 })).toThrow(RangeError);
     expect(() => unitPrice({ ...base, valuationCents: -1 })).toThrow(RangeError);
+  });
+
+  it("refuses terms whose amounts would be too large to keep books for", () => {
+    // The valuation is the most a single amount can be; the reserve, the setup costs and the fee then take the
+    // price of all the shares together past it.
+    const huge: OfferingTerms = { ...base, valuationCents: MAX_CENTS, placementFeeBps: 100 };
+    const tooMuch = "all the shares together would cost more than $50,000,000,000";
+    expect(() => validateOfferingTerms(huge)).toThrow(tooMuch);
+    expect(() => unitPrice(huge)).toThrow(tooMuch);
+    expect(() => priceOffering(huge)).toThrow(tooMuch);
+    expect(() => closingStatement(huge, 1)).toThrow(tooMuch);
+    expect(() => validateOfferingTerms({ ...base, monthlyCostCents: MAX_CENTS + 1 })).toThrow(
+      "the monthly cost cannot be more than $50,000,000,000",
+    );
+    // Terms that pass can always be priced and closed on, however few shares sell.
+    const large: OfferingTerms = { ...base, valuationCents: dollars(49_000_000_000), reserveMonths: 0, setupCostsCents: 0, placementFeeBps: 100 };
+    validateOfferingTerms(large);
+    expect(priceOffering(large).fullySubscribed.grossRaisedCents).toBeLessThanOrEqual(MAX_CENTS);
+    for (const unitsSold of [0, 1, 350, 700]) {
+      const statement = closingStatement(large, unitsSold);
+      expect(statement.reserveFundedCents).toBeGreaterThanOrEqual(0);
+      expect(Math.abs(statement.netCashToSellerCents)).toBeLessThanOrEqual(MAX_CENTS);
+    }
   });
 });

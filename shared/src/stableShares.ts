@@ -7,7 +7,7 @@
  * backend stores and enforces them, and the pages show what they return.
  */
 
-import { assertCents, MAX_CENTS, type Bps, type Cents } from "./money.ts";
+import { assertCents, divideRounded, MAX_CENTS, type Bps, type Cents } from "./money.ts";
 
 export const STABLE_SHARE_LIMITS = {
   minUnits: 10,
@@ -70,7 +70,13 @@ export function stableFeeYearlyCents(paidInCents: Cents, feeBps: Bps): Cents {
   return Math.round((paidInCents * feeBps) / 10_000);
 }
 
-/** The stable's fee for one month: a twelfth of the yearly fee, rounded to the cent. */
+/**
+ * The stable's fee for a typical month: a plain twelfth of the yearly fee, rounded to the cent.
+ *
+ * This is an illustration, for pages that say what the fee comes to. What a given month is charged is
+ * `stableFeeForMonth`: it can differ from this by a cent, so that twelve months never come to more than the
+ * yearly fee, and the month the shares were issued in is charged by the day.
+ */
 export function stableFeeMonthlyCents(paidInCents: Cents, feeBps: Bps): Cents {
   assertCents(paidInCents, "money paid in");
   return Math.round((paidInCents * feeBps) / 120_000);
@@ -150,6 +156,32 @@ export interface LookThrough {
   stableUnitsInHorse: number;
   /** The most shares of the horse one member may hold. */
   cap: number;
+}
+
+/**
+ * The most of a horse its stable could end up holding while the horse's shares are still on sale: every share
+ * members need not buy for the listing to close. A listing closes only once its minimum, and at least one share,
+ * is paid for. Shares already paid for do not lower it, because a paid reservation can still be refunded.
+ */
+export function stableUnitsWhileOpen(unitsTotal: number, minUnitsToClose: number): number {
+  return unitsTotal - Math.max(minUnitsToClose, 1);
+}
+
+/**
+ * A member's part of an amount of a horse's money through the stable, to the nearest cent: the amount, times their
+ * part of the stable, times the stable's part of the horse. Whole-number arithmetic, a half cent rounding away
+ * from zero, so no figure is a cent off the way a product of fractions can be.
+ */
+export function moneyThroughStable(
+  amountCents: Cents,
+  memberStableUnits: number,
+  fundUnitsTotal: number,
+  stableUnitsInHorse: number,
+  horseUnitsTotal: number,
+): Cents {
+  if (fundUnitsTotal <= 0 || horseUnitsTotal <= 0) return 0;
+  const numerator = BigInt(amountCents) * BigInt(memberStableUnits) * BigInt(stableUnitsInHorse);
+  return Number(divideRounded(numerator, BigInt(fundUnitsTotal) * BigInt(horseUnitsTotal)));
 }
 
 /** Whether direct shares plus shares through the stable stay within the horse's limit. Exact: no rounding. */
@@ -283,14 +315,63 @@ export function formatFeeMonth(month: string): string {
   return date.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
-/** Every month from the one the shares were issued in to the current one, oldest first. */
-export function feeMonthsSince(closedOn: string, today: string): string[] {
+/** The days in a calendar month: 29 for "2024-02". */
+function daysInMonth(month: string): number {
+  return new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+}
+
+/** Whole calendar months from one month to another: 1 from "2026-11" to "2026-12". */
+function monthsBetween(from: string, to: string): number {
+  return (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
+}
+
+/**
+ * The days of the month the shares were issued in that the fee is charged for: from the issue day to the month's
+ * last day, counting both, out of the days in that month.
+ */
+export function issueMonthDays(issuedOn: string): { charged: number; inMonth: number } {
+  const inMonth = daysInMonth(issuedOn.slice(0, 7));
+  return { charged: inMonth - Number(issuedOn.slice(8, 10)) + 1, inMonth };
+}
+
+/**
+ * The stable's fee for one calendar month ("2026-12"), given its fee for a year and the day its shares were issued.
+ *
+ * A stable is never charged more than its yearly fee in any twelve months:
+ *  - the month the shares were issued in is charged by the day, for the days in `issueMonthDays`;
+ *  - each whole month after that is a twelfth of the yearly fee, with the cents a twelfth leaves over placed so
+ *    that any twelve months in a row add up to the yearly fee exactly;
+ *  - a month before the shares were issued costs nothing.
+ *
+ * Every figure is rounded down, in whole numbers, so the months together never come to more than the fee.
+ */
+export function stableFeeForMonth(feeYearlyCents: Cents, issuedOn: string, month: string): Cents {
+  assertCents(feeYearlyCents, "yearly fee");
+  if (feeYearlyCents < 0) throw new RangeError("yearly fee must not be negative");
+  if (!isFeeMonth(month)) throw new RangeError(`month must be written like 2026-12, got ${month}`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(issuedOn)) throw new RangeError(`issue day must be written like 2026-12-11, got ${issuedOn}`);
+  const yearly = BigInt(feeYearlyCents);
+  const wholeMonths = monthsBetween(issuedOn.slice(0, 7), month);
+  if (wholeMonths < 0) return 0;
+  if (wholeMonths === 0) {
+    const days = issueMonthDays(issuedOn);
+    return Number((yearly * BigInt(days.charged)) / BigInt(12 * days.inMonth));
+  }
+  const through = (months: number) => (yearly * BigInt(months)) / 12n;
+  return Number(through(wholeMonths) - through(wholeMonths - 1));
+}
+
+/**
+ * The months whose fee can be charged, oldest first: from the month the shares were issued in to the last month
+ * that has ended. A month is charged once it is over, so the month still running is not among them.
+ */
+export function feeMonthsSince(issuedOn: string, today: string): string[] {
   const months: string[] = [];
-  let year = Number(closedOn.slice(0, 4));
-  let month = Number(closedOn.slice(5, 7));
+  let year = Number(issuedOn.slice(0, 4));
+  let month = Number(issuedOn.slice(5, 7));
   const lastYear = Number(today.slice(0, 4));
   const lastMonth = Number(today.slice(5, 7));
-  while (year < lastYear || (year === lastYear && month <= lastMonth)) {
+  while (year < lastYear || (year === lastYear && month < lastMonth)) {
     months.push(`${year}-${String(month).padStart(2, "0")}`);
     month += 1;
     if (month > 12) {
@@ -301,7 +382,7 @@ export function feeMonthsSince(closedOn: string, today: string): string[] {
   return months;
 }
 
-/** The date a month's fee is booked on: the last day of the month, or today while the month is still running. */
+/** The date a month's fee is booked on: the last day of the month. A month is charged once it has ended, so this is never after today. */
 export function feeEntryDate(month: string, today: string): string {
   const year = Number(month.slice(0, 4));
   const monthIndex = Number(month.slice(5, 7));

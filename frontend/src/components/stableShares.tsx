@@ -108,6 +108,7 @@ export function TermsSlip({
                 detail={`${pct(closing.feeBps)} of the ${usd(closing.paidInCents)} members paid in`}
                 value={`${usd2(closing.feeYearlyCents)} a year`}
               />
+              {/* A plain twelfth, to give an idea. A month can be charged a cent more or less, and the first one by the day. */}
               <ReceiptLine label="Charged each month" value={usd2(closing.feeMonthlyCents)} />
             </>
           ) : (
@@ -117,6 +118,7 @@ export function TermsSlip({
                 detail={`${pct(terms.feeBps)} of ${usd(terms.raiseIfSoldCents)}`}
                 value={`${usd2(terms.feeYearlyIfSoldCents)} a year`}
               />
+              {/* A plain twelfth, to give an idea: see the note above. */}
               <ReceiptLine label="Charged each month" value={usd2(terms.feeMonthlyIfSoldCents)} />
             </>
           )}

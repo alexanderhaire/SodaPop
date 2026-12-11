@@ -27,7 +27,10 @@ state takes for its horsemen's group or injury fund, and the charges for
 starting. Presets carry the local numbers for Kentucky, New York, California
 and Florida, with a general one for other states and one for harness racing,
 and the stable can enter the track bookkeeper's statement instead when it
-differs.
+differs. A split a stable writes itself is checked when it is set. It has to
+pay the winner something, and it may not pay out more than 125% of the purse in
+any field of 2 to 20 starters. The line is above 100% because a few tracks pay
+every starter a little on top of the places.
 
 **A horse costs money every month whether it runs or not.** Training fees, the
 vet, the farrier, transport, insurance, bookkeeping. Each listing shows its own
@@ -36,7 +39,9 @@ with races in it.
 
 **Everything is divided by shares.** Payouts, calls for more money when the
 reserve runs low, and the final balance when the horse is sold, claimed or
-retired.
+retired. A payout or a call has to come to at least a cent a share, so no
+owner's line is worth nothing; a final payout pays whatever is left. The stable
+owes its own part of a call and cannot waive it.
 
 **The picture is not flattering, and the site says so.** The average starter
 in the United States earned about $33,000 in purses in 2025, against $50,000 to
@@ -93,12 +98,18 @@ percentage a year and in dollars.
 shares, where the stable holds 80 shares of a horse, owns the same as 2.4 of
 that horse's shares. That counts toward the horse's limit on what one
 member may hold, whether they then reserve shares in the horse or more shares
-in the stable, and the horse's page tells them before they reserve. Each
-member's statement shows their part of the stable's account and of each horse's
-purses and bills.
+in the stable, and the horse's page tells them before they reserve. What a
+member has in their own name is what they have reserved while the horse's
+shares are on sale, and afterwards what they hold now plus what their open bids
+in the practice market would add. While a horse's shares are on sale, its
+stable is counted as holding every share the listing could close without
+selling. Each member's statement shows their part of the stable's account and
+of each horse's purses and bills.
 
 **Fees are charged once.** The stable's fee is a percentage a year of the
-money members paid in, charged monthly. Every management fee a horse pays the
+money members paid in, charged a month at a time once the month has ended. The
+month the shares were issued in is charged by the day, and no twelve months
+come to more than the yearly fee. Every management fee a horse pays the
 stable after the shares are issued goes into the stable's account, so members
 do not pay a horse's fee on top of the stable's. The stable's part of each
 horse's payouts comes into the same account, and its part of each call for more

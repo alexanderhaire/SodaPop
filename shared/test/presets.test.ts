@@ -16,7 +16,7 @@ import {
   type PursePresetId,
 } from "../src/presets.ts";
 import { breakEven, projectYear, runningCostBasis, validateRacingAssumptions } from "../src/projection.ts";
-import { purseTable, validatePurseSchedule } from "../src/purse.ts";
+import { pursePaidBps, purseRuleProblem, purseTable, validatePurseSchedule } from "../src/purse.ts";
 import { costProfileSchema, purseScheduleSchema, raceTermsSchema, racingAssumptionsSchema } from "../src/schemas.ts";
 import { settleRace, validateRaceTerms } from "../src/settlement.ts";
 
@@ -35,6 +35,24 @@ describe("purse presets", () => {
       }
     });
   }
+
+  it("all stay within what a purse split may pay, up to a field of twenty", () => {
+    const most = (Object.keys(PURSE_PRESETS) as PursePresetId[]).map((id) => {
+      const schedule = purseScheduleFromPreset(id);
+      expect(purseRuleProblem(schedule), id).toBeNull();
+      return Math.max(...Array.from({ length: 19 }, (_, index) => pursePaidBps(schedule, index + 2)));
+    });
+    // Churchill's 1.5% to each also-ran is the most any of them pays: 116.5% with twenty starters.
+    expect(Math.max(...most)).toBe(11_650);
+    // A split that pays far more than the purse is refused where a listing is checked.
+    const generous = { ...purseScheduleFromPreset("standard"), alsoRan: { kind: "bps_each" as const, bps: 2_000 } };
+    const checked = purseScheduleSchema.safeParse(generous);
+    expect(checked.success).toBe(false);
+    expect(checked.error?.issues[0]).toMatchObject({
+      path: ["placeBps"],
+      message: "With 7 starters this pays out 138% of the purse. The most a purse split can pay is 125%",
+    });
+  });
 
   it("matches published examples", () => {
     // Saratoga 2026: a dead heat for first in a $120,000 race paid each horse $45,000.

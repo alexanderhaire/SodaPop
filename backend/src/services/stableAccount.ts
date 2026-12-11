@@ -1,11 +1,20 @@
 /**
  * The stable's own account, once it has sold shares in itself.
  *
- * From the day those shares are issued, money between the stable and its
+ * From the moment those shares are issued, money between the stable and its
  * horses goes through this account: its part of each horse's payouts comes
  * in, its part of each horse's calls goes out, and the management fees it
  * takes from its horses come in, so the stable's owners are not charged twice
  * for the same work. The horse books call the hooks below as money moves.
+ *
+ * What goes through the account is decided by when a record was made, never
+ * by the date typed on it. A payout a horse declares, a call it makes or a fee
+ * it pays after the stable's shares were issued is the stable's owners' to
+ * receive or to pay, whatever date it carries; the same things recorded before
+ * that moment stay with the stable's principals, even when they are settled
+ * later. An entry here takes the date typed on the horse's books, or the day
+ * the shares were issued when that is later, so nothing in the account is
+ * dated before it opened.
  */
 
 import { formatUsd, type StableAccountCategory } from "@sodapop/shared";
@@ -76,6 +85,23 @@ export function sharesIssuedOn(fund: Row): string {
 }
 
 /**
+ * Whether a record on a horse's books (a payout, a call) was made at or after the moment the stable's shares
+ * were issued. Both times are the database's own, so a date typed on the record plays no part.
+ */
+function madeSinceIssue(fund: Row, record: Row): boolean {
+  const made = new Date(record.created_at).getTime();
+  const issued = new Date(fund.closed_at).getTime();
+  if (Number.isNaN(made) || Number.isNaN(issued)) throw new Error("cannot tell whether this record was made before the stable's shares were issued");
+  return made >= issued;
+}
+
+/** The date an entry takes in the stable's account: the date typed on the horse's books, or the issue day when that is later. */
+function accountDate(fund: Row, typed: string): string {
+  const issuedOn = sharesIssuedOn(fund);
+  return typed < issuedOn ? issuedOn : typed;
+}
+
+/**
  * The stable's running offering of shares, if the stable that manages this
  * horse has one, with the horse's name. Locks the offering's row, so money
  * moving on two horses of the same stable is posted one at a time.
@@ -97,8 +123,9 @@ async function fundForHorse(tx: Queryable, offeringId: string): Promise<Row | nu
 /**
  * A management fee was posted to a horse's account: the fee goes to the stable,
  * so it comes into the stable's account. A reversal on the horse reverses it
- * here too. Fees dated before the stable's shares were issued belonged to the
- * stable's principals and are left alone.
+ * here too. A fee posted while the stable has owners of its own is theirs
+ * whatever date was typed on it; one posted before its shares were issued was
+ * never mirrored here, so reversing it changes nothing here either.
  */
 export async function mirrorHorseFee(
   tx: Queryable,
@@ -111,7 +138,7 @@ export async function mirrorHorseFee(
     if (!mirrored) return;
     await postStableEntry(tx, {
       fundId: fund.id,
-      entryDate: horseEntry.entryDate,
+      entryDate: accountDate(fund, horseEntry.entryDate),
       category: "horse_fee",
       amountCents: -Number(mirrored.amount_cents),
       memo: `Reversal: ${mirrored.memo}`,
@@ -122,10 +149,9 @@ export async function mirrorHorseFee(
     });
     return;
   }
-  if (horseEntry.entryDate < sharesIssuedOn(fund)) return;
   await postStableEntry(tx, {
     fundId: fund.id,
-    entryDate: horseEntry.entryDate,
+    entryDate: accountDate(fund, horseEntry.entryDate),
     category: "horse_fee",
     amountCents: -horseEntry.amountCents,
     memo: `Management fee from ${fund.horse_name}: ${horseEntry.memo}`,
@@ -137,7 +163,10 @@ export async function mirrorHorseFee(
 
 /**
  * Lines of a horse's payout were marked paid. The stable's own line is paid into
- * its account, when the payout was declared after its shares were issued.
+ * its account when the payout was declared, on SodaPop, at or after the moment
+ * its shares were issued. The date typed on the payout does not decide it: a
+ * payout declared today with last month's date is still paid to the stable
+ * today, and the stable's owners share it.
  */
 export async function stablePayoutsReceived(
   tx: Queryable,
@@ -150,12 +179,12 @@ export async function stablePayoutsReceived(
   if (stableLines.length === 0) return;
   const fund = await fundForHorse(tx, offering.id);
   if (!fund) return;
-  const declaredOn = isoDateOf(distribution.declared_on);
-  if (declaredOn < sharesIssuedOn(fund)) return;
+  if (!madeSinceIssue(fund, distribution)) return;
+  const entryDate = accountDate(fund, isoDateOf(distribution.declared_on));
   for (const line of stableLines) {
     await postStableEntry(tx, {
       fundId: fund.id,
-      entryDate: declaredOn,
+      entryDate,
       category: "horse_payout",
       amountCents: Number(line.amount_cents),
       memo: `${fund.horse_name}: the stable's part of a payout (${distribution.memo})`,
@@ -167,16 +196,16 @@ export async function stablePayoutsReceived(
 }
 
 /**
- * The stable is paying its own part of a horse's call. When the call was made
- * after its shares were issued, the money comes out of the stable's account,
- * which must hold enough.
+ * The stable is paying its own part of a horse's call. When the call was made,
+ * on SodaPop, at or after the moment its shares were issued, the money comes
+ * out of the stable's account, which must hold enough. The date typed on the
+ * call does not decide it.
  */
 export async function stablePaysHorseCall(tx: Queryable, offering: Row, call: Row, line: Row, createdBy: string): Promise<void> {
   if (line.user_id !== offering.owner_user_id) return;
   const fund = await fundForHorse(tx, offering.id);
   if (!fund) return;
-  const calledOn = isoDateOf(call.called_on);
-  if (calledOn < sharesIssuedOn(fund)) return;
+  if (!madeSinceIssue(fund, call)) return;
   const amount = Number(line.amount_cents);
   const balance = await stableBalance(tx, fund.id);
   if (balance < amount) {

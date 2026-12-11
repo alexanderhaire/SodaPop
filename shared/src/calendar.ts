@@ -10,6 +10,8 @@
 export const DEFAULT_TIME_ZONE = "America/New_York";
 
 const DAY_MS = 86_400_000;
+/** No zone is more than a day from UTC, so a day begins within a day and a half of midnight UTC. */
+const SEARCH_SPAN_MS = 1.5 * DAY_MS;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -67,13 +69,26 @@ function offsetMs(timeZone: string, at: number): number {
   return asIfUtc - Math.floor(at / 1000) * 1000;
 }
 
-/** The moment a calendar day (YYYY-MM-DD) begins in the time zone. */
+/** The moment a calendar day (YYYY-MM-DD) begins in the time zone: the first moment that is on that day there. */
 export function startOfDayIn(timeZone: string, date: string): Date {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];
   const midnight = Date.UTC(year, month - 1, day);
-  // A second pass settles days on which the clocks change.
+  const begun = (at: number) => dateIn(timeZone, new Date(at)) >= date;
+  // Midnight by the zone's clocks. A second pass settles the days on which the clocks change during the day.
   const first = midnight - offsetMs(timeZone, midnight);
-  return new Date(midnight - offsetMs(timeZone, first));
+  const guess = midnight - offsetMs(timeZone, first);
+  if (begun(guess) && !begun(guess - 1)) return new Date(guess);
+  // The clocks changed at midnight itself. Where they skip it (Havana goes from midnight to 1 am) the day begins
+  // as they change; where they come back to it (Amman went from 1 am to midnight) it begins at the first of the
+  // two midnights. Either way it is the first moment on that day, found by halving a span that must hold it.
+  let before = midnight - SEARCH_SPAN_MS;
+  let onTheDay = midnight + SEARCH_SPAN_MS;
+  while (onTheDay - before > 1) {
+    const middle = before + Math.floor((onTheDay - before) / 2);
+    if (begun(middle)) onTheDay = middle;
+    else before = middle;
+  }
+  return new Date(onTheDay);
 }
 
 /** A calendar date some days later (or earlier, for a negative count). */
