@@ -18,6 +18,9 @@ coverage/
 playwright-report/
 test-results/
 
+# working copies made by coding assistants' helpers
+.claude/worktrees/
+
 # editor / OS
 .DS_Store
 .vscode/
