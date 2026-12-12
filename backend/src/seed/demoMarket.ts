@@ -67,7 +67,7 @@ import {
   type MoreHorses,
   type SampleMarket,
 } from "./sampleMarkets.ts";
-import { LEVELS, sharesAtStep } from "./sampleTraders.ts";
+import { LEVELS, PREMIUM, sharesAtStep } from "./sampleTraders.ts";
 import { joined } from "./sampleTools.ts";
 
 /** A run not heard from for this long stopped part way: the server running it ended. */
@@ -76,6 +76,26 @@ const STOPPED_AFTER = "3 minutes";
 /** The busy hours, in minutes after midnight in New York: about 7 in the morning to 11 at night. */
 const BUSY_OPENS = 7 * 60;
 const BUSY_CLOSES = 23 * 60;
+
+/**
+ * How far an order of the busy days reaches past the price it is placed around, in steps of the price, at most:
+ * its first price is up to half a step past it, rounded on to a step, and an order that takes three prices goes
+ * two steps further.
+ */
+const ORDER_REACH_STEPS = 4;
+
+/**
+ * The busy days' price, kept inside the limits the sample members' fair price has around the book value (PREMIUM,
+ * sampleTraders.ts) by as far as an order reaches past it. Every trade of the busy days is then at a price the
+ * sample members carry on from when the history ends. One outside their limits is no guide to them: they would
+ * take their orders away and form the book again around another price before they traded at all. Where the
+ * limits leave no room, at a book value of a few dollars, it is the price half way between them.
+ */
+export function busyPriceWithin(priceCents: number, bookValueCents: number, step: number): number {
+  const low = bookValueCents * (1 + PREMIUM.lowest) + ORDER_REACH_STEPS * step;
+  const high = bookValueCents * (1 + PREMIUM.highest) - ORDER_REACH_STEPS * step;
+  return low > high ? (low + high) / 2 : Math.min(Math.max(priceCents, low), high);
+}
 
 /** The same sequence every time, so every sample site has the same history. */
 function sequence(seed: number): () => number {
@@ -647,7 +667,11 @@ export async function seedDemoMarket(ctx: AppContext, market: SampleMarket = SOD
           mood = 0.6 * mood + 0.8 * gauss();
           heat = Math.exp(0.7 * mood);
         }
-        fair += shape.busy.pull * (drawnTo(anchor, at) - fair) + fair * shape.busy.wander * Math.sqrt(heat) * gauss();
+        fair = busyPriceWithin(
+          fair + shape.busy.pull * (drawnTo(anchor, at) - fair) + fair * shape.busy.wander * Math.sqrt(heat) * gauss(),
+          book,
+          tick,
+        );
         const buying = random() < 0.5;
         const roll = random();
         const prices = roll < shape.busy.onePrice ? 1 : roll < shape.busy.twoPrices ? 2 : 3;

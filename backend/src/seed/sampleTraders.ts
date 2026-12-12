@@ -82,7 +82,10 @@ export const WATCH_MS = 2 * 60_000;
 export const TURN_MS = { least: 6_000, most: 20_000 };
 /** The most trades sample members start in a day in Soda Pop's market; each other market has its own (sampleMarkets.ts). */
 export const DAILY_CAP = SODA_POP.traders.dailyCap;
-/** The fair price stays between the book value less 4% and the book value plus 10%. */
+/**
+ * The fair price stays between the book value less 4% and the book value plus 10%. The sample history's busy days
+ * keep inside the same limits (busyPriceWithin, demoMarket.ts), so the sample members carry on from its last trade.
+ */
 export const PREMIUM = { lowest: -0.04, highest: 0.1 } as const;
 /**
  * The premium it settles towards over hours of watching, as the sample history's does, and the one it starts

@@ -24,7 +24,7 @@ import { migrate } from "../src/db/migrate.ts";
 import { getState, setState } from "../src/platform.ts";
 import { DEMO_ACCOUNTS, DEV_DEMO_PASSWORD } from "../src/seed/accounts.ts";
 import { seedDemo } from "../src/seed/demo.ts";
-import { demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY, seedDemoMarkets } from "../src/seed/demoMarket.ts";
+import { busyPriceWithin, demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY, seedDemoMarket, seedDemoMarkets } from "../src/seed/demoMarket.ts";
 import { addSampleHorses } from "../src/seed/moreHorses.ts";
 import {
   MORE_HORSES_KEY,
@@ -41,6 +41,7 @@ import {
   newSampleTraderState,
   newSampleTraderStates,
   noteMarketView,
+  PREMIUM,
   sampleBand,
   sampleTraderKeys,
   sampleTradersTick,
@@ -174,6 +175,15 @@ async function horseOf(db: Db, offeringId: string) {
   return { offering, ledger, races, payouts, news, holdings: await holdingsOf(db, offeringId) };
 }
 
+/** The same numbers every run. */
+function sequence(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 4_294_967_296;
+  };
+}
+
 const offeringIdOf = async (db: Db, key: string) => (await sampleMarketRow(db, SAMPLE_MARKETS.find((market) => market.key === key)!))!.id as string;
 
 const publicHorses = async (app: Express) =>
@@ -229,10 +239,11 @@ describe("a new sample site", () => {
         [market.offeringId],
       );
       expect(Object.fromEntries(waiting.map((side) => [side.side, Number(side.prices) >= 10])), market.horseName).toEqual({ buy: true, sell: true });
-      // A share trades near what the books say it is worth.
+      // A share trades near what the books say it is worth: inside the limits the sample members' fair price keeps
+      // to, so they carry on from the last trade.
       const premium = market.stats.lastPriceCents! / market.bookValuePerShareCents! - 1;
-      expect(premium, market.horseName).toBeGreaterThan(-0.06);
-      expect(premium, market.horseName).toBeLessThan(0.12);
+      expect(premium, market.horseName).toBeGreaterThanOrEqual(PREMIUM.lowest);
+      expect(premium, market.horseName).toBeLessThanOrEqual(PREMIUM.highest);
       priced[market.horseName] = market.stats.lastPriceCents!;
     }
     // Five price levels, clearly apart.
@@ -483,20 +494,86 @@ describe("a top-up that cannot add a horse", () => {
   });
 });
 
+describe("a history made late in a busy day", () => {
+  it("keeps its busy days' price inside the sample members' limits, with room for an order's own prices", () => {
+    // Soda Pop's steps, at a book value of $100: the limits are $96 and $110, and an order's prices reach four steps.
+    expect(busyPriceWithin(10_000, 10_000, 25)).toBe(10_000);
+    expect(busyPriceWithin(11_500, 10_000, 25)).toBe(10_900);
+    expect(busyPriceWithin(9_000, 10_000, 25)).toBe(9_700);
+    // Lemon Lime's, at the book value it had when its history ended above the limit.
+    expect(busyPriceWithin(23_600, 21_360, 50)).toBeCloseTo(21_360 * 1.1 - 200, 6);
+    // Where the limits leave no room, at a book value of a few dollars, the price between them.
+    expect(busyPriceWithin(900, 400, 25)).toBeCloseTo(400 * 1.03, 6);
+  });
+
+  it("ends at a price the sample members carry on from, and they trade at once", async () => {
+    // A quarter past seven on a Friday evening in New York. Lemon Lime's history made then ended 10.25% over the
+    // book value, above the 10% the sample members' fair price keeps to: the last trade was no guide to them, and
+    // they took their bids away and formed the book again lower down before they traded at all.
+    const was = Date.now();
+    let at = Date.parse("2026-12-12T00:16:00Z");
+    vi.setSystemTime(at);
+    try {
+      const site = await newSite();
+      const said = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        expect(await seedDemo(site.ctx)).toBe(true);
+        // Soda Pop's history is left out: it takes longest, and it is not what is looked at here.
+        for (const market of MORE_MARKETS) expect(await seedDemoMarket(site.ctx, market), market.name).toBe(true);
+      } finally {
+        said.mockRestore();
+      }
+      const markets = (await request(site.app).get("/api/markets").expect(200)).body as MarketSummaryDto[];
+      const last = new Map<string, number>();
+      for (const market of MORE_MARKETS) {
+        const summary = markets.find((candidate) => candidate.horseName === market.name)!;
+        const premium = summary.stats.lastPriceCents! / summary.bookValuePerShareCents! - 1;
+        expect(premium, market.name).toBeGreaterThanOrEqual(PREMIUM.lowest);
+        expect(premium, market.name).toBeLessThanOrEqual(PREMIUM.highest);
+        const [newest] = await site.db.query(`SELECT COALESCE(MAX(seq), 0) AS seq FROM market_trades WHERE offering_id = $1`, [
+          summary.offeringId,
+        ]);
+        last.set(market.key, Number(newest!.seq));
+      }
+
+      // Half a dozen minutes of someone watching: a round every 13 seconds.
+      const ctx: AppContext = { ...site.ctx, config: { ...config, sampleTraders: true } };
+      const states = newSampleTraderStates();
+      const random = sequence(12_345);
+      for (let round = 0; round < 30; round += 1) {
+        at += 13_000;
+        vi.setSystemTime(at);
+        noteMarketView(at);
+        await sampleTradersRound(ctx, states, { now: at, random });
+      }
+      for (const market of MORE_MARKETS) {
+        const offeringId = await offeringIdOf(site.db, market.key);
+        const [made] = await site.db.query(`SELECT COUNT(*) AS n FROM market_trades WHERE offering_id = $1 AND seq > $2`, [
+          offeringId,
+          last.get(market.key),
+        ]);
+        expect(Number(made!.n), market.name).toBeGreaterThan(0);
+        // And the book the history left is still there: neither side was taken away to be formed again.
+        const book = await site.db.query(
+          `SELECT side, COUNT(DISTINCT limit_price_cents) AS prices FROM market_orders WHERE offering_id = $1 AND status = 'open' GROUP BY side`,
+          [offeringId],
+        );
+        for (const side of ["buy", "sell"]) {
+          expect(Number(book.find((row) => row.side === side)?.prices ?? 0), `${market.name} ${side}`).toBeGreaterThanOrEqual(LEVELS.fewest);
+        }
+      }
+    } finally {
+      vi.setSystemTime(was);
+    }
+  }, 240_000);
+});
+
 describe("sample members trading while someone watches", () => {
   // These stay last in this file: they trade in the new site's markets, which the tests above compare the others with.
   let ctx: AppContext;
   let at = SEEDED_AT;
   const offerings = new Map<string, string>();
 
-  /** The same numbers every run. */
-  function sequence(seed: number): () => number {
-    let state = seed >>> 0;
-    return () => {
-      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-      return state / 4_294_967_296;
-    };
-  }
   const pacing = sequence(1_041);
   /** The time of the next round, 6 to 20 seconds after the one before, with someone watching. */
   const next = () => {
