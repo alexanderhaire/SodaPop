@@ -112,7 +112,9 @@ const MOST_WAITING = 16;
 /**
  * After this long without a turn, the fair price starts again: from the last trade when that price lies within
  * PREMIUM of the book value, and otherwise from the book value plus the usual premium. A trade far from the book
- * value, such as one between two visitors, is no guide to it.
+ * value, such as one between two visitors, is no guide to it. One only a few steps of the price past the range
+ * (STALE_STEPS) still is: their own trades are a step or two past it while the fair price is at an end of its
+ * range, and it starts again from that end.
  */
 export const FORGET_MS = 10 * 60_000;
 /** A sample member's bid this many steps of the price above the fair price, or offer as far below it, is out of date. */
@@ -595,10 +597,15 @@ export async function sampleTradersTick(ctx: AppContext, state: SampleTraderStat
   // The fair price: drawn back towards the book value plus a premium that drifts within its limits, and wandering.
   const gauss = () => (random() + random() + random() + random() - 2) * Math.sqrt(3);
   if (state.fairCents === null || now - state.lastTurnAt > FORGET_MS) {
-    // It starts again from the last trade only when that is a price it could have had: one far from the book value,
-    // as after a trade between two visitors or a jump in the book value, is no guide (FORGET_MS).
+    // It starts again from the last trade only when that is a price it could have had, or one a few steps of the price
+    // past the range, as a trade of their own is while the fair price is at an end of it: then from that end. One
+    // far from the book value, as after a trade between two visitors or a jump in the book value, is no guide
+    // (FORGET_MS).
     const lastCents = last ? Number(last.price_cents) : null;
-    const guide = lastCents !== null && lastCents >= book * (1 + PREMIUM.lowest) && lastCents <= book * (1 + PREMIUM.highest);
+    const guide =
+      lastCents !== null &&
+      lastCents >= book * (1 + PREMIUM.lowest) - STALE_STEPS * step &&
+      lastCents <= book * (1 + PREMIUM.highest) + STALE_STEPS * step;
     state.premium = guide ? clamp(lastCents / book - 1, PREMIUM.lowest, PREMIUM.highest) : usualPremium;
     state.fairCents = book * (1 + state.premium);
   }

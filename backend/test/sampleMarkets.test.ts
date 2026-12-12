@@ -37,6 +37,7 @@ import {
 } from "../src/seed/sampleMarkets.ts";
 import {
   DAILY_CAP,
+  FORGET_MS,
   LEVELS,
   newSampleTraderState,
   newSampleTraderStates,
@@ -628,13 +629,26 @@ describe("sample members trading while someone watches", () => {
       typical.set(market.key, Math.max(1, typicalBar(bars, market.traders.pace)));
     }
 
+    // The last price of each history, which the sample members carry on from.
+    const lastPrice = new Map<string, number>();
+    for (const market of SAMPLE_MARKETS) {
+      const [last] = await db.query(`SELECT price_cents FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 1`, [
+        offerings.get(market.key),
+      ]);
+      lastPrice.set(market.key, Number(last!.price_cents));
+    }
+
     const states = newSampleTraderStates();
     const random = sequence(41);
     const turnsHad = new Map<string, number>();
     const ROUNDS = 120;
     for (let round = 0; round < ROUNDS; round += 1) {
       const results = await sampleTradersRound(ctx, states, { now: next(), random });
-      for (const key of results.keys()) turnsHad.set(key, (turnsHad.get(key) ?? 0) + 1);
+      for (const key of results.keys()) {
+        turnsHad.set(key, (turnsHad.get(key) ?? 0) + 1);
+        // After a market's first turn the price they trade around is still the history's last, give or take a little.
+        if (turnsHad.get(key) === 1) expect(Math.abs(states.get(key)!.fairCents! / lastPrice.get(key)! - 1), key).toBeLessThan(0.005);
+      }
     }
     // Every round of the timer brings a turn in Soda Pop's market; each other market has fewer, the quiet one fewest.
     expect(turnsHad.get(SODA_POP.key)).toBe(ROUNDS);
@@ -748,6 +762,48 @@ describe("sample members trading while someone watches", () => {
     } finally {
       await setState(fresh.db, cherryCola.mark, true);
     }
+  }, 60_000);
+
+  it("start again from the end of their range when the last trade is a few steps of the market's own price past it", async () => {
+    // Lemon Lime's market, whose step is a half dollar. This test stays the last to trade: it empties the offers.
+    const lemonLime = MORE_MARKETS.find((market) => market.key === "lemon-lime")!;
+    const offeringId = offerings.get(lemonLime.key)!;
+    const book = (await bookValuePerShare(fresh.db, (await sampleMarketRow(fresh.db, lemonLime))!))!;
+    const top = book * (1 + PREMIUM.highest);
+    const firstPast = Math.ceil(top / lemonLime.step) * lemonLime.step;
+    const buyer = await signIn(fresh.app, DEMO_ACCOUNTS.member, DEV_DEMO_PASSWORD);
+    const seller = await signIn(fresh.app, DEMO_ACCOUNTS.secondStable, DEV_DEMO_PASSWORD);
+    const random = sequence(23);
+    const state = newSampleTraderState();
+    /** Two visitors trade a share at `price`, above every offer; nobody watches for eleven minutes; then the sample members have a turn. */
+    const printAndWait = async (price: number) => {
+      await seller.post(`/api/offerings/${offeringId}/orders`).send({ side: "sell", units: 1, limitPriceCents: price }).expect(201);
+      const sweep = await buyer
+        .post(`/api/offerings/${offeringId}/orders`)
+        .send({ side: "buy", units: 400, limitPriceCents: price, insiderRole: null })
+        .expect(201);
+      await buyer.post(`/api/orders/${sweep.body.order.id}/cancel`).send({}).expect(200);
+      const [last] = await fresh.db.query(`SELECT price_cents FROM market_trades WHERE offering_id = $1 ORDER BY traded_at DESC, seq DESC LIMIT 1`, [
+        offeringId,
+      ]);
+      expect(Number(last!.price_cents)).toBe(price);
+      at += FORGET_MS + 60_000;
+      await sampleTradersTick(ctx, state, { now: next(), random, market: lemonLime });
+    };
+    // Four half dollars past the highest price the fair price could have, as a trade of their own may be while the
+    // price is up there: they start again from that highest price. Six steps past is as far as they allow, and the
+    // steps are this market's own: six of Soda Pop's quarter dollars would not reach this price.
+    const near = firstPast + 4 * lemonLime.step;
+    expect(near - top).toBeGreaterThan(6 * SODA_POP.step);
+    await printAndWait(near);
+    expect(Math.abs(state.fairCents! / top - 1)).toBeLessThan(0.005);
+    expect(state.premium).toBeGreaterThan(PREMIUM.highest - 0.003);
+    // Eight past it, though still a price their orders may stand at, is no guide: the market's usual premium again.
+    const far = firstPast + 8 * lemonLime.step;
+    expect(far).toBeLessThanOrEqual(sampleBand(book, lemonLime.step).highCents);
+    await printAndWait(far);
+    expect(Math.abs(state.fairCents! / (book * (1 + lemonLime.traders.usualPremium)) - 1)).toBeLessThan(0.005);
+    expect(Math.abs(state.premium - lemonLime.traders.usualPremium)).toBeLessThan(0.003);
   }, 60_000);
 
   it("size each market's book, band and six-hour span by that market's settings, and Soda Pop's as before", () => {

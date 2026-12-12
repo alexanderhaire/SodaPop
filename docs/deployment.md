@@ -230,10 +230,13 @@ The rules are the same in every market:
   reads among their orders and a `market.clear` line in the audit log.
 - **The fair price.** It stays between 4% below the book value and 10% above
   it. After ten minutes without a turn, and at each start, it starts again
-  from the last trade if that lies between those limits, and otherwise from
-  where the table says it settles. Each sample history's busy days keep
-  inside the same limits, by more than one order's prices reach, so the
-  sample members carry on from where a history ends.
+  from the last trade if that lies between those limits, from the nearer
+  limit if the last trade is no more than six steps of the price past it,
+  and otherwise from where the table says it settles. A trade of their own
+  can be a step past a limit while the fair price stands at it; a trade
+  further out, such as one between two visitors, is no guide. Each sample
+  history's busy days keep inside the same limits, by more than one order's
+  prices reach, so the sample members carry on from where a history ends.
 - **Who they are.** The sample members are looked up again every five
   minutes, and at once after the market refuses one of their orders. None is
   an account the sign-in page offers, or the administrator's.
@@ -556,14 +559,14 @@ the launch checklist. In short, before a member pays for a share:
 Tested on 9, 10, 11 and 12 December 2026, in the sandbox this version was
 built in:
 
-- The full test suite (543 tests, and one more that runs only on Postgres)
+- The full test suite (546 tests, and one more that runs only on Postgres)
   against the in-memory database, on 12 December, and the server's tests
-  against Postgres 16 the same day: 321 of them, that one included. The 13
-  that follow the sample members over simulated hours and days, and the 15
-  on the four later sample horses and on the sample members' trading in every
-  market, always use the in-memory database, whose clock they set. Every
-  database migration has also run on PostgreSQL 18 on Railway, the last two
-  on 11 December (below).
+  against Postgres 16 the same day: 324 of them, that one included. The 13 that
+  follow the sample members over simulated hours and days, the 16 on the four
+  later sample horses and on the sample members' trading in every market, and
+  the 2 on Soda Pop's history made at four in the morning, always use the
+  in-memory database, whose clock they set. Every database migration has also
+  run on PostgreSQL 18 on Railway, the last two on 11 December (below).
 - A review of the arithmetic, on 11 December: the practice market's rules, the
   money sums, the sample members and the trading screen's figures. Each
   finding was reproduced in a test or in a browser before it was fixed, and
@@ -839,23 +842,51 @@ built in:
   each, with 12 prices or more on each side of every book. Soda Pop's
   history, at the time the tests pin it, was trade for trade what it was. A
   test now makes the four histories at the time that failed.
+- A second gap of the same kind, closed on 12 December. While the fair price
+  stands at one of its limits, a trade of the sample members' own can be a
+  step past it. All five histories were made at the time Lemon Lime's ends
+  9.55% over its book value, and the sample members were followed for 900
+  rounds, three and a quarter hours of simulated watching: Lemon Lime's last
+  trade lay past the limit after 17 of them, by about one step at most, and
+  no other market's did after any. A break of ten minutes at such a moment
+  started the fair price again from where it usually settles, about 3.5%
+  lower, and the book formed again as in the fault above. The fair price now
+  starts again from the nearer limit when the last trade is no more than six
+  steps of the price past it. A test has two visitors trade four steps past
+  Lemon Lime's upper limit and then eight, with eleven minutes unwatched
+  after each: the sample members start again from the limit after the first
+  and from where the price usually settles after the second. Against the
+  rule as it was, that test failed. Another now holds each market's fair
+  price, after its first turn, to within half of one percent of its
+  history's last price.
+- Soda Pop's history at a second time of day, on 12 December. The tests that
+  hold it to what it was make it at half past ten in the morning, when its
+  busy days stay well inside the limits, so they would pass without the rule
+  that keeps them there. Made at four in the morning without that rule, its
+  busy days went under the lower limit: a trade at $86.75 on 2 December, at
+  a book value of $90.56, where the limit is $86.94. A test now makes it at
+  that time and holds every busy day's trade inside the limits around that
+  day's book value, and has the sample members trade at once from where it
+  ends, with 12 prices or more on each side of the book. Without the rule
+  it fails on that trade.
 - The production build with all of that, on 12 December, started as a host
-  would start it on an empty data folder with sample data. It made the five
-  histories in 34 seconds and logged nothing after its start-up lines. Eight
-  of the web app's pages, the health check and the sign-in's description
-  answered. The data API gave the list of five markets, one market and its
-  six-hour candles, answered an unknown horse and a name that is not a slug
-  with a 404, and a POST with a 405 that names the methods it takes. The
-  trading API turned away a request without a key and one with a made-up
-  key. The public MCP server answered one message and refused a list of two,
-  and the member's server turned a request without a key away and named the
-  way to sign in. The sample member signed in, left an order waiting in Lemon
-  Lime's market and cancelled it, and a sample member who trades on their
-  own could not be signed in to. Watched for 200 seconds, the sample members
-  made 26 trades: 7 in Soda Pop's market, 6 in Cherry Cola's, 5 in Lemon
-  Lime's, 5 in Sarsaparilla's and 3 in Root Beer Float's. Lemon Lime's last
-  price stood 9.78% over its book value, and its book kept 12 prices or more
-  on each side.
+  would start it on an empty data folder with sample data, once before the last
+  change to where the fair price starts again and once after, with the same
+  checks passing both times; the figures are from the second. It made the five
+  histories in 34 seconds and logged nothing after its start-up lines. Eight of
+  the web app's pages, the health check and the sign-in's description answered.
+  The data API gave the list of five markets, one market and its six-hour
+  candles, answered an unknown horse and a name that is not a slug with a 404,
+  and a POST with a 405 that names the methods it takes. The trading API turned
+  away a request without a key and one with a made-up key. The public MCP
+  server answered one message and refused a list of two, and the member's
+  server turned a request without a key away and named the way to sign in. The
+  sample member signed in, left an order waiting in Lemon Lime's market and
+  cancelled it, and a sample member who trades on their own could not be signed
+  in to. Watched for 200 seconds, the sample members made 29 trades: 10 in Soda
+  Pop's market, 6 in Lemon Lime's, 5 in Cherry Cola's, 5 in Root Beer Float's
+  and 3 in Sarsaparilla's. Lemon Lime's last price stood 9.08% over its book
+  value, and every book kept 13 prices or more on each side.
 - The web app in a real browser (Chromium), each part on a freshly loaded
   sample database, by scripts that click through the pages as a person would:
   - a member setting up a stable and writing a listing through every step, on
