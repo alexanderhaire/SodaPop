@@ -104,7 +104,8 @@ async function seedSampleTrades(): Promise<void> {
   while (!stopping) {
     try {
       await seedDemoMarkets(ctx);
-      if (!(await demoMarketUnderWay(db))) return;
+      // With the practice market off nothing is made, and a history still to come is not one to wait for.
+      if (!(await practiceMarketOn(db, config)) || !(await demoMarketUnderWay(db))) return;
       if (!toldWaiting)
         console.log("[seed] another server is making the sample trades, or one stopped part way through: checking again every minute");
       toldWaiting = true;

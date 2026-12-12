@@ -369,23 +369,37 @@ describe("a site seeded before the four horses were added", () => {
     expect(await counts(old.db)).toEqual({ users: before.users, offerings: before.offerings + 4 });
   });
 
-  it("refuses members' orders only in a horse whose history is not in yet", async () => {
+  it("refuses members' orders in each added horse from the moment it is there until its history is in, and in no other", async () => {
     const member = await signIn(old.app, DEMO_ACCOUNTS.member, DEV_DEMO_PASSWORD);
     const [cherryCola, lemonLime, sodaPop] = await Promise.all(["cherry-cola", "lemon-lime", "soda-pop"].map((key) => offeringIdOf(old.db, key)));
-    expect(await demoMarketUnderWay(old.db)).toBe(false);
-    const lemonLimeMark = MORE_MARKETS.find((market) => market.key === "lemon-lime")!.mark;
-    // As seedDemoMarkets marks a horse whose history is to come after the ones before it.
-    await setState(old.db, lemonLimeMark, "to come");
+    // The step that added each horse marked its history as still to come, so no order could slip in before it.
     expect(await demoMarketUnderWay(old.db)).toBe(true);
-    expect(await demoMarketUnderWay(old.db, lemonLime!)).toBe(true);
-    expect(await demoMarketUnderWay(old.db, cherryCola!)).toBe(false);
+    for (const market of MORE_MARKETS) {
+      expect(await getState(old.db, market.mark), market.name).toBe("to come");
+      const offeringId = await offeringIdOf(old.db, market.key);
+      expect(await demoMarketUnderWay(old.db, offeringId), market.name).toBe(true);
+      const refused = await sell(member, offeringId, 40_000).expect(409);
+      expect(refused.body.error.message, market.name).toBe(SAMPLE_TRADES_UNDER_WAY);
+    }
+    // Soda Pop's history is in, so his market trades meanwhile.
     expect(await demoMarketUnderWay(old.db, sodaPop!)).toBe(false);
-    const refused = await sell(member, lemonLime!, 40_000).expect(409);
-    expect(refused.body.error.message).toBe(SAMPLE_TRADES_UNDER_WAY);
-    // The other horses trade meanwhile. (Taken back at once, so the history to come finds the book empty.)
-    const placed = await sell(member, cherryCola!, 20_000).expect(201);
-    await member.post(`/api/orders/${placed.body.order.id}/cancel`).expect(200);
-    await old.db.query(`DELETE FROM platform_state WHERE key = $1`, [lemonLimeMark]);
+    const inSodaPop = await sell(member, sodaPop!, 13_000).expect(201);
+    await member.post(`/api/orders/${inSodaPop.body.order.id}/cancel`).expect(200);
+
+    // The histories are made one horse after another: a horse whose history is in trades while the rest wait.
+    // (Marked done by hand and put back, with the order taken back at once, so the history to come finds the
+    // book empty.)
+    const cherryColaMark = MORE_MARKETS.find((market) => market.key === "cherry-cola")!.mark;
+    await setState(old.db, cherryColaMark, true);
+    try {
+      expect(await demoMarketUnderWay(old.db, cherryCola!)).toBe(false);
+      expect(await demoMarketUnderWay(old.db, lemonLime!)).toBe(true);
+      const placed = await sell(member, cherryCola!, 20_000).expect(201);
+      await member.post(`/api/orders/${placed.body.order.id}/cancel`).expect(200);
+      await sell(member, lemonLime!, 40_000).expect(409);
+    } finally {
+      await setState(old.db, cherryColaMark, "to come");
+    }
   });
 
   it("then gets each new horse's history, the same as a new site's, and leaves what visitors did alone", async () => {
@@ -407,7 +421,7 @@ describe("a site seeded before the four horses were added", () => {
     expect(await old.db.query(`SELECT full_name FROM users WHERE email = 'visitor@example.test'`)).toEqual([{ full_name: "Vera Visitor" }]);
     expect((await counts(old.db)).users).toBe(before.users);
     expect(await seedDemoMarkets(old.ctx)).toBe(false);
-  });
+  }, 120_000);
 });
 
 describe("a top-up that cannot add a horse", () => {
@@ -433,6 +447,10 @@ describe("a top-up that cannot add a horse", () => {
       expect(Number((await site.db.query(`SELECT COUNT(*) AS horses FROM horses`))[0]!.horses)).toBe(Number(horsesBefore) + 2);
       expect(await site.db.query(`SELECT name FROM horses WHERE name IN ('Root Beer Float', 'Lemon Lime')`)).toEqual([]);
       expect(Object.keys((await getState<MoreHorses>(site.db, MORE_HORSES_KEY))!).sort()).toEqual(["cherry-cola", "sarsaparilla"]);
+      // A horse's mark is written with the horse: the two added wait for their histories, the two left out have none.
+      for (const market of MORE_MARKETS) {
+        expect(await getState(site.db, market.mark), market.name).toBe(["cherry-cola", "sarsaparilla"].includes(market.key) ? "to come" : null);
+      }
       // The two that could be added are whole, but for the shares the sample member could not buy.
       const told = lines.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("could not buy shares"));
       expect(told).toHaveLength(2);

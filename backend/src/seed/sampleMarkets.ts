@@ -232,6 +232,18 @@ export const marketRecordKey = (base: string, market: SampleMarket): string =>
 export const MORE_HORSES_KEY = "demo_more_horses";
 export type MoreHorses = Record<string, string>;
 
+/**
+ * The mark of a later horse whose history is still to come (demoMarket.ts).
+ * It is written in the step that adds the horse (moreHorses.ts), so there is
+ * no moment when the horse is there and a member's order in it is taken: the
+ * history's own orders would meet that order. Where a horse was added before
+ * that was so, the start that makes the histories writes it first.
+ */
+export const HISTORY_TO_COME = "to come";
+
+/** The mark of the later horse kept under `key`, or null if no later horse is. */
+export const markOfLaterHorse = (key: string): string | null => MORE_MARKETS.find((market) => market.key === key)?.mark ?? null;
+
 /** The offering whose shares trade in `market`, or null while its horse is not there. */
 export async function sampleMarketRow(db: Queryable, market: SampleMarket): Promise<Row | null> {
   if (market.key === SODA_POP.key) return findOfferingRow(db, { slug: market.key });

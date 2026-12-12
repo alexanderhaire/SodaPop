@@ -57,7 +57,16 @@ import { newId } from "../lib/security.ts";
 import { getState } from "../platform.ts";
 import { cancelOrder, currentPause, placeOrder, practiceMarketOn } from "../services/market.ts";
 import { loadValueHistory } from "../services/value.ts";
-import { MORE_HORSES_KEY, MORE_MARKETS, SAMPLE_MARKETS, SODA_POP, sampleMarketRow, type MoreHorses, type SampleMarket } from "./sampleMarkets.ts";
+import {
+  HISTORY_TO_COME as TO_COME,
+  MORE_HORSES_KEY,
+  MORE_MARKETS,
+  SAMPLE_MARKETS,
+  SODA_POP,
+  sampleMarketRow,
+  type MoreHorses,
+  type SampleMarket,
+} from "./sampleMarkets.ts";
 import { LEVELS, sharesAtStep } from "./sampleTraders.ts";
 import { joined } from "./sampleTools.ts";
 
@@ -87,9 +96,6 @@ interface Run {
 }
 
 const isRun = (mark: unknown): mark is Run => typeof mark === "object" && mark !== null && typeof (mark as Run).run === "string";
-
-/** The mark of a horse whose history is to come once the ones before it are in (seedDemoMarkets). */
-const TO_COME = "to come";
 
 /** Whether a mark says the history is neither in nor given up: begun and not done, or still to come. */
 const notDone = (mark: unknown) => mark === "started" || mark === TO_COME || isRun(mark);
@@ -218,9 +224,10 @@ export async function demoMarketUnderWay(db: Queryable, offeringId?: string): Pr
 
 /**
  * Make every sample horse's history that is not in yet, one after another,
- * Soda Pop's first. The later horses whose history is still to make are
- * marked so first, so members' orders in them wait for it. True when this
- * call put at least one history in place.
+ * Soda Pop's first. A later horse is marked as having its history to come in
+ * the step that adds it (moreHorses.ts), so members' orders in it wait from
+ * the moment it is there; one added before that was so is marked here first.
+ * True when this call put at least one history in place.
  */
 export async function seedDemoMarkets(ctx: AppContext): Promise<boolean> {
   const { db } = ctx;

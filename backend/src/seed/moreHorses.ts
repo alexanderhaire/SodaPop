@@ -32,7 +32,7 @@ import { declareDistribution, markDistributionPaid, recordRace } from "../servic
 import { closeOffering } from "../services/closing.ts";
 import { addDocument, createListing } from "../services/listings.ts";
 import { DEMO_ACCOUNTS } from "./accounts.ts";
-import { MORE_HORSES_KEY, type MoreHorses } from "./sampleMarkets.ts";
+import { HISTORY_TO_COME, markOfLaterHorse, MORE_HORSES_KEY, type MoreHorses } from "./sampleMarkets.ts";
 import {
   dateAt,
   daysFromNow,
@@ -870,6 +870,15 @@ async function addHorse(ctx: AppContext, horse: SampleHorse): Promise<boolean> {
       horse.key,
       offering.id,
     ]);
+    // In the same step, so the horse is never there without it: its market waits for its sample history, and a
+    // member's order in it is refused until the history is in (demoMarketUnderWay). A mark already there stays.
+    const mark = markOfLaterHorse(horse.key);
+    if (mark) {
+      await tx.query(`INSERT INTO platform_state (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO NOTHING`, [
+        mark,
+        JSON.stringify(HISTORY_TO_COME),
+      ]);
+    }
     return true;
   });
 }
