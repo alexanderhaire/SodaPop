@@ -201,8 +201,8 @@ turn does one thing at most: a small trade, or a waiting order placed, moved
 or taken away. A small trade is one share in Soda Pop's market and
 Sarsaparilla's, 1 or 2 in Lemon Lime's, 1 to 3 in Cherry Cola's and 1 to 5 in
 Root Beer Float's. Each market keeps its own counts. Its small trades slow
-down and then pause as the six-hour span's count of them nears a typical
-six-hour bar of that horse's sample history. Only the trades the sample
+down and then pause as their count in the six-hour span nears what a typical
+six hours of that horse's sample history traded. Only the trades the sample
 members' own orders start are counted, so what visitors trade between
 themselves leaves the pace as it was.
 

@@ -46,19 +46,17 @@ export const INTERVALS: readonly {
   value: CandleInterval;
   /** Short, for a row of buttons: "6H". */
   label: string;
-  /** For the chip: "6 hours". */
-  long: string;
   words: string;
   /** One candle's span in a sentence: "a candle for each hour with trades". */
   unit: string;
   empty: string;
 }[] = [
-  { value: "15m", label: "15m", long: "15 minutes", words: "Every 15 minutes", unit: "quarter hour", empty: "Quarter hours" },
-  { value: "1h", label: "1H", long: "1 hour", words: "Hourly", unit: "hour", empty: "Hours" },
-  { value: "4h", label: "4H", long: "4 hours", words: "Every four hours", unit: "span of four hours", empty: "Spans of four hours" },
-  { value: "6h", label: "6H", long: "6 hours", words: "Every six hours", unit: "span of six hours", empty: "Spans of six hours" },
-  { value: "1d", label: "1D", long: "1 day", words: "Daily", unit: "day", empty: "Days" },
-  { value: "1w", label: "1W", long: "1 week", words: "Weekly", unit: "week", empty: "Weeks" },
+  { value: "15m", label: "15m", words: "Every 15 minutes", unit: "quarter hour", empty: "Quarter hours" },
+  { value: "1h", label: "1H", words: "Hourly", unit: "hour", empty: "Hours" },
+  { value: "4h", label: "4H", words: "Every four hours", unit: "span of four hours", empty: "Spans of four hours" },
+  { value: "6h", label: "6H", words: "Every six hours", unit: "span of six hours", empty: "Spans of six hours" },
+  { value: "1d", label: "1D", words: "Daily", unit: "day", empty: "Days" },
+  { value: "1w", label: "1W", words: "Weekly", unit: "week", empty: "Weeks" },
 ];
 
 const intervalMeta = (interval: CandleInterval) => INTERVALS.find((entry) => entry.value === interval) ?? INTERVALS[1]!;

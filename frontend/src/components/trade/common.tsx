@@ -110,7 +110,7 @@ export function zonedFormat(options: Intl.DateTimeFormatOptions, timeZone: strin
   return format;
 }
 
-/** A choice on the trading screens remembered in the browser, such as the span of each candle. */
+/** A choice on the trading screens remembered in the browser, such as the chart's range. */
 export function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (value: T) => void] {
   const [value, setValue] = useState<T>(() => {
     try {

@@ -404,7 +404,7 @@ const priceOrDash = (cents: number | null) => (cents === null ? "–" : usd2(cen
 const PAGE = "mx-auto max-w-[86rem] px-5 pt-6 pb-20 lg:px-8 lg:pt-7";
 
 /** A card on the trading screen: the order book, the ticket, the member's orders. */
-const CARD = "overflow-hidden rounded-[0.875rem] border border-rule bg-term-panel";
+const CARD = "rounded-[0.875rem] border border-rule bg-term-panel";
 
 /** The horse's name and colours, whether its shares trade now, and the ways back to the markets and on to its page. */
 function MarketTitle({ offering, market, horseLink }: { offering: OfferingDetailDto; market: MarketDto; horseLink: string }) {
@@ -543,7 +543,7 @@ function BookCard({
     document.getElementById(`${baseId}-tab-${next}`)?.focus();
   };
   return (
-    <div className={cx("flex min-h-0 flex-col", CARD, className)}>
+    <div className={cx("flex min-h-0 flex-col overflow-hidden", CARD, className)}>
       <div role="tablist" aria-label="Order book and recent trades" className="flex gap-5 border-b border-term-line px-4" onKeyDown={onTabKey}>
         {tabs.map((tab) => (
           <button
@@ -1254,15 +1254,15 @@ export function Trade() {
             {!extraWide && (
               // Each as tall as the book of eleven prices a side, the trades scrolling within theirs.
               <div className={cx("mt-8 grid grid-cols-2 gap-4", FADE, stale && FADED)}>
-                <div className={cx("flex h-[39rem] flex-col", CARD)}>
+                <div className={cx("flex h-[39rem] flex-col overflow-hidden", CARD)}>
                   <OrderBook market={trading} onPrice={chooseBookPrice} />
                 </div>
-                <div className={cx("flex h-[39rem] flex-col", CARD)}>
+                <div className={cx("flex h-[39rem] flex-col overflow-hidden", CARD)}>
                   <TradeFeed trades={trading.trades} />
                 </div>
               </div>
             )}
-            <div className={cx("mt-8", CARD)}>
+            <div className={cx("mt-8 overflow-hidden", CARD)}>
               <MyOrders market={trading} horseName={horse} />
             </div>
             <AboutHorse offering={offering} horseLink={horseLink} />
