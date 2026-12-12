@@ -278,7 +278,9 @@ column of its own adds one after the change, and a button beside the menu turns
 the list the other way. A horse without the figure asked for goes last
 whichever way the list runs. The filter and the order are kept in the address,
 so `/horses?show=active&sort=marketCap` opens the racing horses by market cap.
-On a narrow screen the table scrolls sideways, the horse's column staying in
+The table scrolls sideways where it is wider than the screen, the horse's
+column staying in view, and on a wide screen the Trade column staying at the
+right edge; when the order changes, the column it goes by is brought into
 view. Where shares do not trade, the market's columns are left out.
 
 **Every page has one dark look,** the trading screen's. A printed page, such
@@ -291,7 +293,8 @@ with each horse's market named like a trading pair (Soda Pop's is
 SODAPOP-USD). On a screen at least 1,024 pixels wide, such as a desktop's, it
 has the site's header and footer and is laid out as a brokerage lays out a
 share. Down the left come the horse's name, colours and market, with the way
-back to the markets and on to the horse's page; the last price in large
+back to the markets and on to the horse's page and a button to watch the horse
+(the member's portfolio lists the horses they watch); the last price in large
 figures and the chart, which starts as the line the markets page draws; the key
 statistics (the best bid and ask, the 24 hours' high, low, volume, shares and
 trades, and the value on the books); the member's open orders (with Cancel

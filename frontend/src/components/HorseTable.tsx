@@ -9,7 +9,7 @@
  * sideways, the horse's column staying in view.
  */
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowDown, ArrowDownWideNarrow, ArrowUp, ArrowUpNarrowWide, ChevronsUpDown } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import type { MarketSummaryDto, OfferingSummaryDto } from "@sodapop/shared";
@@ -61,14 +61,17 @@ function changeCell(row: HorseTableRow) {
   return <span className={value > 0 ? "text-term-buy-text" : value < 0 ? "text-term-sell-text" : "text-ink-soft"}>{percentShort(value)}</span>;
 }
 
-/** The highest price, with a bar of how near the last price stands to it. */
+/**
+ * The highest price, with a bar of how near the last price stands to it. As wide before the prices come as after, so
+ * the columns past it do not move when they do.
+ */
 function highCell(row: HorseTableRow) {
   const high = row.athCents ?? null;
   const last = row.market?.stats.lastPriceCents ?? null;
-  if (high === null) return DASH;
+  if (high === null) return <span className="inline-flex min-w-[7.5rem] justify-end">{DASH}</span>;
   const near = last === null ? 0 : Math.min(Math.max(last / high, 0), 1);
   return (
-    <span className="inline-flex items-center justify-end gap-2.5">
+    <span className="inline-flex min-w-[7.5rem] items-center justify-end gap-2.5">
       <span className="relative h-1 w-12 overflow-hidden rounded-full bg-term-line" aria-hidden>
         <span className="absolute inset-y-0 left-0 rounded-full bg-term-buy-text" style={{ width: `${Math.round(near * 100)}%` }} />
       </span>
@@ -126,6 +129,9 @@ const COLUMNS: readonly Column[] = [
   { id: "earnings", label: "Earnings", sort: "earnings", align: "right", cell: (row) => usdCompact(row.offering.horse.record.earningsCents) },
 ];
 
+/** On a wide screen the Trade column stays at the right edge, the figures passing under it. */
+const HELD_RIGHT = "lg:sticky lg:right-0 lg:z-[1] lg:bg-term-bg lg:shadow-[-1px_0_0_var(--color-term-line)]";
+
 /** Where the horse stands, under its name: its market, or why it has none. */
 function standing(row: HorseTableRow): string {
   if (row.market) return row.market.state === "paused" ? `${marketTicker(row.offering.horse.slug)} · Paused` : marketTicker(row.offering.horse.slug);
@@ -134,14 +140,28 @@ function standing(row: HorseTableRow): string {
   return "Racing";
 }
 
-function SortHeading({ column, sort, onSort }: { column: Column; sort: TableSort | null; onSort: (key: SortKey) => void }) {
+function SortHeading({
+  column,
+  sort,
+  onSort,
+  className,
+}: {
+  column: Column;
+  sort: TableSort | null;
+  onSort: (key: SortKey) => void;
+  className?: string;
+}) {
   const active = column.sort !== undefined && sort?.key === column.sort;
   const Arrow = active ? (sort.order === "asc" ? ArrowUp : ArrowDown) : ChevronsUpDown;
   return (
     <th
       scope="col"
       aria-sort={active ? (sort.order === "asc" ? "ascending" : "descending") : undefined}
-      className={cx("px-3 py-2.5 text-[0.75rem] font-semibold whitespace-nowrap text-ink-faint", column.align === "right" ? "text-right" : "text-left")}
+      className={cx(
+        "px-3 py-2.5 text-[0.75rem] font-semibold whitespace-nowrap text-ink-faint",
+        column.align === "right" ? "text-right" : "text-left",
+        className,
+      )}
     >
       {column.sort ? (
         <button
@@ -197,12 +217,38 @@ export function HorseTable({
   }
   const horse: Column = { id: "horse", label: "Horse", sort: "name", align: "left", cell: () => null };
 
+  // The table is wider than most screens: when the order changes, the column it goes by is brought into view, clear of
+  // the horse's column on the left and the Trade column held on the right.
+  const scroller = useRef<HTMLDivElement>(null);
+  const sortKey = sort?.key;
+  useEffect(() => {
+    const box = scroller.current;
+    const heading = box?.querySelector<HTMLElement>("thead th[aria-sort]");
+    const first = box?.querySelector<HTMLElement>("thead th:first-child");
+    if (!box || !heading || !first || heading === first) return;
+    const last = box.querySelector<HTMLElement>("thead th:last-child");
+    const held = last && last !== heading && getComputedStyle(last).position === "sticky" ? last.offsetWidth : 0;
+    const view = box.getBoundingClientRect();
+    const cell = heading.getBoundingClientRect();
+    const from = view.left + first.offsetWidth;
+    const to = view.right - held;
+    const by = cell.left < from ? cell.left - from - 16 : cell.right > to ? cell.right - to + 16 : 0;
+    if (by === 0) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollBy({ left: by, behavior: still ? "auto" : "smooth" });
+  }, [sortKey]);
+
   return (
-    <div className="overflow-x-auto rounded-[0.875rem] border border-rule bg-term-bg">
+    <div ref={scroller} className="overflow-x-auto rounded-[0.875rem] border border-rule bg-term-bg">
       <table className="w-full min-w-max border-collapse text-[0.875rem]" aria-label={label}>
         <thead>
           <tr className="border-b border-term-line">
-            <SortHeading column={horse} sort={sort} onSort={onSort} />
+            <SortHeading
+              column={horse}
+              sort={sort}
+              onSort={onSort}
+              className="sticky left-0 z-[2] bg-term-bg shadow-[1px_0_0_var(--color-term-line)] sm:pl-4"
+            />
             {markets && (
               <th scope="col" className="px-3 py-2.5 text-left text-[0.75rem] font-semibold whitespace-nowrap text-ink-faint">
                 Past day
@@ -212,7 +258,7 @@ export function HorseTable({
               <SortHeading key={column.id} column={column} sort={sort} onSort={onSort} />
             ))}
             {markets && (
-              <th scope="col" className="px-3 py-2.5">
+              <th scope="col" className={cx("px-3 py-2.5", HELD_RIGHT)}>
                 <span className="sr-only">Trade</span>
               </th>
             )}
@@ -266,7 +312,7 @@ export function HorseTable({
                   </td>
                 ))}
                 {markets && (
-                  <td className="px-3 py-2 pr-4 text-right">
+                  <td className={cx("px-3 py-2 pr-4 text-right group-hover:bg-term-panel", HELD_RIGHT)}>
                     {row.market && (
                       <Link
                         to={`${page}/trade`}

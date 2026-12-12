@@ -406,6 +406,23 @@ const PAGE = "mx-auto max-w-[86rem] px-5 pt-6 pb-20 lg:px-8 lg:pt-7";
 /** A card on the trading screen: the order book, the ticket, the member's orders. */
 const CARD = "rounded-[0.875rem] border border-rule bg-term-panel";
 
+/** The star that puts a horse on the member's watchlist, which their portfolio lists. */
+function WatchButton({ slug, horse }: { slug: string; horse: string }) {
+  const watchlist = useWatchlist();
+  const watching = watchlist.watching(slug);
+  return (
+    <button
+      type="button"
+      aria-pressed={watching}
+      onClick={() => watchlist.toggle(slug)}
+      className="press inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-rule px-3.5 text-[0.8125rem] font-bold whitespace-nowrap text-ink hover:border-ink-faint hover:bg-term-raised aria-pressed:border-ink-faint aria-pressed:bg-term-raised"
+    >
+      <Star className="size-4" fill={watching ? "currentColor" : "none"} aria-hidden />
+      Watch<span className="sr-only"> {horse}</span>
+    </button>
+  );
+}
+
 /** The horse's name and colours, whether its shares trade now, and the ways back to the markets and on to its page. */
 function MarketTitle({ offering, market, horseLink }: { offering: OfferingDetailDto; market: MarketDto; horseLink: string }) {
   const horse = offering.horse.name;
@@ -422,7 +439,7 @@ function MarketTitle({ offering, market, horseLink }: { offering: OfferingDetail
       </nav>
       <div className="mt-3 flex items-center gap-3.5">
         <SilksIcon silks={offering.stable.silks} className="h-11 w-auto shrink-0" />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h1 className="text-[1.875rem] leading-tight font-bold tracking-tight text-ink [overflow-wrap:anywhere]">{horse}</h1>
             <StatePill state={market.state} />
@@ -438,6 +455,7 @@ function MarketTitle({ offering, market, horseLink }: { offering: OfferingDetail
             </Link>
           </p>
         </div>
+        <WatchButton slug={offering.horse.slug} horse={horse} />
       </div>
     </div>
   );
