@@ -476,7 +476,9 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
               role="region"
               aria-label={tab === "open" ? "Open orders" : "Order history"}
             >
-              <table className="w-full min-w-[44rem] border-collapse">
+              {/* Beside the chart the table may be narrower than its figures: it scrolls sideways then, and Cancel stays at
+                  its right edge. */}
+              <table className="w-full min-w-[37.5rem] border-collapse">
                 <thead>
                   <tr>
                     <th scope="col" className={th}>
@@ -501,7 +503,7 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
                       Status
                     </th>
                     {tab === "open" && (
-                      <th scope="col" className={th}>
+                      <th scope="col" className={cx(th, "sticky right-0 bg-term-panel")}>
                         <span className="sr-only">Cancel</span>
                       </th>
                     )}
@@ -529,7 +531,7 @@ export function MyOrders({ market, horseName }: { market: MarketDto; horseName: 
                           {note && <span className="block max-w-[22rem] text-[0.7rem] leading-snug text-ink-faint">{note}</span>}
                         </td>
                         {tab === "open" && (
-                          <td className={cx(td, "text-right")}>
+                          <td className={cx(td, "sticky right-0 bg-term-panel text-right")}>
                             <button
                               type="button"
                               className="min-h-6 cursor-pointer rounded px-2 text-xs font-semibold text-ink-soft ring-1 ring-rule hover:text-ink hover:ring-ink-faint disabled:opacity-50"

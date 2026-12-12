@@ -11,7 +11,7 @@
  * Like the practice market it shows, it runs only on sample data.
  */
 
-import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   memo,
   useCallback,
@@ -26,61 +26,38 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  BookOpen,
-  ChevronDown,
-  CirclePause,
-  CirclePlay,
-  LoaderCircle,
-  Star,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { ArrowRight, BookOpen, ChevronRight, Star, TriangleAlert, X } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router";
-import {
-  CANDLE_INTERVALS,
-  type CandleInterval,
-  type MarketCandlesDto,
-  type MarketDto,
-  type MarketOrderDto,
-  type MarketSummaryDto,
-  type OfferingDetailDto,
-  type OrderSide,
-  type ValuePoint,
-} from "@sodapop/shared";
-import { useTitle } from "../components/Layout.tsx";
-import { BottomNav, DesktopTopBar, NAV_CLEARANCE, NAV_TOP, PhoneTopBar } from "../components/trade/AppChrome.tsx";
+import type { MarketCandlesDto, MarketDto, MarketOrderDto, OfferingDetailDto, OrderSide, ValuePoint } from "@sodapop/shared";
+import { SiteFrame, useTitle } from "../components/Layout.tsx";
+import { SilksIcon } from "../components/Silks.tsx";
+import { BottomNav, NAV_CLEARANCE, NAV_TOP, PhoneTopBar } from "../components/trade/AppChrome.tsx";
 import { OrderBook, PairBook, TradeFeed } from "../components/trade/Book.tsx";
 import {
-  Change,
-  ChangePercent,
-  dayChange,
-  direction,
   FADE,
   FADED,
   marketTicker,
   POLL_MS,
   rememberLastMarket,
   REQUEST_TIMEOUT_MS,
-  SEARCH_LIST_KEYS_HINT,
-  searchListKeys,
+  Stat,
+  StatePill,
   TryAgain,
-  useFlash,
+  useExtraWideScreen,
   useRemembered,
   useShortScreen,
   useTerminalPage,
   useWatchlist,
   useWideScreen,
 } from "../components/trade/common.tsx";
-import { UnderlineTabs } from "../components/trade/controls.tsx";
+import { ChoiceMenu, UnderlineTabs } from "../components/trade/controls.tsx";
+import { PriceAndChart, useMinuteClock, useRangeCandles, type ChartData } from "../components/trade/LineChart.tsx";
 import { MyOrders, OpenOrdersPanel, SharesPanel } from "../components/trade/Orders.tsx";
 import {
   CandleChart,
   CandleTableView,
   CHART_VIEWS,
-  ChartControls,
+  chartViewShort,
   DEFAULT_INDICATORS,
   DepthChart,
   INDICATORS,
@@ -89,10 +66,10 @@ import {
   type Indicator,
 } from "../components/trade/PriceChart.tsx";
 import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ticket.tsx";
-import { Button, cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
-import { api, ApiError, errorMessage } from "../lib/api.ts";
-import { count, percentSize, plural, usd2 } from "../lib/format.ts";
-import { searchMarkets } from "../lib/marketSearch.ts";
+import { cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
+import { api, ApiError } from "../lib/api.ts";
+import { count, describeHorse, plural, recordLine, usd2 } from "../lib/format.ts";
+import { CHART_RANGE_VALUES, chartRange, rangeForInterval, windowCandles, type ChartRange } from "../lib/priceLine.ts";
 
 /** How long the market on screen may go without a fresh answer before the screen says it may be out of date. */
 const STALE_MS = 10_000;
@@ -261,11 +238,15 @@ const INDICATOR_SETS: readonly string[] = Array.from({ length: 2 ** INDICATOR_VA
 /** Kept in place of a set of indicators until the member chooses one: the screen's own default then applies. */
 const SCREEN_DEFAULT = "default";
 
+/**
+ * What the chart shows, and over how long. The line over the past day comes first, as on the front page, and the
+ * candles are a menu away. Each candle spans what suits the range: a quarter hour over a day, a day over all time.
+ */
 function useChartSettings(wide: boolean) {
-  const [view, setView] = useRemembered<ChartView>("chart", VIEW_VALUES, "candles");
-  const [interval, setCandleInterval] = useRemembered<CandleInterval>("interval", Object.keys(CANDLE_INTERVALS) as CandleInterval[], "6h");
-  // Until the member chooses, a phone draws the shares traded with the price and a wide screen adds the book value.
-  // The default is read as the screen draws, so it follows a tablet turned past the width where the layouts change.
+  const [view, setView] = useRemembered<ChartView>("view", VIEW_VALUES, "line");
+  const [range, setRange] = useRemembered<ChartRange>("range", CHART_RANGE_VALUES, "1d");
+  // Until the member chooses, candles on a phone come with the shares traded, and on a wide screen with the book value
+  // too. The default is read as the screen draws, so it follows a tablet turned past the width where the layouts change.
   const [stored, setStored] = useRemembered<string>("indicators", INDICATOR_SETS, SCREEN_DEFAULT);
   const fallback = wide ? DEFAULT_INDICATORS : PHONE_DEFAULT_INDICATORS;
   const indicators = useMemo(
@@ -276,92 +257,121 @@ function useChartSettings(wide: boolean) {
     const next = indicators.includes(indicator) ? indicators.filter((value) => value !== indicator) : [...indicators, indicator];
     setStored(INDICATOR_VALUES.filter((value) => next.includes(value)).join(","));
   };
-  return { view, setView, interval, setCandleInterval, indicators, toggleIndicator };
+  return { view, setView, range, setRange, indicators, toggleIndicator };
 }
 
 type ChartSettings = ReturnType<typeof useChartSettings>;
 
-function Controls({ settings }: { settings: ChartSettings }) {
-  return (
-    <ChartControls
-      view={settings.view}
-      onView={settings.setView}
-      interval={settings.interval}
-      onInterval={settings.setCandleInterval}
-      indicators={settings.indicators}
-      onToggleIndicator={settings.toggleIndicator}
-    />
-  );
-}
+/** The chart's views, as its menu lists them: the line first, then an exchange's charts. */
+const VIEW_CHOICES = (["line", "candles", "hollow", "depth", "table"] as const).map((value) => {
+  const choice = CHART_VIEWS.find((view) => view.value === value)!;
+  return value === "line" ? { ...choice, hint: "The price over the range" } : choice;
+});
 
-/** The candles for the chosen span, as their query stands. */
-interface ChartData {
-  candles: MarketCandlesDto | undefined;
-  /** The candles shown are the last span's, while the new span's load. */
-  loading: boolean;
-  error: unknown;
-  retry: () => Promise<unknown>;
+/** At the end of the range's tabs: what the chart shows and, for candles, what is drawn with them. */
+function ChartMenus({ settings }: { settings: ChartSettings }) {
+  const { view } = settings;
+  return (
+    // Each menu lines up with its chip's right edge, and moves in as far as it must to stay on screen (ChoiceMenu).
+    <div role="group" aria-label="Chart settings" className="flex items-center gap-1">
+      {(view === "candles" || view === "hollow") && (
+        <ChoiceMenu
+          multiple
+          align="right"
+          label="Indicators"
+          name="Indicators"
+          choices={INDICATORS}
+          values={settings.indicators}
+          onToggle={settings.toggleIndicator}
+        />
+      )}
+      <ChoiceMenu
+        align="right"
+        label={chartViewShort(view)}
+        name="Chart type"
+        choices={VIEW_CHOICES}
+        value={view}
+        onChoose={settings.setView}
+      />
+    </div>
+  );
 }
 
 /** Kept once, so a horse without book values hands the chart the same empty list each time. */
 const NO_POINTS: readonly ValuePoint[] = [];
 
-/** The chart the member chose: candles or a line, the depth of the book, or the candles as a table. */
-function ChartArea({
+/** The range's candles, drawn or set out in a table, with what the member chose to draw with them. */
+function RangeCandles({
   settings,
   offering,
   market,
-  chart,
+  candles,
 }: {
   settings: ChartSettings;
   offering: OfferingDetailDto;
   market: MarketDto;
-  chart: ChartData;
+  candles: MarketCandlesDto;
 }) {
-  const { view } = settings;
-  const { candles } = chart;
-  if (view === "depth") return <DepthChart bids={market.bids} asks={market.asks} horseName={offering.horse.name} />;
-  if (!candles) {
-    if (chart.error) {
-      return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 px-4 py-6">
-          <Notice tone="danger" title="The chart could not be loaded" className="w-full max-w-sm">
-            {errorMessage(chart.error)}
-          </Notice>
-          <TryAgain retry={chart.retry} size="sm" />
-        </div>
-      );
-    }
+  const now = useMinuteClock();
+  // The range on screen: the one chosen, once its candles have come.
+  const range = rangeForInterval(candles.interval) ?? settings.range;
+  const shown = useMemo(() => windowCandles(candles.candles, range, { now }), [candles.candles, range, now]);
+  const horse = offering.horse.name;
+  // The horse has traded, just not in this range: the candles' own words for no trades at all would be wrong.
+  if (shown.length === 0 && candles.candles.length > 0) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <Spinner label="Loading the chart" />
-      </div>
+      <p className="flex flex-1 items-center justify-center px-6 text-center text-sm text-ink-soft">
+        No trades in the {chartRange(range).words.toLowerCase()}.
+      </p>
     );
   }
   const bookPoints = offering.value?.points ?? NO_POINTS;
-  if (view === "table") {
+  if (settings.view === "table") {
     return (
       <CandleTableView
-        candles={candles.candles}
+        candles={shown}
         interval={candles.interval}
         bookPoints={bookPoints}
-        horseName={offering.horse.name}
+        horseName={horse}
         indicators={settings.indicators}
       />
     );
   }
   return (
     <CandleChart
-      candles={candles.candles}
+      candles={shown}
       interval={candles.interval}
       bookPoints={bookPoints}
       lastPriceCents={market.stats.lastPriceCents}
-      horseName={offering.horse.name}
-      style={view}
+      horseName={horse}
+      style={settings.view === "hollow" ? "hollow" : "candles"}
       indicators={settings.indicators}
     />
   );
 }
+
+/**
+ * What the chart draws in place of the line, when the member chose something else: the range's candles, or the depth
+ * of the book. Nothing for the line, and nothing while the candles load or cannot, so the space says so as it does for
+ * the line.
+ */
+function chartInstead(settings: ChartSettings, offering: OfferingDetailDto, market: MarketDto, chart: ChartData): ReactNode {
+  const { view } = settings;
+  if (view === "line" || (view !== "depth" && !chart.candles)) return undefined;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col [--chart-surface:var(--color-term-bg)]">
+      {view === "depth" ? (
+        <DepthChart bids={market.bids} asks={market.asks} horseName={offering.horse.name} />
+      ) : (
+        <RangeCandles settings={settings} offering={offering} market={market} candles={chart.candles!} />
+      )}
+    </div>
+  );
+}
+
+/** The candles as the chart takes them: the depth of the book is never waiting for candles, so never fades for them. */
+const chartFor = (settings: ChartSettings, chart: ChartData): ChartData =>
+  settings.view === "depth" && chart.loading ? { ...chart, loading: false } : chart;
 
 /** Notices about trading being paused, or closed to people who work with the horse. */
 function MarketNotices({ market, className }: { market: MarketDto; className?: string }) {
@@ -388,253 +398,137 @@ function MarketNotices({ market, className }: { market: MarketDto; className?: s
 
 // --- the desktop screen ---------------------------------------------------------------------------
 
-function MarketPicker({
-  slug,
-  horseName,
-  stableName,
-  markets,
-}: {
-  slug: string;
-  horseName: string;
-  stableName: string;
-  markets: MarketSummaryDto[] | undefined;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const baseId = useId();
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        button.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-  const shown = searchMarkets(markets ?? [], search);
-  const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLUListElement>(null);
-  const keys = searchListKeys(list, input);
+const priceOrDash = (cents: number | null) => (cents === null ? "–" : usd2(cents));
 
+/** The trading screen's column on a wide screen. */
+const PAGE = "mx-auto max-w-[86rem] px-5 pt-6 pb-20 lg:px-8 lg:pt-7";
+
+/** A card on the trading screen: the order book, the ticket, the member's orders. */
+const CARD = "overflow-hidden rounded-[0.875rem] border border-rule bg-term-panel";
+
+/** The horse's name and colours, whether its shares trade now, and the ways back to the markets and on to its page. */
+function MarketTitle({ offering, market, horseLink }: { offering: OfferingDetailDto; market: MarketDto; horseLink: string }) {
+  const horse = offering.horse.name;
   return (
-    <div ref={box} className="relative">
-      <button
-        ref={button}
-        type="button"
-        aria-expanded={open}
-        aria-controls={`${baseId}-list`}
-        onClick={() => setOpen((value) => !value)}
-        className="-mx-2 flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1 text-left hover:bg-paper-deep"
-      >
-        <span
-          className="grid size-8 shrink-0 place-items-center rounded-full bg-cherry-soft font-display text-sm font-semibold text-cherry"
-          aria-hidden
-        >
-          {horseName.slice(0, 1)}
+    <div>
+      <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-[0.8125rem] font-semibold text-ink-faint">
+        <Link to="/" className="hover:text-ink">
+          Markets
+        </Link>
+        <ChevronRight className="size-3.5 shrink-0" aria-hidden />
+        <span aria-current="page" className="truncate text-ink-soft">
+          {horse}
         </span>
-        {/* The name starts with what the button shows, the market and the horse, then says where it leads. */}
-        <span className="min-w-0">
-          <span className="flex items-center gap-1 text-base leading-tight font-semibold">
-            {marketTicker(slug)}
-            <ChevronDown className={cx("size-4 text-ink-faint transition-transform", open && "rotate-180")} aria-hidden />
-          </span>{" "}
-          <span className="block truncate text-xs text-ink-faint">
-            {horseName} · {stableName}
-          </span>
-          <span className="sr-only">. Markets</span>
-        </span>
-      </button>
-      {open && (
-        // Lined up with the button's own edge, so the list covers the chart's first chip under it whole rather than
-        // leaving a sliver of it to tap beside the list.
-        <div
-          id={`${baseId}-list`}
-          className="absolute top-full -left-2 z-40 mt-2 w-[26rem] max-w-[calc(100vw-1rem)] rounded-md border border-rule bg-term-panel shadow-2xl"
-        >
-          <div className="border-b border-term-line p-2">
-            <label htmlFor={`${baseId}-search`} className="sr-only">
-              Search the markets
-            </label>
-            <span id={`${baseId}-keys`} className="sr-only">
-              {SEARCH_LIST_KEYS_HINT}
-            </span>
-            <input
-              ref={input}
-              id={`${baseId}-search`}
-              type="search"
-              autoFocus
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={keys.onInputKeyDown}
-              aria-describedby={`${baseId}-keys`}
-              placeholder="Search horses"
-              className="w-full rounded-md border border-rule bg-term-bg px-3 py-1.5 text-sm placeholder:text-ink-faint focus:border-ink-faint focus:outline-none"
-            />
+      </nav>
+      <div className="mt-3 flex items-center gap-3.5">
+        <SilksIcon silks={offering.stable.silks} className="h-11 w-auto shrink-0" />
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h1 className="text-[1.875rem] leading-tight font-bold tracking-tight text-ink [overflow-wrap:anywhere]">{horse}</h1>
+            <StatePill state={market.state} />
           </div>
-          <div className="grid grid-cols-[1fr_6rem_6rem] px-3 pt-2 pb-1 text-[0.7rem] font-semibold text-ink-faint" aria-hidden>
-            <span>Market</span>
-            <span className="text-right">Price</span>
-            <span className="text-right">24h change</span>
-          </div>
-          {!markets ? (
-            <p className="px-3 py-2 text-sm text-ink-soft">Loading…</p>
-          ) : shown.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-ink-soft">{markets.length === 0 ? "None right now." : "No horse matches."}</p>
-          ) : (
-            <ul ref={list} className="max-h-80 overflow-y-auto pb-1" onKeyDown={keys.onListKeyDown}>
-              {shown.map((entry) => (
-                <li key={entry.offeringId}>
-                  <Link
-                    to={`/horses/${entry.slug}/trade`}
-                    aria-current={entry.slug === slug ? "page" : undefined}
-                    onClick={() => setOpen(false)}
-                    className={cx(
-                      // The change's column grows for a figure too long for it ("+1,104,871.27%"), and keeps a gap
-                      // on its left, so that it never runs into the price beside it.
-                      "grid grid-cols-[1fr_6rem_minmax(6rem,max-content)] items-center px-3 py-2 hover:bg-paper-deep",
-                      entry.slug === slug && "bg-term-raised",
-                    )}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold">{marketTicker(entry.slug)}</span>
-                      <span className="block truncate text-xs text-ink-faint">
-                        {entry.horseName} · {entry.stableName}
-                        {entry.state === "paused" && " · paused"}
-                      </span>
-                    </span>
-                    <span className="figure text-right text-sm">
-                      {entry.stats.lastPriceCents === null ? "–" : usd2(entry.stats.lastPriceCents)}
-                    </span>
-                    <span className="pl-2 text-right">
-                      <ChangePercent stats={entry.stats} />
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+          <p className="mt-0.5 text-[0.84375rem] text-ink-faint [overflow-wrap:anywhere]">
+            {marketTicker(offering.horse.slug)} ·{" "}
+            <Link to={`/stables/${offering.stable.slug}`} className="underline-offset-2 hover:text-ink hover:underline">
+              {offering.stable.name}
+            </Link>{" "}
+            ·{" "}
+            <Link to={horseLink} className="font-semibold text-ink-soft underline-offset-2 hover:text-ink hover:underline">
+              Horse page
+            </Link>
+          </p>
         </div>
-      )}
+      </div>
     </div>
   );
 }
 
-function Figure({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
-  return (
-    <div className={cx("min-w-0", className)}>
-      <dt className="text-[0.7rem] text-ink-faint">{label}</dt>
-      <dd className="figure mt-0.5 text-sm whitespace-nowrap">{children}</dd>
-    </div>
-  );
-}
-
-function MarketHeader({
-  offering,
-  market,
-  picker,
-  stale,
-}: {
-  offering: OfferingDetailDto;
-  market: MarketDto;
-  picker: ReactNode;
-  stale: boolean;
-}) {
+/** The market's figures under the chart, as a brokerage sets out a share's key statistics. */
+function KeyStatistics({ market, stale }: { market: MarketDto; stale: boolean }) {
+  const headingId = useId();
   const { stats } = market;
-  const flash = useFlash(stats.lastPriceCents);
-  const change = dayChange(stats);
+  const bid = market.bids[0]?.priceCents ?? null;
+  const ask = market.asks[0]?.priceCents ?? null;
+  const book = market.bookValuePerShareCents;
   return (
-    <div className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-term-line bg-term-panel px-4 py-2">
-      <h1 className="sr-only">
-        {offering.horse.name}: shares, priced in US dollars ({marketTicker(offering.horse.slug)})
-      </h1>
-      {picker}
-      <p
-        key={flash?.key ?? 0}
-        className={cx(
-          "figure -mx-1 rounded px-1 text-xl font-semibold",
-          FADE,
-          stale && FADED,
-          flash?.direction === "up" && "flash-up",
-          flash?.direction === "down" && "flash-down",
-          change && change.cents > 0 && "text-term-buy-text",
-          change && change.cents < 0 && "text-term-sell-text",
-        )}
-      >
-        <span className="sr-only">Last price </span>
-        {stats.lastPriceCents === null ? "–" : usd2(stats.lastPriceCents)}
-      </p>
-      <dl className={cx("flex flex-wrap gap-x-8 gap-y-2", FADE, stale && FADED)}>
-        <Figure label="24h change">
-          <Change stats={stats} />
-        </Figure>
-        <Figure label="24h volume">{usd2(stats.volume24hCents)}</Figure>
-        <Figure label="24h shares">{count(stats.volume24hUnits)}</Figure>
-        <Figure label="24h high">{stats.high24hCents === null ? "–" : usd2(stats.high24hCents)}</Figure>
-        <Figure label="24h low">{stats.low24hCents === null ? "–" : usd2(stats.low24hCents)}</Figure>
-        <Figure label="Book value">
-          <span className="text-term-book-text">{market.bookValuePerShareCents === null ? "–" : usd2(market.bookValuePerShareCents)}</span>
-        </Figure>
+    <section aria-labelledby={headingId} className="mt-9">
+      <h2 id={headingId} className="text-[1.1875rem] font-bold tracking-tight text-ink">
+        Key statistics
+      </h2>
+      <dl className={cx("mt-3 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-term-line pt-4 sm:grid-cols-4", FADE, stale && FADED)}>
+        <Stat label="Best bid" tone={bid === null ? undefined : "text-term-buy-text"}>
+          {priceOrDash(bid)}
+        </Stat>
+        <Stat label="Best ask" tone={ask === null ? undefined : "text-term-sell-text"}>
+          {priceOrDash(ask)}
+        </Stat>
+        <Stat label="24h high">{priceOrDash(stats.high24hCents)}</Stat>
+        <Stat label="24h low">{priceOrDash(stats.low24hCents)}</Stat>
+        <Stat label="24h volume">{usd2(stats.volume24hCents)}</Stat>
+        <Stat label="24h shares">{count(stats.volume24hUnits)}</Stat>
+        <Stat label="24h trades">{count(stats.trades24h)}</Stat>
+        <Stat label="Book value" tone={book === null ? undefined : "text-term-book-text"}>
+          {priceOrDash(book)}
+        </Stat>
       </dl>
-      <p className="ml-auto">
-        {market.state === "open" ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-turf/40 bg-turf-soft px-2.5 py-0.5 text-xs font-semibold text-turf-deep">
-            <CirclePlay className="size-3" aria-hidden /> Trading
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 rounded-full border border-gold/45 bg-gold-soft px-2.5 py-0.5 text-xs font-semibold text-gold">
-            <CirclePause className="size-3" aria-hidden /> Paused
-          </span>
-        )}
-      </p>
+    </section>
+  );
+}
+
+/** A fact about the horse, its label over it. */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[0.78125rem] text-ink-faint">{label}</dt>
+      <dd className="mt-0.5 text-[0.9375rem] font-semibold text-ink">{children}</dd>
     </div>
   );
 }
 
-/** Whether the chart fades back: its figures may be out of date, or it shows the last span's candles while the new span's load. */
-const chartFaded = (settings: ChartSettings, chart: ChartData, stale: boolean) => stale || (settings.view !== "depth" && chart.loading);
-
-function ChartPanel({
-  settings,
-  offering,
-  market,
-  chart,
-  stale,
-}: {
-  settings: ChartSettings;
-  offering: OfferingDetailDto;
-  market: MarketDto;
-  chart: ChartData;
-  stale: boolean;
-}) {
+/** The horse behind the shares, in a few lines, and the way to everything about it. */
+function AboutHorse({ offering, horseLink }: { offering: OfferingDetailDto; horseLink: string }) {
+  const headingId = useId();
+  const { horse } = offering;
   return (
-    <section aria-label="Charts" className="flex min-h-0 flex-col bg-term-panel [--chart-surface:var(--color-term-panel)]">
-      <div className="border-b border-term-line px-3 py-1">
-        <Controls settings={settings} />
-      </div>
-      <div
-        className={cx("flex min-h-0 flex-1 flex-col", FADE, chartFaded(settings, chart, stale) && FADED)}
-        aria-busy={chart.loading || undefined}
+    <section aria-labelledby={headingId} className="mt-10">
+      <h2 id={headingId} className="text-[1.1875rem] font-bold tracking-tight text-ink">
+        About {horse.name}
+      </h2>
+      <p className="mt-3 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft">{horse.story}</p>
+      <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-term-line pt-4 sm:grid-cols-3">
+        <Fact label="Horse">
+          <span className="inline-block first-letter:uppercase">{describeHorse(horse)}</span>
+        </Fact>
+        <Fact label="Trainer">{horse.trainerName}</Fact>
+        <Fact label="Career record">
+          <span className="figure">{recordLine(horse.record)}</span>
+          <span className="block text-xs font-normal text-ink-faint">starts: wins–seconds–thirds</span>
+        </Fact>
+      </dl>
+      <Link
+        to={horseLink}
+        className="mt-6 inline-flex h-10 items-center gap-2 rounded-full border border-rule px-4 text-sm font-bold text-ink hover:border-ink-faint hover:bg-term-panel"
       >
-        <ChartArea settings={settings} offering={offering} market={market} chart={chart} />
-      </div>
+        Everything about {horse.name} <ArrowRight className="size-4 shrink-0" aria-hidden />
+      </Link>
     </section>
   );
 }
 
 type BookView = "book" | "trades";
 
-function BookPanel({ market, onPrice, stale }: { market: MarketDto; onPrice: (cents: number) => void; stale: boolean }) {
+/** The order book and the latest trades under two tabs, in a card that stays beside the chart. */
+function BookCard({
+  market,
+  onPrice,
+  stale,
+  className,
+}: {
+  market: MarketDto;
+  onPrice: (cents: number) => void;
+  stale: boolean;
+  className?: string;
+}) {
   const [view, setView] = useRemembered<BookView>("book", ["book", "trades"], "book");
   const baseId = useId();
   const tabs = [
@@ -649,13 +543,8 @@ function BookPanel({ market, onPrice, stale }: { market: MarketDto; onPrice: (ce
     document.getElementById(`${baseId}-tab-${next}`)?.focus();
   };
   return (
-    <div className="flex min-h-0 flex-col bg-term-panel">
-      <div
-        role="tablist"
-        aria-label="Order book and recent trades"
-        className="flex gap-4 border-b border-term-line px-3"
-        onKeyDown={onTabKey}
-      >
+    <div className={cx("flex min-h-0 flex-col", CARD, className)}>
+      <div role="tablist" aria-label="Order book and recent trades" className="flex gap-5 border-b border-term-line px-4" onKeyDown={onTabKey}>
         {tabs.map((tab) => (
           <button
             key={tab.value}
@@ -667,7 +556,7 @@ function BookPanel({ market, onPrice, stale }: { market: MarketDto; onPrice: (ce
             tabIndex={view === tab.value ? 0 : -1}
             onClick={() => setView(tab.value)}
             className={cx(
-              "-mb-px cursor-pointer border-b-2 py-2 text-sm font-semibold",
+              "-mb-px cursor-pointer border-b-2 pt-3 pb-2.5 text-sm font-bold",
               view === tab.value ? "border-ink text-ink" : "border-transparent text-ink-faint hover:text-ink",
             )}
           >
@@ -679,7 +568,7 @@ function BookPanel({ market, onPrice, stale }: { market: MarketDto; onPrice: (ce
         id={`${baseId}-panel`}
         role="tabpanel"
         aria-labelledby={`${baseId}-tab-${view}`}
-        className={cx("flex min-h-0 flex-1 flex-col", FADE, stale && FADED)}
+        className={cx("flex min-h-0 flex-1 flex-col overflow-y-auto", FADE, stale && FADED)}
       >
         {view === "book" ? (
           <OrderBook market={market} onPrice={onPrice} titled={false} />
@@ -706,64 +595,21 @@ function Missing({ words = "none yet" }: { words?: string }) {
   );
 }
 
-/** The last price, large, with its change over 24 hours, the way to the horse's page, and the watchlist star. */
-function PhonePrice({ offering, market, horseLink }: { offering: OfferingDetailDto; market: MarketDto; horseLink: string }) {
-  const { stats } = market;
-  const flash = useFlash(stats.lastPriceCents);
-  const change = dayChange(stats);
-  const way = direction(change?.cents);
+/** The way to the horse's page and the watchlist star, beside the price. */
+function PhoneButtons({ offering, horseLink }: { offering: OfferingDetailDto; horseLink: string }) {
   const watchlist = useWatchlist();
   const slug = offering.horse.slug;
   const watching = watchlist.watching(slug);
   const horse = offering.horse.name;
   const iconButton = "press grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-ink hover:bg-term-raised";
   return (
-    <div className="px-3 pt-3.5">
-      <div className="flex items-center justify-between gap-3">
-        <p
-          key={flash?.key ?? 0}
-          className={cx(
-            "figure -mx-1 min-w-0 rounded px-1 text-[2rem] leading-10 text-ink",
-            flash?.direction === "up" && "flash-up",
-            flash?.direction === "down" && "flash-down",
-          )}
-        >
-          <span className="sr-only">Last price </span>
-          {stats.lastPriceCents === null ? <Missing words="no trades yet" /> : usd2(stats.lastPriceCents)}
-        </p>
-        <div className="-mr-1.5 flex items-center">
-          <Link to={horseLink} aria-label={`About ${horse}`} className={iconButton}>
-            <BookOpen className="size-5" aria-hidden />
-          </Link>
-          <button
-            type="button"
-            aria-pressed={watching}
-            aria-label={`Watch ${horse}`}
-            onClick={() => watchlist.toggle(slug)}
-            className={iconButton}
-          >
-            <Star className="size-5" fill={watching ? "currentColor" : "none"} aria-hidden />
-          </button>
-        </div>
-      </div>
-      <p
-        className={cx(
-          "figure mt-px flex items-center gap-px pl-0.5 text-[0.6875rem] leading-5",
-          way === "up" ? "text-term-buy-text" : way === "down" ? "text-term-sell-text" : "text-ink-soft",
-        )}
-      >
-        {change === null ? (
-          <Missing words="No change over the last 24 hours yet" />
-        ) : (
-          <>
-            {way === "up" && <ArrowUpRight className="size-3" aria-hidden />}
-            {way === "down" && <ArrowDownRight className="size-3" aria-hidden />}
-            <span className="sr-only">{way === "up" ? "Up " : way === "down" ? "Down " : "No change, "}</span>
-            {percentSize(change.percent)}
-            <span className="sr-only"> over the last 24 hours</span>
-          </>
-        )}
-      </p>
+    <div className="-mt-0.5 -mr-1.5 flex items-center">
+      <Link to={horseLink} aria-label={`About ${horse}`} className={iconButton}>
+        <BookOpen className="size-5" aria-hidden />
+      </Link>
+      <button type="button" aria-pressed={watching} aria-label={`Watch ${horse}`} onClick={() => watchlist.toggle(slug)} className={iconButton}>
+        <Star className="size-5" fill={watching ? "currentColor" : "none"} aria-hidden />
+      </button>
     </div>
   );
 }
@@ -1057,35 +903,38 @@ function PhoneScreen({
         <div id={`${mainPrefix}-panel`} role="tabpanel" aria-labelledby={`${mainPrefix}-${tab}`}>
           <div hidden={tab !== "charts"}>
             <TabContent shown={tab === "charts"}>
+              {/* As tall in every view, so the tabs below stay where they are. On a short screen the chart fits between the
+                  top bar and the floating bar with room to spare, its plot taking what the legend and key leave. */}
+              <div className="px-3 pt-3.5">
+                <PriceAndChart
+                  key={times}
+                  lastCents={market.stats.lastPriceCents}
+                  dayAgoCents={market.stats.priceDayAgoCents}
+                  bookValueCents={market.bookValuePerShareCents}
+                  chart={chartFor(settings, chart)}
+                  range={settings.range}
+                  onRange={settings.setRange}
+                  label={`${horse}’s price`}
+                  chartClassName="h-[19rem] [--chart-min:12rem]"
+                  chartStyle={
+                    short
+                      ? ({
+                          height: `min(19rem, max(9rem, calc(100dvh - 3.75rem - ${NAV_TOP} - 1rem)))`,
+                          "--chart-min": "0px",
+                        } as CSSProperties)
+                      : undefined
+                  }
+                  priceEnd={<PhoneButtons offering={offering} horseLink={horseLink} />}
+                  instead={chartInstead(settings, offering, market, chart)}
+                  tabsEnd={<ChartMenus settings={settings} />}
+                  stale={stale}
+                  flash
+                />
+              </div>
               <div className={cx(FADE, stale && FADED)}>
-                <PhonePrice key={times} offering={offering} market={market} horseLink={horseLink} />
                 <PhoneFigures market={market} />
               </div>
               <MarketNotices market={market} className="mx-3 mt-4 px-3! py-2.5! text-[0.8125rem]!" />
-              <div className="mt-3.5 px-3">
-                <Controls settings={settings} />
-              </div>
-              {/* Right under the chips, and as tall in every view, so the tabs below stay where they are. */}
-              <div
-                className={cx(
-                  "h-[22.125rem] bg-term-bg [--chart-surface:var(--color-term-bg)]",
-                  FADE,
-                  chartFaded(settings, chart, stale) && FADED,
-                )}
-                // On a short screen the chart, legend and key included, fits between the top bar and the floating bar
-                // with room to spare, its plot taking what the legend and key leave.
-                style={
-                  short
-                    ? ({
-                        height: `min(22.125rem, max(10rem, calc(100dvh - 3.75rem - ${NAV_TOP} - 1rem)))`,
-                        "--chart-min": "0px",
-                      } as CSSProperties)
-                    : undefined
-                }
-                aria-busy={chart.loading || undefined}
-              >
-                <ChartArea settings={settings} offering={offering} market={market} chart={chart} />
-              </div>
               {short && <div className="flex gap-4 px-5 pt-3 pb-1">{buySell}</div>}
 
               <div>
@@ -1162,6 +1011,7 @@ const FRESH_TICKET: TicketState = { side: "buy", type: "limit", priceCents: null
 export function Trade() {
   useTerminalPage();
   const wide = useWideScreen();
+  const extraWide = useExtraWideScreen();
   const { slug = "" } = useParams();
   const invite = useSearchParams()[0].get("invite");
   const inviteQuery = invite ? `invite=${encodeURIComponent(invite)}` : "";
@@ -1196,24 +1046,13 @@ export function Trade() {
   const stale = useStale(marketKey);
 
   const settings = useChartSettings(wide);
-  const { interval } = settings;
-  const candlesQuery = useQuery({
-    queryKey: ["candles", slug, invite, interval],
-    queryFn: ({ signal }) =>
-      api.get<MarketCandlesDto>(`/offerings/${slug}/market/candles?interval=${interval}${inviteQuery ? `&${inviteQuery}` : ""}`, {
-        signal,
-        timeoutMs: REQUEST_TIMEOUT_MS,
-      }),
-    enabled: Boolean(trading),
-    placeholderData: keepPreviousData,
-    refetchInterval: 30_000,
-  });
-  // The last span's candles stand in only while the new span's first answer is on its way. Once the new span fails,
-  // its error stays on screen through the retries until candles come, rather than the last span greying back in.
+  const candlesQuery = useRangeCandles(slug, invite, settings.range, Boolean(trading));
+  // The last range's candles stand in only while the new range's first answer is on its way. Once the new range fails,
+  // its error stays on screen through the retries until candles come, rather than the last range greying back in.
   const candlesError = useKeptError(
     candlesQuery.error,
     candlesQuery.data !== undefined && !candlesQuery.isPlaceholderData,
-    `${slug}?${inviteQuery}&${interval}`,
+    `${slug}?${inviteQuery}&${settings.range}`,
   );
   const chart: ChartData = {
     candles: candlesError && candlesQuery.isPlaceholderData ? undefined : candlesQuery.data,
@@ -1243,14 +1082,6 @@ export function Trade() {
     }
     seenBookValue.current = { slug, cents: bookValue };
   }, [bookValue, queryClient, slug]);
-
-  // The desktop screen lists the markets in its picker; a phone's bar fetches them when its list opens.
-  const marketsQuery = useQuery({
-    queryKey: ["markets"],
-    queryFn: ({ signal }) => api.get<MarketSummaryDto[]>("/markets", { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
-    enabled: Boolean(trading) && wide,
-    refetchInterval: 15_000,
-  });
 
   // Trade, on the phone's floating bar, comes back to this market.
   const tradable = Boolean(trading);
@@ -1295,23 +1126,26 @@ export function Trade() {
     </a>
   );
 
-  // The frame around a page that has no market to show: loading, not found, or not trading here.
-  const shell = (content: ReactNode) => (
-    <div className="terminal flex min-h-dvh flex-col bg-term-bg">
-      {skipLink}
-      {wide ? (
-        <DesktopTopBar horseLink={horseLink} />
-      ) : (
+  // The frame around a page that has no market to show: loading, not found, or not trading here. A wide screen has the
+  // site's own header and footer, as every other page there does, and the column the market comes into, so nothing
+  // moves sideways as it comes.
+  const shell = (content: ReactNode) =>
+    wide ? (
+      <SiteFrame>
+        <div className={PAGE}>{content}</div>
+      </SiteFrame>
+    ) : (
+      <div className="terminal flex min-h-dvh flex-col bg-term-bg">
+        {skipLink}
         <div className="sticky top-0 z-30 bg-term-bg">
           <PhoneTopBar title={offering?.horse.name ?? "Trade"} horseLink={horseLink} />
         </div>
-      )}
-      <main id="trade-main" className={cx("w-full flex-1", !wide && NAV_CLEARANCE)}>
-        {content}
-      </main>
-      {!wide && <BottomNav active="trade" />}
-    </div>
-  );
+        <main id="trade-main" className={cx("w-full flex-1", NAV_CLEARANCE)}>
+          {content}
+        </main>
+        <BottomNav active="trade" />
+      </div>
+    );
 
   if ((!offering && !offeringError) || (active && !market && !marketError)) {
     return shell(
@@ -1388,36 +1222,69 @@ export function Trade() {
     );
   }
 
+  // As a brokerage lays out a share: the price and its line, the figures and the horse down the left; the order book
+  // beside them on a screen wide enough, under the figures on a narrower one; and the ticket on the right, staying on
+  // screen as the page scrolls.
+  const horse = offering.horse.name;
   return (
-    <div className="terminal flex min-h-dvh flex-col bg-term-bg">
-      {skipLink}
-      <DesktopTopBar horseLink={horseLink} />
-      <main id="trade-main" className="w-full flex-1">
-        <MarketHeader
-          offering={offering}
-          market={trading}
-          stale={stale}
-          picker={
-            <MarketPicker slug={slug} horseName={offering.horse.name} stableName={offering.stable.name} markets={marketsQuery.data} />
-          }
-        />
-        <StaleNotice stale={stale} className="border-b border-term-line px-4 py-1.5 text-sm" />
-        <MarketNotices market={trading} className="m-2" />
+    <SiteFrame>
+      <div className={PAGE}>
+        <div className="grid grid-cols-[minmax(0,1fr)_22.5rem] gap-8 xl:grid-cols-[minmax(0,1fr)_18.75rem_21.25rem] xl:gap-6">
+          <div className="min-w-0">
+            <MarketTitle offering={offering} market={trading} horseLink={horseLink} />
+            <StaleNotice stale={stale} className="mt-4 rounded-md px-3 py-2 text-sm" />
+            <MarketNotices market={trading} className="mt-4" />
+            <div className="mt-5">
+              <PriceAndChart
+                lastCents={trading.stats.lastPriceCents}
+                dayAgoCents={trading.stats.priceDayAgoCents}
+                bookValueCents={trading.bookValuePerShareCents}
+                chart={chartFor(settings, chart)}
+                range={settings.range}
+                onRange={settings.setRange}
+                label={`${horse}’s price`}
+                chartClassName="h-[21rem]"
+                instead={chartInstead(settings, offering, trading, chart)}
+                tabsEnd={<ChartMenus settings={settings} />}
+                stale={stale}
+                flash
+              />
+            </div>
+            <KeyStatistics market={trading} stale={stale} />
+            {!extraWide && (
+              // Each as tall as the book of eleven prices a side, the trades scrolling within theirs.
+              <div className={cx("mt-8 grid grid-cols-2 gap-4", FADE, stale && FADED)}>
+                <div className={cx("flex h-[39rem] flex-col", CARD)}>
+                  <OrderBook market={trading} onPrice={chooseBookPrice} />
+                </div>
+                <div className={cx("flex h-[39rem] flex-col", CARD)}>
+                  <TradeFeed trades={trading.trades} />
+                </div>
+              </div>
+            )}
+            <div className={cx("mt-8", CARD)}>
+              <MyOrders market={trading} horseName={horse} />
+            </div>
+            <AboutHorse offering={offering} horseLink={horseLink} />
+          </div>
 
-        <div className="grid h-[max(38rem,calc(100dvh-7.25rem))] grid-cols-[minmax(0,1fr)_19rem_21rem] gap-px border-b border-term-line bg-term-line xl:grid-cols-[minmax(0,1fr)_20rem_22rem]">
-          <ChartPanel settings={settings} offering={offering} market={trading} chart={chart} stale={stale} />
-          <BookPanel market={trading} onPrice={chooseBookPrice} stale={stale} />
-          <div className="relative min-h-0 overflow-y-auto bg-term-panel">
-            <Ticket key={offering.id} offering={offering} market={trading} state={ticket} onState={updateTicket} />
+          {extraWide && (
+            <BookCard
+              market={trading}
+              onPrice={chooseBookPrice}
+              stale={stale}
+              className="sticky top-24 h-[min(46rem,calc(100dvh-7rem))] self-start"
+            />
+          )}
+          {/* No taller than the screen under the header, so the button that sends an order is always in reach. */}
+          <div className="sticky top-24 self-start">
+            <div className={cx("max-h-[calc(100dvh-7rem)] overflow-y-auto", CARD)}>
+              <Ticket key={offering.id} offering={offering} market={trading} state={ticket} onState={updateTicket} roomy />
+            </div>
           </div>
         </div>
-
-        <div className="bg-term-panel">
-          <MyOrders market={trading} horseName={offering.horse.name} />
-        </div>
-
         <FillNoteList fills={fills} className="right-4 bottom-4 w-[min(24rem,calc(100vw-1rem))]" />
-      </main>
-    </div>
+      </div>
+    </SiteFrame>
   );
 }

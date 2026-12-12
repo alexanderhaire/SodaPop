@@ -49,6 +49,9 @@ interface NavItem {
   roomy?: boolean;
 }
 
+/** A horse's trading screen. */
+const TRADE_PAGE = /^\/horses\/[^/]+\/trade$/;
+
 /** Where shares trade, the markets come first. */
 const MARKET_LINKS: readonly NavItem[] = [
   { to: "/", label: "Markets", end: true },
@@ -85,6 +88,7 @@ function Header() {
 
   // Close the phone menu whenever the page changes.
   useEffect(() => setOpen(false), [location.pathname]);
+  const onTrade = TRADE_PAGE.test(location.pathname);
 
   // Signing in from a horse or stable page comes back to it, invitation code included.
   const comeBack = /^\/(horses|stables)\/./.test(location.pathname) ? location.pathname + location.search : null;
@@ -113,16 +117,23 @@ function Header() {
         {platform.practiceMarket && <HeaderSearch className="mx-2 hidden w-52 shrink-0 lg:block xl:w-60" />}
 
         <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
-          {mainLinks.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              end={link.end ?? false}
-              className={(state) => cx(navClass(state), link.roomy && "hidden xl:inline-block")}
-            >
-              {link.label}
-            </NavLink>
-          ))}
+          {mainLinks.map((link) =>
+            // A horse's trading screen is one of the markets, though its address runs through the horses'.
+            onTrade && link.to === "/" ? (
+              <Link key={link.to} to={link.to} aria-current="true" className={navClass({ isActive: true })}>
+                {link.label}
+              </Link>
+            ) : (
+              <NavLink
+                key={link.to}
+                to={link.to}
+                end={onTrade || (link.end ?? false)}
+                className={(state) => cx(navClass(state), link.roomy && "hidden xl:inline-block")}
+              >
+                {link.label}
+              </NavLink>
+            ),
+          )}
         </nav>
 
         <div className="ml-auto hidden items-center gap-1 lg:flex">

@@ -80,11 +80,14 @@ export function Ticket({
   market,
   state,
   onState,
+  roomy = false,
 }: {
   offering: OfferingDetailDto;
   market: MarketDto;
   state: TicketState;
   onState: (next: Partial<TicketState>) => void;
+  /** In a card of its own on a wide screen: more room around it, and the order it would place as its title. */
+  roomy?: boolean;
 }) {
   const { ready } = useSession();
   const location = useLocation();
@@ -243,14 +246,17 @@ export function Ticket({
 
   return (
     <section aria-labelledby="ticket-heading" className="flex flex-col">
-      <div className="flex items-baseline justify-between gap-3 border-b border-term-line px-3 py-2">
-        <h2 id="ticket-heading" className="font-sans text-sm font-semibold tracking-normal">
-          Place an order
+      <div className={cx("flex items-baseline justify-between gap-3 border-b border-term-line", roomy ? "px-5 pt-4 pb-3" : "px-3 py-2")}>
+        <h2
+          id="ticket-heading"
+          className={cx("font-sans tracking-normal", roomy ? "text-[1.0625rem] font-bold [overflow-wrap:anywhere]" : "text-sm font-semibold")}
+        >
+          {roomy ? `${side === "buy" ? "Buy" : "Sell"} ${horse}` : "Place an order"}
         </h2>
-        <span className="text-xs text-ink-faint">Practice, no money</span>
+        <span className="shrink-0 text-xs text-ink-faint">Practice, no money</span>
       </div>
 
-      <div className="px-3 py-3">
+      <div className={roomy ? "px-5 pt-4 pb-5" : "px-3 py-3"}>
         <div
           role="radiogroup"
           aria-label="Buy or sell"
