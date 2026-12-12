@@ -878,9 +878,11 @@ async function addHorse(ctx: AppContext, horse: SampleHorse): Promise<boolean> {
  * Add the sample horses that are not in yet, on a site showing sample data.
  * The number added by this call: none on a site without sample data, and none
  * once all four are in. A horse that cannot be added is left out whole, with
- * one line in the log, and tried again at the next start.
+ * one line in the log, and tried again at the next start. The first load of
+ * sample data, which ends with this, says itself that the sample data is in:
+ * with `announce` false, the horses added get no line of their own.
  */
-export async function addSampleHorses(ctx: AppContext): Promise<number> {
+export async function addSampleHorses(ctx: AppContext, options: { announce?: boolean } = {}): Promise<number> {
   let added = 0;
   try {
     if ((await getState<boolean>(ctx.db, "demo_data")) !== true) return 0;
@@ -898,6 +900,8 @@ export async function addSampleHorses(ctx: AppContext): Promise<number> {
   } catch (error) {
     console.error(`[seed] could not look for sample horses to add; the next start tries again: ${reasonOf(error)}`);
   }
-  if (added > 0) console.log(`[seed] added ${added} sample horse${added === 1 ? "" : "s"} whose shares trade`);
+  if (added > 0 && options.announce !== false) {
+    console.log(`[seed] added ${added} sample horse${added === 1 ? "" : "s"} whose shares trade`);
+  }
   return added;
 }

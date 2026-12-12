@@ -120,8 +120,8 @@ async function seedSampleTrades(): Promise<void> {
   }
 }
 
-// Sample members keep trading in the practice market while someone watches it, once those trades are in.
-// Their first turn comes 6 to 20 seconds from now, well after the server is listening.
+// Sample members keep trading in each sample horse's market while someone watches one, once that horse's trades are
+// in: one timer for all of them. Their first turn comes 6 to 20 seconds from now, well after the server is listening.
 const sampleTraders = config.sampleTraders ? startSampleTraders(ctx) : null;
 if (sampleTraders && practiceOn) {
   console.log("[market] sample members trade in the practice market while someone watches it (SAMPLE_TRADERS=off stops them)");

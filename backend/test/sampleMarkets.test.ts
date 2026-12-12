@@ -1,7 +1,8 @@
 /**
  * The five sample markets: a new sample site ends with all of them, a site
- * seeded before four of the horses existed gains them once, and Soda Pop's
- * history is what it was before the others were added.
+ * seeded before four of the horses existed gains them once, Soda Pop's
+ * history is what it was before the others were added, and the sample
+ * members trade in every one of them, each market with its own records.
  *
  * Time is simulated here, as in sampleTradersRules.test.ts: only Date is
  * faked, and the embedded database's own clock follows it, so these tests
@@ -13,7 +14,7 @@ import { createHash } from "node:crypto";
 import request from "supertest";
 import type { Express } from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { MarketSummaryDto, OfferingSummaryDto } from "@sodapop/shared";
+import { addCalendarDays, startOfDayIn, type MarketSummaryDto, type OfferingSummaryDto } from "@sodapop/shared";
 import { createApp } from "../src/app.ts";
 import { ensureAdmin } from "../src/auth.ts";
 import { loadConfig, type Config } from "../src/config.ts";
@@ -25,7 +26,36 @@ import { DEMO_ACCOUNTS, DEV_DEMO_PASSWORD } from "../src/seed/accounts.ts";
 import { seedDemo } from "../src/seed/demo.ts";
 import { demoMarketUnderWay, SAMPLE_TRADES_UNDER_WAY, seedDemoMarkets } from "../src/seed/demoMarket.ts";
 import { addSampleHorses } from "../src/seed/moreHorses.ts";
-import { MORE_HORSES_KEY, MORE_MARKETS, SAMPLE_MARKETS, SODA_POP, sampleMarketRow, type MoreHorses } from "../src/seed/sampleMarkets.ts";
+import {
+  MORE_HORSES_KEY,
+  MORE_MARKETS,
+  SAMPLE_MARKETS,
+  SODA_POP,
+  sampleMarketRow,
+  type MoreHorses,
+  type SampleMarket,
+} from "../src/seed/sampleMarkets.ts";
+import {
+  DAILY_CAP,
+  LEVELS,
+  newSampleTraderState,
+  newSampleTraderStates,
+  noteMarketView,
+  sampleBand,
+  sampleTraderKeys,
+  sampleTradersTick,
+  sampleTradersRound,
+  sharesAtStep,
+  SPAN_KEY,
+  spanLimits,
+  TURN_MS,
+  TYPICAL_KEY,
+  typicalBar,
+  type SampleTraderState,
+} from "../src/seed/sampleTraders.ts";
+import { calendarTimeZone, today } from "../src/lib/dates.ts";
+import { marketCandles } from "../src/services/market.ts";
+import { bookValuePerShare } from "../src/services/value.ts";
 import { ADMIN, signIn, signUp } from "./helpers.ts";
 
 /** Half past ten on a Friday morning in New York. */
@@ -152,12 +182,20 @@ const publicHorses = async (app: Express) =>
 let fresh: Site;
 /** The four later horses on the new site, as the first load made them, before any trade. */
 const loaded = new Map<string, Awaited<ReturnType<typeof horseOf>>>();
+/** What the first load wrote in the log. */
+let firstLoadLines: string[] = [];
 
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(SEEDED_AT);
   fresh = await newSite();
-  expect(await seedDemo(fresh.ctx)).toBe(true);
+  const said = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(await seedDemo(fresh.ctx)).toBe(true);
+    firstLoadLines = said.mock.calls.map((call) => String(call[0]));
+  } finally {
+    said.mockRestore();
+  }
   for (const market of MORE_MARKETS) loaded.set(market.key, await horseOf(fresh.db, await offeringIdOf(fresh.db, market.key)));
   expect(await seedDemoMarkets(fresh.ctx)).toBe(true);
 }, 240_000);
@@ -220,6 +258,8 @@ describe("a new sample site", () => {
 
   it("has each later horse racing for owners who include the sample member, open to every member", async () => {
     expect(await publicHorses(fresh.app)).toEqual(["Cream Soda", "Iron Comet", "Soda Pop", "Thunder Bolt", ...NEW_HORSES].sort());
+    // They came with the first load, which says once that the sample data is in: no line of their own.
+    expect(firstLoadLines.filter((line) => line.includes("sample horse"))).toEqual([]);
     for (const market of MORE_MARKETS) {
       const horse = loaded.get(market.key)!;
       expect(horse.offering, market.name).toMatchObject({
@@ -307,7 +347,13 @@ describe("a site seeded before the four horses were added", () => {
   });
 
   it("gains the four horses once, as a new site has them, and a second start adds nothing", async () => {
-    expect(await addSampleHorses(old.ctx)).toBe(4);
+    const said = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await addSampleHorses(old.ctx)).toBe(4);
+      expect(said.mock.calls.map((call) => String(call[0]))).toEqual(["[seed] added 4 sample horses whose shares trade"]);
+    } finally {
+      said.mockRestore();
+    }
     expect(await publicHorses(old.app)).toEqual(["Cream Soda", "Iron Comet", "Soda Pop", "Thunder Bolt", ...NEW_HORSES].sort());
     expect(await counts(old.db)).toEqual({ users: before.users, offerings: before.offerings + 4 });
     const record = (await getState<MoreHorses>(old.db, MORE_HORSES_KEY))!;
@@ -416,5 +462,212 @@ describe("a top-up that cannot add a horse", () => {
     expect(await site.db.query(`SELECT 1 FROM horses`)).toEqual([]);
     expect(await getState(site.db, MORE_HORSES_KEY)).toBeNull();
     expect(await seedDemoMarkets(site.ctx)).toBe(false);
+  });
+});
+
+describe("sample members trading while someone watches", () => {
+  // These stay last in this file: they trade in the new site's markets, which the tests above compare the others with.
+  let ctx: AppContext;
+  let at = SEEDED_AT;
+  const offerings = new Map<string, string>();
+
+  /** The same numbers every run. */
+  function sequence(seed: number): () => number {
+    let state = seed >>> 0;
+    return () => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return state / 4_294_967_296;
+    };
+  }
+  const pacing = sequence(1_041);
+  /** The time of the next round, 6 to 20 seconds after the one before, with someone watching. */
+  const next = () => {
+    at += TURN_MS.least + Math.floor(pacing() * (TURN_MS.most - TURN_MS.least));
+    vi.setSystemTime(at);
+    noteMarketView(at);
+    return at;
+  };
+  const castOf = (market: SampleMarket) =>
+    [...market.cast.regulars, market.cast.occasional, market.cast.trainer].filter((email): email is string => email !== null);
+  /** The latest order and trade in each market, by the order they were made in. */
+  const latest = async () => {
+    const found = new Map<string, { order: number; trade: number }>();
+    for (const [key, offeringId] of offerings) {
+      const [row] = await fresh.db.query(
+        `SELECT (SELECT COALESCE(MAX(seq), 0) FROM market_orders WHERE offering_id = $1) AS orders,
+                (SELECT COALESCE(MAX(seq), 0) FROM market_trades WHERE offering_id = $1) AS trades`,
+        [offeringId],
+      );
+      found.set(key, { order: Number(row!.orders), trade: Number(row!.trades) });
+    }
+    return found;
+  };
+  /** The trades the market's sample members' orders started today, as the day's limit counts them. */
+  const startedToday = async (market: SampleMarket) => {
+    const day = today(new Date(at));
+    const [row] = await fresh.db.query(
+      `SELECT COUNT(*) AS n FROM market_trades t
+        WHERE t.offering_id = $1 AND t.traded_at >= $2 AND t.traded_at < $3 AND NOT t.auction
+          AND (SELECT email FROM users WHERE id = CASE t.taker_side WHEN 'buy' THEN t.buyer_user_id ELSE t.seller_user_id END) = ANY($4::text[])`,
+      [offerings.get(market.key), startOfDayIn(calendarTimeZone(), day), startOfDayIn(calendarTimeZone(), addCalendarDays(day, 1)), castOf(market)],
+    );
+    return Number(row!.n);
+  };
+
+  beforeAll(async () => {
+    ctx = { ...fresh.ctx, config: { ...config, sampleTraders: true } };
+    for (const market of SAMPLE_MARKETS) offerings.set(market.key, await offeringIdOf(fresh.db, market.key));
+  });
+
+  it("take turns in every market in each round of the one timer, each market with its own members, prices and records", async () => {
+    const db = fresh.db;
+    const before = await latest();
+    // What each market's six-hour bars were before anyone watched: each measures its typical bar from its own.
+    const spanStart = Date.parse("2026-12-11T11:00:00Z");
+    const typical = new Map<string, number>();
+    for (const market of SAMPLE_MARKETS) {
+      const bars = (await marketCandles(db, offerings.get(market.key)!, "6h"))
+        .filter((candle) => Date.parse(candle.start) < spanStart)
+        .slice(-45)
+        .map((candle) => candle.units);
+      typical.set(market.key, Math.max(1, typicalBar(bars, market.traders.pace)));
+    }
+
+    const states = newSampleTraderStates();
+    const random = sequence(41);
+    const turnsHad = new Map<string, number>();
+    const ROUNDS = 120;
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const results = await sampleTradersRound(ctx, states, { now: next(), random });
+      for (const key of results.keys()) turnsHad.set(key, (turnsHad.get(key) ?? 0) + 1);
+    }
+    // Every round of the timer brings a turn in Soda Pop's market; each other market has fewer, the quiet one fewest.
+    expect(turnsHad.get(SODA_POP.key)).toBe(ROUNDS);
+    for (const market of MORE_MARKETS) {
+      expect(turnsHad.get(market.key), market.name).toBeGreaterThan(0);
+      expect(turnsHad.get(market.key), market.name).toBeLessThan(ROUNDS);
+      expect(market.traders.dailyCap, market.name).toBeLessThan(DAILY_CAP);
+    }
+    const quiet = MORE_MARKETS.find((market) => market.key === "sarsaparilla")!;
+    for (const market of MORE_MARKETS) {
+      if (market !== quiet) expect(turnsHad.get(quiet.key), market.name).toBeLessThan(turnsHad.get(market.key)!);
+    }
+
+    const after = await latest();
+    for (const market of SAMPLE_MARKETS) {
+      const offeringId = offerings.get(market.key)!;
+      const state = states.get(market.key)!;
+      const band = sampleBand((await bookValuePerShare(db, (await sampleMarketRow(db, market))!))!, market.step);
+      // They traded here, among themselves, at the market's own prices and in its own small lots.
+      const made = await db.query(
+        `SELECT t.units, t.price_cents, b.email AS buyer, s.email AS seller FROM market_trades t
+           JOIN users b ON b.id = t.buyer_user_id JOIN users s ON s.id = t.seller_user_id
+          WHERE t.offering_id = $1 AND t.seq > $2 ORDER BY t.seq`,
+        [offeringId, before.get(market.key)!.trade],
+      );
+      expect(made.length, market.name).toBeGreaterThan(0);
+      for (const trade of made) {
+        expect(castOf(market), market.name).toContain(trade.buyer);
+        expect(castOf(market), market.name).toContain(trade.seller);
+        expect(Number(trade.units), market.name).toBeLessThanOrEqual(market.traders.lot);
+        expect(Number(trade.price_cents) % market.step, market.name).toBe(0);
+        expect(Number(trade.price_cents), market.name).toBeGreaterThanOrEqual(band.lowCents);
+        expect(Number(trade.price_cents), market.name).toBeLessThanOrEqual(band.highCents);
+      }
+      // The price they trade around is this market's own, and so is the book: both sides, a step of the price apart.
+      expect(state.fairCents!, market.name).toBeGreaterThan(band.lowCents);
+      expect(state.fairCents!, market.name).toBeLessThan(band.highCents);
+      const book = await db.query(
+        `SELECT o.side, COUNT(DISTINCT o.limit_price_cents) AS prices, MIN(o.limit_price_cents) AS low, MAX(o.limit_price_cents) AS high,
+                BOOL_AND(o.limit_price_cents % $3 = 0) AS on_step
+           FROM market_orders o JOIN users u ON u.id = o.user_id
+          WHERE o.offering_id = $1 AND o.status = 'open' AND u.email = ANY($2::text[]) GROUP BY o.side`,
+        [offeringId, castOf(market), market.step],
+      );
+      const side = (name: string) => book.find((row) => row.side === name)!;
+      for (const name of ["buy", "sell"]) {
+        expect(Number(side(name).prices), `${market.name} ${name}`).toBeGreaterThanOrEqual(LEVELS.fewest);
+        expect(side(name).on_step, `${market.name} ${name}`).toBe(true);
+      }
+      expect(Number(side("buy").high), market.name).toBeLessThan(Number(side("sell").low));
+
+      // Its first look at the six-hour span, and its typical bar, are kept under its own names and are its own figures.
+      const keys = sampleTraderKeys(market);
+      expect(await getState(db, keys.span), market.name).toEqual(state.span);
+      expect(state.span, market.name).toMatchObject({ start: "2026-12-11T11:00:00.000Z", typical: typical.get(market.key) });
+      expect(await getState(db, keys.typical), market.name).toBe(typical.get(market.key));
+      expect(after.get(market.key)!.order, market.name).toBeGreaterThan(before.get(market.key)!.order);
+    }
+    // Soda Pop's records keep the names they have always had; each later horse's has the horse's key added.
+    expect(sampleTraderKeys(SODA_POP)).toEqual({ span: SPAN_KEY, typical: TYPICAL_KEY });
+    const kept = await db.query(`SELECT key FROM platform_state WHERE key LIKE 'sample_traders_%' ORDER BY key`);
+    expect(kept.map((row) => row.key)).toEqual(
+      [SPAN_KEY, TYPICAL_KEY, ...MORE_MARKETS.flatMap((market) => [`${SPAN_KEY}:${market.key}`, `${TYPICAL_KEY}:${market.key}`])].sort(),
+    );
+    // The quiet market's typical bar is a small part of Soda Pop's, so its six-hour span stops far sooner.
+    expect(typical.get(quiet.key)!).toBeLessThan(typical.get(SODA_POP.key)! / 3);
+    expect(new Set(SAMPLE_MARKETS.map((market) => states.get(market.key))).size).toBe(SAMPLE_MARKETS.length);
+  }, 120_000);
+
+  it("leave every other market alone in one market's turn, and trade in Soda Pop's when no market is named", async () => {
+    const random = sequence(77);
+    const turnsIn = async (market: SampleMarket | undefined, state: SampleTraderState, count: number) => {
+      const before = await latest();
+      for (let turn = 0; turn < count; turn += 1) {
+        await sampleTradersTick(ctx, state, market ? { now: next(), random, market } : { now: next(), random });
+      }
+      const after = await latest();
+      return SAMPLE_MARKETS.filter((sample) => after.get(sample.key)!.order !== before.get(sample.key)!.order).map((sample) => sample.key);
+    };
+    const lemonLime = MORE_MARKETS.find((market) => market.key === "lemon-lime")!;
+    expect(await turnsIn(lemonLime, newSampleTraderState(), 25)).toEqual([lemonLime.key]);
+    // As the callers written before the other markets call it.
+    expect(await turnsIn(undefined, newSampleTraderState(), 25)).toEqual([SODA_POP.key]);
+  }, 60_000);
+
+  it("stop for the day in one market at that market's own limit, while the others go on", async () => {
+    const random = sequence(5);
+    const cherryCola = MORE_MARKETS.find((market) => market.key === "cherry-cola")!;
+    const started = await startedToday(cherryCola);
+    expect(started).toBeGreaterThan(0);
+    const reached: SampleMarket = { ...cherryCola, traders: { ...cherryCola.traders, dailyCap: started } };
+    const states = newSampleTraderStates();
+    expect(await sampleTradersTick(ctx, states.get(cherryCola.key)!, { now: next(), random, market: reached })).toEqual({
+      acted: false,
+      reason: "enough for today",
+    });
+    // The same turn in the other markets, and in this one with its limit as it is.
+    for (const market of SAMPLE_MARKETS) {
+      const result = await sampleTradersTick(ctx, states.get(market.key)!, { now: next(), random, market });
+      expect(result, market.name).not.toMatchObject({ reason: "enough for today" });
+      expect(result, market.name).not.toMatchObject({ reason: "no sample history" });
+    }
+    // A horse whose history is not in yet has no turn; the others still do.
+    await setState(fresh.db, cherryCola.mark, "to come");
+    try {
+      const results = await sampleTradersRound(ctx, states, { now: next(), random: () => 0 });
+      expect(results.get(cherryCola.key)).toEqual({ acted: false, reason: "no sample history" });
+      for (const market of SAMPLE_MARKETS) {
+        if (market !== cherryCola) expect(results.get(market.key), market.name).not.toMatchObject({ reason: "no sample history" });
+      }
+    } finally {
+      await setState(fresh.db, cherryCola.mark, true);
+    }
+  }, 60_000);
+
+  it("size each market's book, band and six-hour span by that market's settings, and Soda Pop's as before", () => {
+    // With no market's figures given, each is Soda Pop's.
+    expect(sampleBand(10_000)).toEqual(sampleBand(10_000, SODA_POP.step));
+    expect(sampleBand(10_000)).toEqual({ lowCents: 9_200, highCents: 11_400 });
+    expect(sampleBand(3_488, 10)).toEqual({ lowCents: 3_180, highCents: 4_000 });
+    expect([1, 5, 14].map((steps) => sharesAtStep(steps))).toEqual([3, 6, 12]);
+    expect([1, 5, 14].map((steps) => sharesAtStep(steps, 2.2))).toEqual([7, 13, 26]);
+    expect([1, 5, 14].map((steps) => sharesAtStep(steps, 0.6))).toEqual([2, 4, 7]);
+    expect(spanLimits({ from: 40, size: 50 })).toEqual({ slow: 100, full: 130 });
+    expect(spanLimits({ from: 40, size: 50 }, 0.2)).toEqual({ slow: 52, full: 58 });
+    expect(spanLimits({ from: 0, size: 50 }, 0.2)).toEqual({ slow: 30, full: 50 });
+    expect(typicalBar([])).toBe(90);
+    expect(typicalBar([], 0.2)).toBe(18);
+    expect(typicalBar([10, 20, 30, 40, 1_000], 0.2)).toBe(40);
   });
 });

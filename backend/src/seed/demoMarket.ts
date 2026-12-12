@@ -269,7 +269,7 @@ export async function seedDemoMarket(ctx: AppContext, market: SampleMarket = SOD
   /** Members name round prices: a step apart (a quarter dollar for Soda Pop). */
   const quarter = (cents: number) => Math.max(Math.round(cents / tick) * tick, tick);
   /** The shares waiting at one price of the book the history leaves, and in one of the quiet months' trades, for this horse. */
-  const bookShares = (distance: number) => Math.max(1, Math.round(sharesAtStep(distance) * market.book.scale));
+  const bookShares = (distance: number) => sharesAtStep(distance, market.book.scale);
   const sized = (units: number) => Math.max(1, Math.round(units * shape.quiet.shares));
 
   const person = async (email: string): Promise<AuthUser | null> => {

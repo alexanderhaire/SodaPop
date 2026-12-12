@@ -1058,6 +1058,6 @@ export async function seedDemo(ctx: AppContext, options: { moreHorses?: boolean 
   await licence(sam.id, "us-ky", { status: "in_progress", stepsDone: ["form"], help: true });
 
   await setState(db, "demo_data", true);
-  if (options.moreHorses !== false) await addSampleHorses(ctx);
+  if (options.moreHorses !== false) await addSampleHorses(ctx, { announce: false });
   return true;
 }

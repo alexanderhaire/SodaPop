@@ -1,6 +1,7 @@
 /**
  * The sample horses whose shares trade in the practice market: who trades
- * each one, how its sample history is shaped, and where its records are kept.
+ * each one, how its sample history is shaped, how the sample members trade
+ * it while someone watches, and where its records are kept.
  *
  * Soda Pop was the first, loaded with the first sample data; his records keep
  * the names they have had since the market began, so a site that already has
@@ -91,6 +92,26 @@ export interface SampleMarket {
     stableOffer: number;
   };
   history: HistoryShape;
+  traders: TraderSettings;
+}
+
+/** How the sample members trade a horse's shares while someone watches (sampleTraders.ts). */
+export interface TraderSettings {
+  /** The chance that a round of their timer brings a turn in this market: every round in Soda Pop's, fewer in a quieter one. */
+  turn: number;
+  /** The most trades they start in a day. */
+  dailyCap: number;
+  /** The most shares in one of their small trades: one in Soda Pop's, more where a share costs less. */
+  lot: number;
+  /**
+   * How much trades here against Soda Pop's market: the shares a six-hour span first seen part way through may
+   * still take, and those taken from a visitor's order priced better than the fair price, are Soda Pop's times this.
+   */
+  pace: number;
+  /** The premium over the book value the price settles towards over hours of watching. */
+  usualPremium: number;
+  /** How far the price wanders with each turn, as a part of it. */
+  wander: number;
 }
 
 const ANA = "ana@sodapop.test";
@@ -111,6 +132,7 @@ export const SODA_POP: SampleMarket = {
     quiet: { chance: 0.42, afterRace: 0.85, trades: 2.6, tradesAfterRace: 4, shares: 1 },
     busy: { days: 21, gap: 10, gapSpread: 44, pull: 0.02, wander: 0.0011, onePrice: 0.1, twoPrices: 0.9, shares: 1, lastDay: 0 },
   },
+  traders: { turn: 1, dailyCap: 1_500, lot: 1, pace: 1, usualPremium: 0.02, wander: 0.0006 },
 };
 
 /** Where a later horse keeps a record that Soda Pop keeps under `base`. */
@@ -138,6 +160,7 @@ export const MORE_MARKETS: readonly SampleMarket[] = [
       quiet: { chance: 0.4, afterRace: 0.8, trades: 2.4, tradesAfterRace: 3.4, shares: 1.5 },
       busy: { days: 10, gap: 50, gapSpread: 85, pull: 0.3, wander: 0.0028, onePrice: 0.2, twoPrices: 0.92, shares: 2.2, lastDay: 0.045 },
     },
+    traders: { turn: 0.6, dailyCap: 600, lot: 3, pace: 1, usualPremium: 0.07, wander: 0.0007 },
   },
   {
     // Fallen: he has dropped into cheaper claiming races, and each lower price tag took some of his value.
@@ -153,6 +176,7 @@ export const MORE_MARKETS: readonly SampleMarket[] = [
       quiet: { chance: 0.38, afterRace: 0.8, trades: 2.4, tradesAfterRace: 3.4, shares: 1.6 },
       busy: { days: 10, gap: 55, gapSpread: 90, pull: 0.3, wander: 0.003, onePrice: 0.2, twoPrices: 0.92, shares: 3, lastDay: -0.04 },
     },
+    traders: { turn: 0.5, dailyCap: 500, lot: 5, pace: 1.3, usualPremium: -0.02, wander: 0.0007 },
   },
   {
     // Flat and quiet: a steady horse whose place cheques about cover his bills, and few orders in a day.
@@ -168,6 +192,7 @@ export const MORE_MARKETS: readonly SampleMarket[] = [
       quiet: { chance: 0.26, afterRace: 0.6, trades: 1.8, tradesAfterRace: 2.6, shares: 1 },
       busy: { days: 10, gap: 110, gapSpread: 150, pull: 0.3, wander: 0.0009, onePrice: 0.85, twoPrices: 0.99, shares: 1.2, lastDay: 0 },
     },
+    traders: { turn: 0.25, dailyCap: 150, lot: 1, pace: 0.2, usualPremium: 0.02, wander: 0.0003 },
   },
   {
     // Lively: the stable's best horse and its least predictable; more orders, and a price that moves further.
@@ -183,11 +208,20 @@ export const MORE_MARKETS: readonly SampleMarket[] = [
       quiet: { chance: 0.5, afterRace: 0.9, trades: 2.8, tradesAfterRace: 4, shares: 0.7 },
       busy: { days: 10, gap: 40, gapSpread: 66, pull: 0.25, wander: 0.0045, onePrice: 0.12, twoPrices: 0.85, shares: 1, lastDay: 0.06 },
     },
+    traders: { turn: 0.8, dailyCap: 800, lot: 2, pace: 0.8, usualPremium: 0.06, wander: 0.0012 },
   },
 ];
 
 /** Every sample market, Soda Pop's first. */
 export const SAMPLE_MARKETS: readonly SampleMarket[] = [SODA_POP, ...MORE_MARKETS];
+
+/**
+ * The platform_state key of a record each market keeps for itself: Soda Pop's
+ * under `base`, the name it has always had, and a later horse's under that
+ * name with the horse's key added.
+ */
+export const marketRecordKey = (base: string, market: SampleMarket): string =>
+  market.key === SODA_POP.key ? base : keyed(base, market.key);
 
 /**
  * The platform_state record of the horses added after the first sample data:
