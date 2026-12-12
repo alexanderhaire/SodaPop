@@ -13,7 +13,7 @@ import {
   type PursePresetId,
 } from "@sodapop/shared";
 import { pct, usd0 } from "../../lib/format.ts";
-import { attempt, PurseDollarBar, PurseSlip, SourceLink, SourceList, YearOutlookSlip } from "../economics.tsx";
+import { attempt, PurseDollarBar, PurseSlip, raceDollarSlices, SourceLink, SourceList, YearOutlookSlip } from "../economics.tsx";
 import { Button, MoneyField, Notice, NumberField, PercentField, Segmented, SelectField, TextField } from "../ui.tsx";
 import {
   applyJurisdiction,
@@ -102,7 +102,17 @@ export function RaceDayStep({ draft, setDraft, errors, math }: StepProps) {
             fieldSize={assumptions.fieldSize}
             finishPosition={finishPosition}
           />
-          {finish !== "last" && <PurseDollarBar terms={math.raceTerms} finishPosition={finishPosition} />}
+          {finish !== "last" && (
+            <PurseDollarBar
+              slices={raceDollarSlices({
+                purseCents: assumptions.averagePurseCents,
+                schedule: draft.purseSchedule,
+                finishPosition,
+                fieldSize: assumptions.fieldSize,
+                terms: math.raceTerms,
+              })}
+            />
+          )}
           <YearOutlookSlip assumptions={assumptions} schedule={draft.purseSchedule} terms={math.raceTerms} costProfile={math.costProfile} />
         </>
       }

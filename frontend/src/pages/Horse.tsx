@@ -25,7 +25,15 @@ import {
   type StablingMode,
 } from "@sodapop/shared";
 import { CategoryTotals, ClosingSlip, LedgerTable, RaceTable } from "../components/books.tsx";
-import { attempt, MonthlyCostSlip, PurseDollarBar, PurseSlip, SharePriceSlip, YearOutlookSlip } from "../components/economics.tsx";
+import {
+  attempt,
+  MonthlyCostSlip,
+  PurseDollarBar,
+  PurseSlip,
+  raceDollarSlices,
+  SharePriceSlip,
+  YearOutlookSlip,
+} from "../components/economics.tsx";
 import { HorseArt, OfferingStatusBadge, StableLine } from "../components/horse.tsx";
 import { engineTerms, monthlySpend } from "../lib/offering.ts";
 import { Page, useTitle } from "../components/Layout.tsx";
@@ -53,6 +61,8 @@ import { useSession } from "../lib/session.tsx";
 import {
   count,
   describeHorse,
+  finishesThroughWords,
+  finishMovedWords,
   formatDate,
   formatDateTime,
   pct,
@@ -114,7 +124,7 @@ function Insiders({ offering }: { offering: OfferingDetailDto }) {
             <p className="text-sm text-ink-faint">
               {group.kind === "stable"
                 ? group.since
-                  ? `Has held them since ${formatDate(group.since)}`
+                  ? `Has held shares since ${formatDate(group.since)}`
                   : "Keeps them when the offering closes"
                 : `${people(group)}${group.since ? `, since ${formatDate(group.since)}` : ""}`}
             </p>
@@ -135,7 +145,7 @@ function Insiders({ offering }: { offering: OfferingDetailDto }) {
 
 /** Who is paid when the horse earns, in words. */
 function raceTermsInWords(terms: RaceTerms): { label: string; text: string }[] {
-  const through = (position: number | null) => (position === null ? "of all purse money" : `of purse money for finishes through ${ordinal(position)}`);
+  const through = (position: number | null) => (position === null ? "of all purse money" : `of purse money for ${finishesThroughWords(position)}`);
   const jockeyParts = terms.jockeyBpsByPosition
     .map((bps, index) => ({ bps, position: index + 1 }))
     .filter((part) => part.bps > 0)
@@ -167,6 +177,17 @@ function RaceDay({ offering, units }: { offering: OfferingDetailDto; units: numb
   const [finish, setFinish] = useState("1");
   const field = Math.min(Math.max(fieldSize ?? 2, 1), 30);
   const finishPosition = finish === "dnf" ? null : Math.min(Number(finish), field);
+  const finishMoved = finish === "dnf" ? null : finishMovedWords(Number(finish), field);
+  const dollarSlices =
+    finishPosition === null
+      ? null
+      : raceDollarSlices({
+          purseCents: purseCents ?? 0,
+          schedule: offering.purseSchedule,
+          finishPosition,
+          fieldSize: field,
+          terms: offering.raceTerms,
+        });
   const options = [
     ...Array.from({ length: field }, (_, index) => ({ value: String(index + 1), label: ordinal(index + 1) })),
     { value: "dnf", label: "Did not finish" },
@@ -177,7 +198,13 @@ function RaceDay({ offering, units }: { offering: OfferingDetailDto; units: numb
       <div>
         <div className="grid grid-cols-2 gap-4">
           <MoneyField label="Purse" value={purseCents} onChange={setPurseCents} className="col-span-2" />
-          <SelectField label="Finishes" value={finishPosition === null ? "dnf" : String(finishPosition)} onChange={setFinish} options={options} />
+          <SelectField
+            label="Finishes"
+            value={finishPosition === null ? "dnf" : String(finishPosition)}
+            onChange={setFinish}
+            options={options}
+            hint={finishMoved ?? undefined}
+          />
           <NumberField label="Starters" value={fieldSize} onChange={setFieldSize} />
         </div>
         <dl className="mt-6">
@@ -202,10 +229,10 @@ function RaceDay({ offering, units }: { offering: OfferingDetailDto; units: numb
           shareUnits={units}
           unitsTotal={offering.unitsTotal}
         />
-        {finishPosition !== null && (
+        {finishPosition !== null && dollarSlices && (
           <div>
             <p className="eyebrow mb-3 text-ink-faint">Of each dollar earned for {ordinal(finishPosition)}</p>
-            <PurseDollarBar terms={offering.raceTerms} finishPosition={finishPosition} />
+            <PurseDollarBar slices={dollarSlices} />
           </div>
         )}
       </div>

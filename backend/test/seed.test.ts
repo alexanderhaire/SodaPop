@@ -47,6 +47,15 @@ describe("sample data", () => {
     expect(session.body.platform.demoPassword).toBe(DEMO_PASSWORD);
   });
 
+  it("dates the insiders' shares from when they were paid for or kept, not from when the sample was loaded", async () => {
+    const sodaPop = (await request(test.app).get("/api/offerings/soda-pop").expect(200)).body as OfferingDetailDto;
+    const since = (kind: string) => sodaPop.insiders.find((insider) => insider.kind === kind)?.since;
+    expect(sodaPop.closedAt).not.toBeNull();
+    expect(since("stable")).toBe(sodaPop.closedAt);
+    // The trainer paid for shares while the offering was open.
+    expect(since("trainer")! < sodaPop.closedAt!).toBe(true);
+  });
+
   it("shows open, racing and wound-up horses, and keeps the unreviewed one back", async () => {
     const list = await request(test.app).get("/api/offerings").expect(200);
     const byName = new Map<string, OfferingSummaryDto>(list.body.map((o: OfferingSummaryDto) => [o.horse.name, o]));

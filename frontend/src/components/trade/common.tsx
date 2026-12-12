@@ -5,7 +5,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { marketSymbol, type MarketStatsDto, type MarketSummaryDto } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
@@ -17,6 +17,37 @@ import { cx } from "../ui.tsx";
  * US dollars. The same name the market data API gives as a market's symbol.
  */
 export const marketTicker = marketSymbol;
+
+/**
+ * Keys for a search box over a list of links: Enter opens the first link, the down arrow moves into the list, and
+ * there the arrows move from link to link, up from the first back to the box.
+ */
+export function searchListKeys(list: RefObject<HTMLElement | null>, input: RefObject<HTMLInputElement | null>) {
+  const links = () => [...(list.current?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [])];
+  return {
+    onInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+      if (event.key !== "Enter" && event.key !== "ArrowDown") return;
+      const first = links()[0];
+      if (!first) return;
+      event.preventDefault();
+      if (event.key === "Enter") first.click();
+      else first.focus();
+    },
+    onListKeyDown(event: KeyboardEvent<HTMLElement>) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const all = links();
+      const at = all.indexOf(document.activeElement as HTMLAnchorElement);
+      if (at < 0) return;
+      event.preventDefault();
+      if (event.key === "ArrowDown") all[Math.min(at + 1, all.length - 1)]!.focus();
+      else if (at === 0) input.current?.focus();
+      else all[at - 1]!.focus();
+    },
+  };
+}
+
+/** Said to screen readers about a search box that searchListKeys drives. */
+export const SEARCH_LIST_KEYS_HINT = "Enter opens the first horse listed, and the arrow keys move through the list.";
 
 // --- sizes the pages around the phone's floating bar need ----------------------------------------
 

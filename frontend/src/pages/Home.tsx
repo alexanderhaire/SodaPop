@@ -6,6 +6,7 @@ import {
   costProfileFromTier,
   dollars,
   findJurisdictionPreset,
+  purseDollarBreakdown,
   purseScheduleFromPreset,
   raceTermsFromPreset,
   type OfferingSummaryDto,
@@ -213,7 +214,7 @@ function PurseDollar() {
         <div className="sheet p-6 sm:p-8">
           <p className="eyebrow text-ink-faint">Of every $1 earned for a win</p>
           <div className="mt-4">
-            <PurseDollarBar terms={EXAMPLE_TERMS} finishPosition={1} />
+            <PurseDollarBar slices={purseDollarBreakdown(EXAMPLE_TERMS, 1)} />
           </div>
           <p className="mt-6 border-t border-dashed border-rule pt-4 text-sm leading-relaxed text-ink-soft">
             Flat costs come on top: a mount fee when the horse finishes out of the money, and race-day charges every time

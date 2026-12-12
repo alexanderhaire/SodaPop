@@ -29,6 +29,7 @@ import {
   MonthlyCostSlip,
   PurseDollarBar,
   PurseSlip,
+  raceDollarSlices,
   SharePriceSlip,
   SourceLink,
   SourceList,
@@ -49,7 +50,7 @@ import {
   TH,
   TH_NUM,
 } from "../components/ui.tsx";
-import { pct, usd, usd0, usd2 } from "../lib/format.ts";
+import { finishMovedWords, pct, usd, usd0, usd2 } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 
 const STEPS = [
@@ -182,6 +183,9 @@ export function Economics() {
   const field = Math.min(Math.max(fieldSize ?? 2, 2), 20);
   const purse = purseCents ?? 0;
   const finishPosition = finish === "dnf" ? null : Math.min(Number(finish), field);
+  const finishMoved = finish === "dnf" ? null : finishMovedWords(Number(finish), field);
+  const dollarSlices =
+    finishPosition === null ? null : raceDollarSlices({ purseCents: purse, schedule, finishPosition, fieldSize: field, terms: raceTerms });
   const rows = attempt(() => purseTable(purse, schedule, field)) ?? [];
   const paidOut = rows.reduce((sum, row) => sum + row.amountCents, 0);
 
@@ -342,7 +346,7 @@ export function Economics() {
               value={finishPosition === null ? "dnf" : String(finishPosition)}
               onChange={setFinish}
               options={finishOptions}
-              hint={`Racing in ${jurisdiction.label}, for the ${usd0(purse)} purse above.`}
+              hint={finishMoved ?? `Racing in ${jurisdiction.label}, for the ${usd0(purse)} purse above.`}
             />
             <Notes title={`${jurisdiction.label}: what is a rule and what is an estimate`} notes={jurisdiction.notes} />
             <div>
@@ -353,10 +357,10 @@ export function Economics() {
           </div>
           <div className="space-y-7">
             <PurseSlip schedule={schedule} terms={raceTerms} purseCents={purse} fieldSize={field} finishPosition={finishPosition} />
-            {finishPosition !== null && (
+            {finishPosition !== null && dollarSlices && (
               <div>
                 <p className="eyebrow mb-3 text-ink-faint">Of each dollar earned for {ordinal(finishPosition)}</p>
-                <PurseDollarBar terms={raceTerms} finishPosition={finishPosition} />
+                <PurseDollarBar slices={dollarSlices} />
               </div>
             )}
             <p className="text-sm leading-relaxed text-ink-faint">

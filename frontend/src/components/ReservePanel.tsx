@@ -339,6 +339,13 @@ export function ReservePanel({
         </p>
       </div>
 
+      {/* Said before any shares are chosen, not after. */}
+      {compliance.investorEligibility === "accredited_only" && !blocked && (
+        <p className="border-b border-rule bg-gold-soft/60 px-5 py-3 text-xs leading-relaxed">
+          This offering is open to accredited investors only.
+        </p>
+      )}
+
       <div className="px-5 py-5">
         {(viewer.unitsOwned > 0 || viewer.unitsReserved > 0) && (
           <Notice tone="success" className="mb-4">
@@ -423,12 +430,6 @@ export function ReservePanel({
           </>
         )}
       </div>
-
-      {compliance.investorEligibility === "accredited_only" && !blocked && (
-        <p className="border-t border-rule bg-gold-soft/60 px-5 py-3 text-xs leading-relaxed">
-          This offering is open to accredited investors only.
-        </p>
-      )}
 
       <ConfirmDialog offering={offering} units={Math.max(chosen, 1)} open={confirming} onClose={() => setConfirming(false)} />
     </aside>

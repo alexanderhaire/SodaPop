@@ -414,7 +414,7 @@ export const JURISDICTION_PRESETS: JurisdictionPreset[] = [
   {
     id: "us-harness",
     label: "Harness racing (Standardbred)",
-    tracks: "U.S. Trotting Association rules",
+    tracks: "USTA rules",
     breed: "standardbred",
     pursePreset: "harness",
     raceTerms: {

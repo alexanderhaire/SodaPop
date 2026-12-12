@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   claimRule,
+  formatVoteClose,
   raceOptionHeading,
   raceOptionSummary,
   raceVoteInputSchema,
@@ -154,6 +155,11 @@ describe("the stable's list of races", () => {
     expect(issues(vote({ trainerPick: 2 }))).toEqual(["trainerPick: Mark one of the races as the trainer's pick"]);
     expect(issues(vote({ eligibleAndFit: false }))).toEqual(["eligibleAndFit: Confirm the horse is eligible for each race and fit to run"]);
     expect(issues(vote({ closesAt: "next Friday" }))).toEqual(["closesAt: Pick when the vote closes"]);
+  });
+
+  it("says when a vote closes in SodaPop's time zone, and names the zone", () => {
+    expect(formatVoteClose("2026-12-12T22:00:00.000Z", "America/New_York")).toBe("Dec 12, 2026, 5:00 PM EST");
+    expect(formatVoteClose("2026-07-01T16:00:00.000Z", "America/New_York")).toBe("Jul 1, 2026, 12:00 PM EDT");
   });
 
   it("describes a race in a line", () => {

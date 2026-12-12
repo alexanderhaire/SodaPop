@@ -156,7 +156,7 @@ export async function openRaceVote(
 
     const horse = offering.horse_name as string;
     const lines = [
-      `${offering.stable_name} has put forward ${input.options.length} races ${horse} is eligible for and fit to run in. Owners vote until ${formatVoteClose(input.closesAt)}.`,
+      `${offering.stable_name} has put forward ${input.options.length} races ${horse} is eligible for and fit to run in. Owners vote until ${formatVoteClose(input.closesAt, ctx.config.timeZone)}.`,
       "",
       ...input.options.map(
         (option, index) =>

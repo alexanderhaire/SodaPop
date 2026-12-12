@@ -104,15 +104,15 @@ function SignedOut() {
 }
 
 export function History() {
-  useTitle("Order history");
+  useTitle("Orders");
   const { ready, user, platform } = useSession();
   // Every order is an order on the market, so where shares do not trade there is nothing to list.
   if (ready && !platform.practiceMarket) return <Navigate to={user ? "/portfolio" : "/"} replace />;
   return (
-    <TradeAppFrame title="Order history" active="history">
+    <TradeAppFrame title="Orders" active="history">
       <div className="mx-auto w-full max-w-3xl lg:px-6 lg:py-10">
         {/* On a phone the bar along the top shows the title, so the heading is for screen readers only. */}
-        <h1 className="sr-only font-sans tracking-normal lg:not-sr-only lg:mb-5 lg:text-2xl lg:font-semibold">Order history</h1>
+        <h1 className="sr-only font-sans tracking-normal lg:not-sr-only lg:mb-5 lg:text-2xl lg:font-semibold">Orders</h1>
         {!ready ? (
           <p className="px-4 py-6">
             <Spinner />
