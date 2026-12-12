@@ -502,7 +502,11 @@ page. Its answers are never cached.
 The data API allows 900 requests per address per 15 minutes, the public MCP
 server 600 per address, a member's MCP server 600 per key or app, and the
 trading API 1,200 per key; the last two turn away requests that do not sign in
-without counting them. The trading API takes an order of up to 64 kB, and a
+without counting them. A request to an MCP server carries one message, so
+each tool call counts as one: a list of messages in one request is answered
+400 and none of them runs. The data API's refusals, the one for too many
+requests among them, can be read by a page on another site and are never kept
+by a cache. The trading API takes an order of up to 64 kB, and a
 member can have 20 orders waiting in one horse, however they were placed.
 Version 1 may still change before launch.
 

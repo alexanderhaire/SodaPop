@@ -17,7 +17,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import express, { type Router } from "express";
+import express, { type Request, type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
@@ -452,7 +452,8 @@ export interface HorseSource {
 
 /**
  * The five tools both servers offer: the public list, one horse, the news, a race-day payout and the list of
- * markets. `name` is the server's name in the log.
+ * markets. `name` is the server's name in the log. Each runs inside `attempt`, so nothing a tool throws reaches
+ * the assistant in the database's or the code's own words.
  */
 export function registerHorseTools(server: McpServer, ctx: AppContext, origin: string, source: HorseSource, name: ServerName = "mcp"): void {
 
@@ -465,19 +466,20 @@ export function registerHorseTools(server: McpServer, ctx: AppContext, origin: s
       inputSchema: { which: z.enum(["open", "all"]).optional().describe("open (the default): shares on offer now. all: every horse on the public list.") },
       annotations: READ_ONLY,
     },
-    async ({ which }) => {
-      const horses = (await publicHorses(ctx, which ?? "open")).map((offering) => summary(origin, offering));
-      const lines = horses.map(
-        (horse) =>
-          `${horse.name} (${horse.slug}), ${horse.description}, ${horse.stable}. ${horse.listing}. ${horse.pricePerShare} a share, ${horse.sharesAvailable} of ${horse.sharesInHorse} shares available. Keeping the whole horse costs ${horse.monthlyCostOfWholeHorse} a month.`,
-      );
-      const text = horses.length
-        ? lines.join("\n")
-        : which === "all"
-          ? "No horses are on the public list."
-          : "No horse has shares on offer right now. Ask with which set to all to see horses already racing.";
-      return answer({ horses }, text);
-    },
+    async ({ which }) =>
+      attempt(async () => {
+        const horses = (await publicHorses(ctx, which ?? "open")).map((offering) => summary(origin, offering));
+        const lines = horses.map(
+          (horse) =>
+            `${horse.name} (${horse.slug}), ${horse.description}, ${horse.stable}. ${horse.listing}. ${horse.pricePerShare} a share, ${horse.sharesAvailable} of ${horse.sharesInHorse} shares available. Keeping the whole horse costs ${horse.monthlyCostOfWholeHorse} a month.`,
+        );
+        const text = horses.length
+          ? lines.join("\n")
+          : which === "all"
+            ? "No horses are on the public list."
+            : "No horse has shares on offer right now. Ask with which set to all to see horses already racing.";
+        return answer({ horses }, text);
+      }, name),
   );
 
   server.registerTool(
@@ -489,32 +491,33 @@ export function registerHorseTools(server: McpServer, ctx: AppContext, origin: s
       inputSchema: { slug: z.string().min(1).max(120).describe("The horse's slug, as list_horses gives it, for example soda-pop.") },
       annotations: READ_ONLY,
     },
-    async ({ slug }) => {
-      const offering = await source.horse(slug);
-      if (!offering) return refusal(source.notFound);
-      const data = detail(origin, offering);
-      const year = yearOfRacing(offering);
-      const insiders = data.insiders.length
-        ? `Insiders: ${data.insiders
-            .map((insider) => `${insider.who}, ${insider.sharesPaidFor} shares paid for${insider.sharesReserved ? ` and ${insider.sharesReserved} reserved` : ""}`)
-            .join("; ")}.`
-        : "No insider holds shares.";
-      const text = [
-        `${data.name}: ${data.description}, trained by ${data.trainer}. Listed by ${data.stable}. ${data.listing}.`,
-        `Record: ${data.record.starts} starts, ${data.record.wins} wins, ${data.record.seconds} seconds, ${data.record.thirds} thirds, ${data.record.earnings} earned.`,
-        `Deal: ${data.pricePerShare} a share; ${data.sharesInHorse} shares in the whole horse, valued at ${data.deal.valueOfWholeHorse}; bills ${data.deal.billsPaid}.`,
-        `A year of racing (an illustration, not a promise): ${data.aYearOfRacing.starts} starts, ${data.aYearOfRacing.expectedPurseMoneyAfterRaceDayCosts} expected purse money after race-day costs, against ${data.aYearOfRacing.costOfKeepingTheHorse} to keep the horse: ${yearInWords(year.expectedNetCents, offering.terms.unitsTotal)}.`,
-        data.valueOfAShare
-          ? `Estimated value of a share on the books, ${data.valueOfAShare.asOf}: ${data.valueOfAShare.estimate} (a share cost ${data.valueOfAShare.aShareCost}). An estimate, not a price anyone has paid.`
-          : null,
-        insiders,
-        nextRaceInWords(offering),
-        `Full details: ${data.page}`,
-      ]
-        .filter(Boolean)
-        .join("\n");
-      return answer(data, text);
-    },
+    async ({ slug }) =>
+      attempt(async () => {
+        const offering = await source.horse(slug);
+        if (!offering) return refusal(source.notFound);
+        const data = detail(origin, offering);
+        const year = yearOfRacing(offering);
+        const insiders = data.insiders.length
+          ? `Insiders: ${data.insiders
+              .map((insider) => `${insider.who}, ${insider.sharesPaidFor} shares paid for${insider.sharesReserved ? ` and ${insider.sharesReserved} reserved` : ""}`)
+              .join("; ")}.`
+          : "No insider holds shares.";
+        const text = [
+          `${data.name}: ${data.description}, trained by ${data.trainer}. Listed by ${data.stable}. ${data.listing}.`,
+          `Record: ${data.record.starts} starts, ${data.record.wins} wins, ${data.record.seconds} seconds, ${data.record.thirds} thirds, ${data.record.earnings} earned.`,
+          `Deal: ${data.pricePerShare} a share; ${data.sharesInHorse} shares in the whole horse, valued at ${data.deal.valueOfWholeHorse}; bills ${data.deal.billsPaid}.`,
+          `A year of racing (an illustration, not a promise): ${data.aYearOfRacing.starts} starts, ${data.aYearOfRacing.expectedPurseMoneyAfterRaceDayCosts} expected purse money after race-day costs, against ${data.aYearOfRacing.costOfKeepingTheHorse} to keep the horse: ${yearInWords(year.expectedNetCents, offering.terms.unitsTotal)}.`,
+          data.valueOfAShare
+            ? `Estimated value of a share on the books, ${data.valueOfAShare.asOf}: ${data.valueOfAShare.estimate} (a share cost ${data.valueOfAShare.aShareCost}). An estimate, not a price anyone has paid.`
+            : null,
+          insiders,
+          nextRaceInWords(offering),
+          `Full details: ${data.page}`,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        return answer(data, text);
+      }, name),
   );
 
   server.registerTool(
@@ -531,22 +534,18 @@ export function registerHorseTools(server: McpServer, ctx: AppContext, origin: s
       },
       annotations: READ_ONLY,
     },
-    async ({ horse, kind, since, limit }) => {
-      let page;
-      try {
-        page = await listBoard(ctx.db, { horse: horse ?? null, kind: kind ?? null, since: since ?? null, limit: limit ?? 20 });
-      } catch (error) {
-        if (error instanceof HttpError && error.status === 400) return refusal(error.message);
-        throw error;
-      }
-      const items = page.items.map((item) => newsItem(origin, item));
-      const text = items.length
-        ? items.map((item) => `${item.postedAt} · ${item.horse} (${item.stable}) · ${item.kind}: ${item.title}\n  ${item.body}`).join("\n")
-        : since
-          ? "Nothing has been posted since then."
-          : "There is no news yet.";
-      return answer({ items, more: page.next !== null }, text);
-    },
+    async ({ horse, kind, since, limit }) =>
+      attempt(async () => {
+        // A `since` that is no date, or a `horse` that is no slug, comes back as the board's own words.
+        const page = await listBoard(ctx.db, { horse: horse ?? null, kind: kind ?? null, since: since ?? null, limit: limit ?? 20 });
+        const items = page.items.map((item) => newsItem(origin, item));
+        const text = items.length
+          ? items.map((item) => `${item.postedAt} · ${item.horse} (${item.stable}) · ${item.kind}: ${item.title}\n  ${item.body}`).join("\n")
+          : since
+            ? "Nothing has been posted since then."
+            : "There is no news yet.";
+        return answer({ items, more: page.next !== null }, text);
+      }, name),
   );
 
   server.registerTool(
@@ -563,33 +562,34 @@ export function registerHorseTools(server: McpServer, ctx: AppContext, origin: s
       },
       annotations: READ_ONLY,
     },
-    async ({ slug, purse, finish, fieldSize }) => {
-      const offering = await source.horse(slug);
-      if (!offering) return refusal(source.notFound);
-      const field = fieldSize ?? offering.racingAssumptions.fieldSize;
-      if (finish > field) return refusal(`A horse cannot finish ${ordinal(finish)} in a field of ${field}.`);
-      const result = racePayout(offering, { purseCents: Math.round(purse * 100), finishPosition: finish, fieldSize: field });
-      if ("problem" in result) return refusal(result.problem);
-      const { settlement, sharesInHorse: shares } = result;
-      const data = {
-        horse: offering.horse.name,
-        purse: dollars(Math.round(purse * 100)),
-        finish: `${ordinal(finish)} of ${field}`,
-        purseMoneyEarned: dollars(settlement.grossPurseCents),
-        deductions: settlement.deductions.map((line) => ({ item: line.label, howWorkedOut: line.detail, amount: dollars(line.amountCents) })),
-        toTheHorsesAccount: dollars(settlement.netToOperatingCents),
-        perShare: dollars(result.perShareCents),
-        sharesInHorse: shares,
-        note: "This money goes into the horse's account, which pays its bills. Owners receive money only when the stable declares a payout from that account.",
-      };
-      const text = [
-        `${data.horse}, ${data.finish} in a ${data.purse} race: ${data.purseMoneyEarned} of purse money.`,
-        ...data.deductions.map((line) => `  ${line.item}: ${line.amount} (${line.howWorkedOut})`),
-        `To the horse's account: ${data.toTheHorsesAccount}, which is ${data.perShare} for each of the ${shares} shares.`,
-        data.note,
-      ].join("\n");
-      return answer(data, text);
-    },
+    async ({ slug, purse, finish, fieldSize }) =>
+      attempt(async () => {
+        const offering = await source.horse(slug);
+        if (!offering) return refusal(source.notFound);
+        const field = fieldSize ?? offering.racingAssumptions.fieldSize;
+        if (finish > field) return refusal(`A horse cannot finish ${ordinal(finish)} in a field of ${field}.`);
+        const result = racePayout(offering, { purseCents: Math.round(purse * 100), finishPosition: finish, fieldSize: field });
+        if ("problem" in result) return refusal(result.problem);
+        const { settlement, sharesInHorse: shares } = result;
+        const data = {
+          horse: offering.horse.name,
+          purse: dollars(Math.round(purse * 100)),
+          finish: `${ordinal(finish)} of ${field}`,
+          purseMoneyEarned: dollars(settlement.grossPurseCents),
+          deductions: settlement.deductions.map((line) => ({ item: line.label, howWorkedOut: line.detail, amount: dollars(line.amountCents) })),
+          toTheHorsesAccount: dollars(settlement.netToOperatingCents),
+          perShare: dollars(result.perShareCents),
+          sharesInHorse: shares,
+          note: "This money goes into the horse's account, which pays its bills. Owners receive money only when the stable declares a payout from that account.",
+        };
+        const text = [
+          `${data.horse}, ${data.finish} in a ${data.purse} race: ${data.purseMoneyEarned} of purse money.`,
+          ...data.deductions.map((line) => `  ${line.item}: ${line.amount} (${line.howWorkedOut})`),
+          `To the horse's account: ${data.toTheHorsesAccount}, which is ${data.perShare} for each of the ${shares} shares.`,
+          data.note,
+        ].join("\n");
+        return answer(data, text);
+      }, name),
   );
 
   // Only horses on the public list trade, so the list is the same whoever asks.
@@ -623,6 +623,20 @@ export function registerHorseTools(server: McpServer, ctx: AppContext, origin: s
   );
 }
 
+/**
+ * Whether a request carries one message, which is all these servers take. JSON-RPC lets a client put a list of
+ * messages in one request, and the MCP library would run up to a hundred of them at once: an allowance counted in
+ * requests would then be worth a hundred times what it says. No assistant needs a list, since each tool call is a
+ * request of its own. A list of more than one is answered here, as a request that is not valid, and false comes back.
+ */
+export function oneMessage(req: Request, res: Response): boolean {
+  if (!Array.isArray(req.body) || req.body.length <= 1) return true;
+  res
+    .status(400)
+    .json({ jsonrpc: "2.0", error: { code: -32600, message: "Send one message in each request. This server does not take a list of them." }, id: null });
+  return false;
+}
+
 export function mcpRoutes(ctx: AppContext): Router {
   const router = express.Router();
   router.use(
@@ -639,6 +653,7 @@ export function mcpRoutes(ctx: AppContext): Router {
 
   router.post("/", async (req, res, next) => {
     try {
+      if (!oneMessage(req, res)) return;
       const server = buildMcpServer(ctx, siteOrigin(ctx, req));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => {

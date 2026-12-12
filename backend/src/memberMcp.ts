@@ -44,6 +44,7 @@ import {
   insiderName,
   marketText,
   marketView,
+  oneMessage,
   plural,
   PRACTICE,
   READ_ONLY,
@@ -593,6 +594,7 @@ export function memberMcpRoutes(ctx: AppContext): Router {
       try {
         const { origin, caller } = signedIn(res);
         res.set("Cache-Control", "no-store");
+        if (!oneMessage(req, res)) return;
         const server = buildMemberMcpServer(ctx, origin, caller);
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         res.on("close", () => {

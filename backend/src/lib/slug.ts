@@ -1,5 +1,16 @@
 import type { Queryable } from "../db/index.ts";
 
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Whether a name from an address or a tool call could be a horse's or a stable's slug: lower-case letters and digits
+ * in runs joined by single hyphens, which is all `slugify` makes. Nothing else is in any row, and some of what else
+ * can arrive (a NUL character) is text the database refuses to read at all, so only a slug is ever looked up.
+ */
+export function isSlug(value: unknown): value is string {
+  return typeof value === "string" && SLUG_PATTERN.test(value);
+}
+
 export function slugify(text: string): string {
   const slug = text
     .normalize("NFKD")

@@ -37,6 +37,7 @@ import { one, type Queryable, type Row } from "../db/index.ts";
 import { iso, isoRequired, today } from "../lib/dates.ts";
 import { notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
+import { isSlug } from "../lib/slug.ts";
 import { sharesIssuedOn, stableBalance } from "../services/stableAccount.ts";
 import {
   canManageFund,
@@ -109,7 +110,7 @@ export async function resolveStableFund(
   user: AuthUser | null | undefined,
   inviteCode: string | null,
 ): Promise<Row> {
-  const stable = await one(db, `SELECT id FROM stables WHERE slug = $1`, [stableSlug]);
+  const stable = isSlug(stableSlug) ? await one(db, `SELECT id FROM stables WHERE slug = $1`, [stableSlug]) : null;
   if (!stable) throw notFound("That stable");
   const fund = await currentFundOf(db, stable.id);
   if (!fund) throw notFound("That offering of shares");

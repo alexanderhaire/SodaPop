@@ -294,11 +294,12 @@ export function Developers() {
           <ul className="mt-3 max-w-3xl list-disc space-y-2 pl-5 text-[0.9375rem] leading-relaxed text-ink-soft">
             <li>
               The market data API takes 900 calls from one address in 15 minutes. An answer about a market may be 2 seconds
-              old, the news 5 and a horse 30.
+              old, the news 5 and a horse 30. A refusal is never kept by a cache.
             </li>
             <li>
               The trading API takes 1,200 calls from one key in 15 minutes. Each MCP server takes 600: the member server from
-              one key or app, the public one from one address.
+              one key or app, the public one from one address. A request to an MCP server carries one message, so each tool
+              call counts as one; a list of messages in one request is refused.
             </li>
             <li>
               A call over the limit is answered 429, with a <code className={CODE}>Retry-After</code> header giving the seconds

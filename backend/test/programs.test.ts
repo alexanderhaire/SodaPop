@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ensureAdmin } from "../src/auth.ts";
 import { setState } from "../src/platform.ts";
 import {
   acknowledgements,
@@ -507,5 +508,45 @@ describe("connecting an app through OAuth", () => {
     // A redirect address the program did not register gets no redirect at all.
     await ann.agent.get(authorizeUrl(claude, challenge, { redirect_uri: "https://evil.example/callback" })).redirects(0).expect(400);
     await ann.agent.get(authorizeUrl({ ...claude, client_id: "nobody" }, challenge)).redirects(0).expect(400);
+  });
+});
+
+describe("an account that startup makes the administrator's", () => {
+  it("loses the keys made on it and the apps connected to it, with its sessions", async () => {
+    // Someone signs up with the address, makes a key and connects an app, before the operator sets the address
+    // as the administrator's. Email addresses are not verified, so this could be anyone.
+    const early = await signUp(test.app, "ops.relay@example.test", "Early Bird");
+    const key = await makeKey(early.agent, "Left behind", true);
+    const claude = await registerClaude();
+    const first = await connect(early.agent, claude, { trade: true });
+    const tokens = (await token(codeForm(claude, first.back.searchParams.get("code")!, first.verifier)).expect(200)).body;
+    // And an approval whose code the program has not exchanged yet.
+    const waiting = await connect(early.agent, claude, { trade: false });
+    await rpc(key, "tools/list").expect(200);
+    await rpc(tokens.access_token, "tools/list").expect(200);
+
+    await ensureAdmin({ ...test.ctx, config: { ...test.ctx.config, adminEmail: "ops.relay@example.test", adminPassword: "the-operators-own-password" } });
+
+    // Neither the key nor the app acts for the administrator the account has become.
+    await rpc(key, "tools/list").expect(401);
+    await rpc(tokens.access_token, "tools/list").expect(401);
+    const refreshed = await token({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: claude.client_id,
+      client_secret: claude.client_secret!,
+    }).expect(400);
+    expect(refreshed.body.error).toBe("invalid_grant");
+    const late = await token(codeForm(claude, waiting.back.searchParams.get("code")!, waiting.verifier)).expect(400);
+    expect(late.body.error).toBe("invalid_grant");
+    await request(test.app).get("/trade/v1/account").set("Authorization", `Bearer ${key}`).expect(401);
+    await early.agent.get("/api/account/programs").expect(401);
+
+    // The operator, signed in with the configured password, finds an administrator's account with nothing connected.
+    const operator = await signIn(test.app, "ops.relay@example.test", "the-operators-own-password");
+    expect((await operator.get("/api/session").expect(200)).body.user.role).toBe("admin");
+    const listed = await operator.get("/api/account/programs").expect(200);
+    expect(listed.body.keys).toEqual([]);
+    expect(listed.body.apps).toEqual([]);
   });
 });

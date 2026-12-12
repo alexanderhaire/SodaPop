@@ -3,6 +3,7 @@ import type { AppContext } from "../context.ts";
 import { notFound } from "../lib/errors.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { INVITE_CODE_PATTERN } from "../lib/security.ts";
+import { isSlug } from "../lib/slug.ts";
 import { buildOfferingDetail, listPublicOfferings, listStableOfferings, resolveOffering } from "../offerings/read.ts";
 import { buildStableFundDto, resolveStableFund } from "../offerings/stableShareRead.ts";
 import { boardQueryFrom } from "../services/boardQuery.ts";
@@ -10,8 +11,6 @@ import { listBoard } from "../services/board.ts";
 import { practiceMarketOn } from "../services/market.ts";
 import { findStableBySlug } from "../services/listings.ts";
 import { settleDueRaceVotes } from "../services/raceVotes.ts";
-
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** What anyone can read without an account. */
 export function publicRoutes(ctx: AppContext): Router {
@@ -23,7 +22,7 @@ export function publicRoutes(ctx: AppContext): Router {
 
   router.get("/offerings/:slug", async (req, res) => {
     const slug = String(req.params.slug);
-    if (!SLUG.test(slug)) throw notFound("That horse");
+    if (!isSlug(slug)) throw notFound("That horse");
     // A listing by invitation is opened with the code from the stable's link: /horses/<slug>?invite=<code>.
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
@@ -40,7 +39,7 @@ export function publicRoutes(ctx: AppContext): Router {
 
   router.get("/stables/:slug", async (req, res) => {
     const slug = String(req.params.slug);
-    if (!SLUG.test(slug)) throw notFound("That stable");
+    if (!isSlug(slug)) throw notFound("That stable");
     const stable = await findStableBySlug(ctx.db, slug);
     if (!stable) throw notFound("That stable");
     const ownsIt = req.user?.role === "admin" || req.user?.id === stable.owner_user_id;
@@ -53,7 +52,7 @@ export function publicRoutes(ctx: AppContext): Router {
   // Shares in a stable are offered only by invitation: /stables/<slug>/shares?invite=<code>.
   router.get("/stables/:slug/shares", async (req, res) => {
     const slug = String(req.params.slug);
-    if (!SLUG.test(slug)) throw notFound("That stable");
+    if (!isSlug(slug)) throw notFound("That stable");
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const fund = await resolveStableFund(ctx.db, slug, req.user, invite);
     res.json(await buildStableFundDto(ctx.db, fund, req.user));

@@ -51,6 +51,22 @@ async function call(name: string, args: Record<string, unknown>, key?: string) {
   return response.body.result as ToolResult;
 }
 
+/** A body of the caller's own making, sent to either server: one message, or a list of them. */
+function post(path: "/mcp" | "/mcp/member", body: object, key?: string) {
+  const sent = request(test.app).post(path).set("Accept", "application/json, text/event-stream").set("Content-Type", "application/json");
+  if (key) sent.set("Authorization", `Bearer ${key}`);
+  return sent.send(body);
+}
+
+const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+
+/** What either server answers to a list of more than one message. */
+const ONE_MESSAGE = {
+  jsonrpc: "2.0",
+  error: { code: -32600, message: "Send one message in each request. This server does not take a list of them." },
+  id: null,
+};
+
 beforeAll(async () => {
   test = await createTestApp();
   admin = await signIn(test.app, ADMIN.email, ADMIN.password);
@@ -147,6 +163,42 @@ describe("the MCP server", () => {
     await request(test.app).get("/mcp").expect(405);
     await request(test.app).delete("/mcp").expect(405);
   });
+
+  it("looks up nothing that is not a slug, and says so in its own words", async () => {
+    // A NUL character is text the database refuses to read; the rest is simply in no slug.
+    for (const slug of ["\u0000", "open\u0000paddock", "Open Paddock!", "../open-paddock", "open--paddock", "-open", "open_paddock"]) {
+      for (const result of [
+        await call("get_horse", { slug }),
+        await call("race_day_payout", { slug, purse: 40_000, finish: 1 }),
+        await call("get_market", { slug }),
+      ]) {
+        expect(result.isError, JSON.stringify(slug)).toBe(true);
+        expect(result.content[0]!.text, JSON.stringify(slug)).toMatch(/^There is no horse with that name on SodaPop's public list\./);
+      }
+      const news = await call("get_news", { horse: slug });
+      expect(news.isError, JSON.stringify(slug)).toBe(true);
+      expect(news.content[0]!.text, JSON.stringify(slug)).toBe("`horse` is a horse's slug, such as soda-pop.");
+    }
+    // Capitals, and spaces around a slug, are forgiven as before.
+    const shouted = ` ${open.slug.toUpperCase()} `;
+    expect((await call("get_horse", { slug: shouted })).structuredContent!.name).toBe("Open Paddock");
+    expect((await call("get_news", { horse: shouted })).isError).toBeFalsy();
+    // What the news cannot read as a date is still refused in the board's words.
+    const when = await call("get_news", { since: "last Tuesday" });
+    expect(when.isError).toBe(true);
+    expect(when.content[0]!.text).toMatch(/^Give `since` as a date and time/);
+  });
+
+  it("takes one message in each request, and runs none of a list of them", async () => {
+    const refused = await post("/mcp", [ping(1), ping(2)]).expect(400);
+    expect(refused.body).toEqual(ONE_MESSAGE);
+    // A hundred tool calls in one request would have counted once against the allowance of requests.
+    const calls = Array.from({ length: 100 }, (_, index) => ({ jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name: "list_horses", arguments: {} } }));
+    expect((await post("/mcp", calls).expect(400)).body).toEqual(ONE_MESSAGE);
+    // One message is answered, on its own or as a list of one.
+    expect((await post("/mcp", ping(3)).expect(200)).body).toEqual({ jsonrpc: "2.0", id: 3, result: {} });
+    await post("/mcp", [ping(4)]).expect(200);
+  });
 });
 
 describe("the markets, before any horse's offering has closed", () => {
@@ -182,6 +234,20 @@ describe("the markets, for assistants", () => {
     await stable.agent.post(`/api/manage/subscriptions/${reserved.body.id}/fund`).send({ paymentMethod: "ach", paymentReference: null }).expect(200);
     await stable.agent.post(`/api/manage/offerings/${racing.id}/close`).send({}).expect(200);
     annKey = (await ann.agent.post("/api/account/api-keys").send({ name: "Reads the markets", trade: false }).expect(201)).body.secret;
+  });
+
+  it("refuses a list of messages on the member's server too, once the request has signed in", async () => {
+    expect((await post("/mcp/member", [ping(1), ping(2)], annKey).expect(400)).body).toEqual(ONE_MESSAGE);
+    await post("/mcp/member", ping(3), annKey).expect(200);
+    // Signing in comes first: without a key the answer is where to sign in, whatever the request carries.
+    await post("/mcp/member", [ping(4), ping(5)]).expect(401);
+    // The tools both servers share look up nothing that is not a slug here either.
+    const news = await call("get_news", { horse: "\u0000" }, annKey);
+    expect(news.isError).toBe(true);
+    expect(news.content[0]!.text).toBe("`horse` is a horse's slug, such as soda-pop.");
+    const horse = await call("get_horse", { slug: "\u0000" }, annKey);
+    expect(horse.isError).toBe(true);
+    expect(horse.content[0]!.text).toMatch(/^There is no horse by that name that you can see on SodaPop\./);
   });
 
   it("says plainly that no shares trade on a site with real data, on both servers", async () => {

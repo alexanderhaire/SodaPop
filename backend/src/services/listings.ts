@@ -28,7 +28,7 @@ import { one, type Queryable, type Row } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { conflict, forbidden, notFound } from "../lib/errors.ts";
 import { newId, newInviteCode } from "../lib/security.ts";
-import { uniqueSlug } from "../lib/slug.ts";
+import { isSlug, uniqueSlug } from "../lib/slug.ts";
 import { toStableDto } from "../offerings/mappers.ts";
 import { insertNews } from "./board.ts";
 import { lockManagedOffering, requireStatus, withEngineErrors } from "./common.ts";
@@ -488,5 +488,6 @@ export async function postUpdate(
 
 /** Rows for a stable's public page. */
 export async function findStableBySlug(db: Queryable, slug: string): Promise<Row | null> {
+  if (!isSlug(slug)) return null;
   return one(db, `SELECT * FROM stables WHERE slug = $1`, [slug]);
 }

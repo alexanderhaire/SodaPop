@@ -4,6 +4,7 @@ import { requireAdmin, requireUser } from "../auth.ts";
 import type { AppContext } from "../context.ts";
 import { conflict, notFound, parse } from "../lib/errors.ts";
 import { INVITE_CODE_PATTERN } from "../lib/security.ts";
+import { isSlug } from "../lib/slug.ts";
 import { resolveOffering } from "../offerings/read.ts";
 import {
   buildMarket,
@@ -24,8 +25,6 @@ import { noteMarketView } from "../seed/sampleTraders.ts";
 import { settleDueRaceVotes } from "../services/raceVotes.ts";
 import { uuidParam } from "./params.ts";
 
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 /** The practice market: what anyone can see of it, members' orders, and pauses. */
 export function marketRoutes(ctx: AppContext): Router {
   const router = Router();
@@ -44,7 +43,7 @@ export function marketRoutes(ctx: AppContext): Router {
   // A horse's market, as its page shows it: the book, the trades, and what the viewer can do.
   router.get("/offerings/:slug/market", async (req, res) => {
     const slug = String(req.params.slug);
-    if (!SLUG.test(slug)) throw notFound("That horse");
+    if (!isSlug(slug)) throw notFound("That horse");
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
     // A vote that just closed decides whether insiders may trade.
@@ -58,7 +57,7 @@ export function marketRoutes(ctx: AppContext): Router {
   // The price chart: the trades in each quarter hour, hour, four or six hours, day or week. Unknown intervals get days.
   router.get("/offerings/:slug/market/candles", async (req, res) => {
     const slug = String(req.params.slug);
-    if (!SLUG.test(slug)) throw notFound("That horse");
+    if (!isSlug(slug)) throw notFound("That horse");
     const invite = typeof req.query.invite === "string" && INVITE_CODE_PATTERN.test(req.query.invite) ? req.query.invite : null;
     const access = await resolveOffering(ctx.db, { slug }, req.user, invite);
     const asked = String(req.query.interval ?? "1d");

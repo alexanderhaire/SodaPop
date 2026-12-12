@@ -36,6 +36,7 @@ import { one, type Queryable, type Row } from "../db/index.ts";
 import { calendarDate, iso, today } from "../lib/dates.ts";
 import { forbidden, HttpError, notFound } from "../lib/errors.ts";
 import { sameSecret } from "../lib/security.ts";
+import { isSlug } from "../lib/slug.ts";
 import { isInsiderRole, loadInsiders } from "../services/board.ts";
 import { licensedOwners, memberLimit } from "../services/licences.ts";
 import { listMyOrders, marketAvailability } from "../services/market.ts";
@@ -147,6 +148,9 @@ export async function listReviewQueue(db: Queryable): Promise<OfferingSummaryDto
 
 export async function findOfferingRow(db: Queryable, by: { id: string } | { slug: string }): Promise<Row | null> {
   if ("id" in by) return one(db, `${OFFERING_SELECT} WHERE o.id = $1`, [by.id]);
+  // Whatever is not a slug names no horse. It is turned away here, where every lookup by slug passes, and not only
+  // in the routes, because some of it is text the database will not read.
+  if (!isSlug(by.slug)) return null;
   return one(db, `${OFFERING_SELECT} WHERE h.slug = $1`, [by.slug]);
 }
 
@@ -214,8 +218,6 @@ export async function requireVisibleOffering(
   return (await resolveOffering(db, by, user)).row;
 }
 
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 /**
  * The horse a member's program or assistant named by its slug, if that member
  * may know it exists: one on the public list, or one they were invited to or
@@ -224,7 +226,7 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
  */
 export async function findVisibleOffering(db: Queryable, slug: string, user: AuthUser): Promise<OfferingAccess | null> {
   const wanted = slug.trim().toLowerCase();
-  if (!SLUG.test(wanted)) return null;
+  if (!isSlug(wanted)) return null;
   try {
     return await resolveOffering(db, { slug: wanted }, user, null);
   } catch (error) {

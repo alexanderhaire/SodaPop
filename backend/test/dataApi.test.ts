@@ -102,10 +102,79 @@ describe("the data API", () => {
     await request(test.app).get("/data/v1/horses?which=everything").expect(400);
   });
 
-  it("is read-only", async () => {
-    await request(test.app).post("/data/v1/horses").send({}).expect(405);
-    await request(test.app).delete(`/data/v1/horses/${open.slug}`).expect(405);
+  it("is read-only, and names the methods it takes", async () => {
+    for (const refused of [
+      await request(test.app).post("/data/v1/horses").send({}).expect(405),
+      await request(test.app).delete(`/data/v1/horses/${open.slug}`).expect(405),
+    ]) {
+      expect(refused.headers["allow"]).toBe("GET, HEAD");
+      expect(refused.body.error.code).toBe("read_only");
+    }
   });
+
+  it("answers 404 to a name that is not a slug, without asking the database", async () => {
+    // %00 is a NUL character, which the database refuses to read; the others are simply in no slug.
+    for (const name of ["%00", "open%00paddock", "Open%20Paddock!", "open--paddock", "open_paddock", "-open"]) {
+      for (const address of [`/horses/${name}`, `/horses/${name}/race-day-payout?purse=40000&finish=1`, `/markets/${name}`, `/markets/${name}/candles`]) {
+        const response = await request(test.app).get(`/data/v1${address}`);
+        expect(response.status, address).toBe(404);
+        expect(response.body.error, address).toEqual({ code: "not_found", message: "There is no horse with that slug on SodaPop's public list." });
+      }
+      const news = await request(test.app).get(`/data/v1/news?horse=${name}`);
+      expect(news.status, name).toBe(400);
+      expect(news.body.error.message, name).toBe("`horse` is a horse's slug, such as soda-pop.");
+    }
+    // Capitals, and spaces around a slug, are forgiven as before.
+    await request(test.app).get(`/data/v1/horses/%20${open.slug.toUpperCase()}%20`).expect(200);
+  });
+
+  it("lets a cache keep an answer and never a refusal, and lets a page on another site read both", async () => {
+    const answer = await request(test.app).get("/data/v1/horses").expect(200);
+    expect(answer.headers["cache-control"]).toBe("public, max-age=30");
+    expect(answer.headers["access-control-allow-origin"]).toBe("*");
+    expect(answer.headers["access-control-expose-headers"]).toBe("RateLimit, RateLimit-Policy, Retry-After, X-SodaPop-Data-Version");
+    const refusals: [string, number][] = [
+      ["/horses/no-such-horse", 404],
+      [`/horses/${quiet.slug}`, 404],
+      ["/horses?which=everything", 400],
+      ["/news?since=last%20Tuesday", 400],
+      ["/markets/no-such-horse", 404],
+      ["/markets/no-such-horse/candles?interval=2h", 400],
+      ["/markets/%E0%A4%A", 400],
+      ["/nothing-here", 404],
+    ];
+    for (const [address, status] of refusals) {
+      const response = await request(test.app).get(`/data/v1${address}`);
+      expect(response.status, address).toBe(status);
+      expect(response.headers["cache-control"], address).toBe("no-store");
+      expect(response.headers["access-control-allow-origin"], address).toBe("*");
+    }
+    const posted = await request(test.app).post("/data/v1/horses").send({}).expect(405);
+    expect(posted.headers["cache-control"]).toBe("no-store");
+    expect(posted.headers["access-control-allow-origin"]).toBe("*");
+  });
+});
+
+describe("the data API's allowance", () => {
+  it("answers 429 to an address that has asked 900 times, in a way a page on another site can read and no cache keeps", async () => {
+    // Development, not test: the limits are switched off in tests.
+    const limited = await createTestApp({ env: "development" });
+    try {
+      for (let sent = 1; sent <= 900; sent++) {
+        // Asked for in a way the API refuses at once, to keep the test quick: a refusal counts like any answer.
+        const response = await request(limited.app).get("/data/v1/horses?which=everything");
+        if (response.status !== 400) throw new Error(`request ${sent} was answered ${response.status}`);
+      }
+      const over = await request(limited.app).get("/data/v1/horses").expect(429);
+      expect(over.body).toEqual({ error: { code: "rate_limited", message: "Too many requests. Please slow down and try again shortly." } });
+      expect(Number(over.headers["retry-after"])).toBeGreaterThan(0);
+      expect(over.headers["cache-control"]).toBe("no-store");
+      expect(over.headers["access-control-allow-origin"]).toBe("*");
+      expect(over.headers["access-control-expose-headers"]).toMatch(/Retry-After/);
+    } finally {
+      await limited.close();
+    }
+  }, 60_000);
 });
 
 describe("the data API's markets", () => {

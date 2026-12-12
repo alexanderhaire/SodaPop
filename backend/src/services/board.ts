@@ -19,6 +19,7 @@ import {
 import type { Queryable, Row } from "../db/index.ts";
 import { iso } from "../lib/dates.ts";
 import { badRequest } from "../lib/errors.ts";
+import { isSlug } from "../lib/slug.ts";
 
 export const BOARD_PAGE_SIZE = 30;
 export const BOARD_MAX_PAGE_SIZE = 100;
@@ -109,7 +110,12 @@ export async function listBoard(db: Queryable, query: BoardQuery = {}): Promise<
   const where = ["u.visibility = 'public'", "o.audience = 'public'", "o.status IN ('live', 'active', 'wound_up')"];
 
   if (query.kind) where.push(`u.kind = ${add(query.kind)}`);
-  if (query.horse) where.push(`h.slug = ${add(query.horse.trim().toLowerCase())}`);
+  if (query.horse) {
+    // Checked here as well as where a query string is read: an assistant's tool hands its words straight to this.
+    const horse = query.horse.trim().toLowerCase();
+    if (!isSlug(horse)) throw badRequest("`horse` is a horse's slug, such as soda-pop.");
+    where.push(`h.slug = ${add(horse)}`);
+  }
   if (query.since) {
     if (!TIMESTAMP.test(query.since) || !realInstant(query.since)) {
       throw badRequest("Give `since` as a date and time, such as 2026-12-09T14:30:00Z.");

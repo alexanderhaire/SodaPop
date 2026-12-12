@@ -203,7 +203,9 @@ export async function ensureAdmin(ctx: AppContext): Promise<void> {
   } else if (existing.role !== "admin") {
     // Anyone could have signed up with this address before it was set as the
     // administrator's, and email addresses are not verified. So the account
-    // takes the configured password and every session on it ends.
+    // takes the configured password and every way in that it had ends: its
+    // sessions, the keys made on it and the apps connected to it, which would
+    // otherwise go on acting for an administrator.
     const passwordHash = await hashPassword(adminPassword);
     await ctx.db.tx(async (tx) => {
       await tx.query("UPDATE users SET role = 'admin', password_hash = $2, updated_at = now() WHERE id = $1", [
@@ -211,9 +213,18 @@ export async function ensureAdmin(ctx: AppContext): Promise<void> {
         passwordHash,
       ]);
       await tx.query("DELETE FROM sessions WHERE user_id = $1", [existing.id]);
+      await tx.query("UPDATE api_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [existing.id]);
+      await tx.query(
+        `UPDATE oauth_tokens SET revoked_at = now()
+          WHERE revoked_at IS NULL AND grant_id IN (SELECT id FROM oauth_grants WHERE user_id = $1)`,
+        [existing.id],
+      );
+      await tx.query("UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [existing.id]);
       await audit(tx, { actorUserId: null, action: "admin.promote", entity: "user", entityId: existing.id });
     });
-    console.log(`[auth] promoted ${adminEmail} to administrator, with the configured password; its sessions were ended`);
+    console.log(
+      `[auth] promoted ${adminEmail} to administrator, with the configured password; its sessions, keys and connected apps were ended`,
+    );
   }
 }
 

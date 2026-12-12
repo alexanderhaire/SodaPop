@@ -9,6 +9,7 @@
  */
 
 import type { AppContext } from "./context.ts";
+import { isSlug } from "./lib/slug.ts";
 import { toSummaryDto } from "./offerings/mappers.ts";
 import { requireVisibleOffering } from "./offerings/read.ts";
 import { findStableBySlug } from "./services/listings.ts";
@@ -19,8 +20,6 @@ export interface Preview {
   /** A path on this site, or a full address. */
   image: string;
 }
-
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const SITE: Preview = {
   title: "SodaPop: racehorse ownership with the books open",
@@ -39,7 +38,7 @@ function shorten(text: string, limit: number): string {
 /** What to show for a page. Anything that is not public, or does not exist, gets the site's own preview. */
 export async function previewFor(ctx: AppContext, pagePath: string): Promise<Preview> {
   const [section, slug, ...rest] = pagePath.split("/").filter(Boolean);
-  if (!slug || rest.length > 0 || !SLUG.test(slug)) return SITE;
+  if (!slug || rest.length > 0 || !isSlug(slug)) return SITE;
   try {
     if (section === "horses") {
       // No viewer is passed, so only listings the public can see are described.

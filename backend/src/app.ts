@@ -54,8 +54,10 @@ function sameOriginOnly(ctx: AppContext): RequestHandler {
 
 const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   if (res.headersSent) return next(error);
+  // No cache keeps a refusal, whatever the route had said about its answers before it failed: an error that a
+  // shared cache held would be served to the next visitors in place of the page or the figures.
   const send = (status: number, code: string, message: string, fields?: Record<string, string>) =>
-    res.status(status).json({ error: { code, message, ...(fields ? { fields } : {}) } });
+    res.status(status).set("Cache-Control", "no-store").json({ error: { code, message, ...(fields ? { fields } : {}) } });
 
   if (error instanceof HttpError) return send(error.status, error.code, error.message, error.fields);
   if (error instanceof multer.MulterError) {
@@ -75,6 +77,8 @@ const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   if (error?.code === "23505") return send(409, "conflict", "That already exists. Please try again.");
   // A date or time Postgres cannot read. Inputs are checked before they reach it; this is the backstop.
   if (error?.code === "22007" || error?.code === "22008") return send(400, "bad_request", "One of the dates given does not exist.");
+  // Text Postgres cannot store: a NUL character, which JSON can carry and no column can hold.
+  if (error?.code === "22021") return send(400, "bad_request", "That request holds a character that cannot be stored.");
 
   console.error(`[error] ${req.method} ${req.originalUrl}`, error);
   return send(500, "internal", "Something went wrong on our side. Please try again.");

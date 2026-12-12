@@ -2,9 +2,8 @@
 
 import { UPDATE_KINDS } from "@sodapop/shared";
 import { badRequest } from "../lib/errors.ts";
+import { isSlug } from "../lib/slug.ts";
 import { BOARD_MAX_PAGE_SIZE, BOARD_PAGE_SIZE, type BoardKind, type BoardQuery } from "./board.ts";
-
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
@@ -15,7 +14,7 @@ export function boardQueryFrom(query: Record<string, unknown>): BoardQuery {
     throw badRequest(`\`kind\` must be one of: ${allowed.join(", ")}.`);
   }
   const horse = text(query.horse);
-  if (horse !== null && !SLUG.test(horse.toLowerCase())) throw badRequest("`horse` is a horse's slug, such as soda-pop.");
+  if (horse !== null && !isSlug(horse.toLowerCase())) throw badRequest("`horse` is a horse's slug, such as soda-pop.");
   const limitText = text(query.limit);
   let limit = BOARD_PAGE_SIZE;
   if (limitText !== null) {

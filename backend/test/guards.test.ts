@@ -257,6 +257,19 @@ describe("share supply", () => {
   });
 });
 
+describe("text the database cannot store", () => {
+  it("answers 400 to a NUL character in what a form sends, and keeps nothing of it", async () => {
+    // JSON can carry the character and no column can hold it. The form's own checks let it by.
+    const refused = await request(test.app)
+      .post("/api/auth/register")
+      .send({ email: "nul@example.test", password: PASSWORD, fullName: "Nul\u0000 Byte" })
+      .expect(400);
+    expect(refused.body.error).toEqual({ code: "bad_request", message: "That request holds a character that cannot be stored." });
+    expect(refused.headers["cache-control"]).toBe("no-store");
+    await request(test.app).post("/api/auth/login").send({ email: "nul@example.test", password: PASSWORD }).expect(401);
+  });
+});
+
 describe("the administrator's email", () => {
   it("takes the configured password, and ends every session, when an existing account is promoted", async () => {
     // Someone signs up with the address before the operator sets it as the administrator's.

@@ -65,9 +65,14 @@ function publicView(offering: OfferingDetailDto) {
 
 const notFound = () => new HttpError(404, "not_found", "There is no horse with that slug on SodaPop's public list.");
 
+const TOO_MANY = { error: { code: "rate_limited", message: "Too many requests. Please slow down and try again shortly." } };
+
 const publicData: RequestHandler = (_req, res, next) => {
   // Public figures that anyone may read, from any site; no cookies are read or set here.
   res.set("Access-Control-Allow-Origin", "*");
+  // What a page on another site may read besides the body: how much of its allowance is left, and how long to wait.
+  res.set("Access-Control-Expose-Headers", "RateLimit, RateLimit-Policy, Retry-After, X-SodaPop-Data-Version");
+  // An answer may be kept this long. A refusal is never kept: the error handler and the allowance below see to that.
   res.set("Cache-Control", "public, max-age=30");
   res.set("X-SodaPop-Data-Version", DATA_API_VERSION);
   next();
@@ -75,6 +80,8 @@ const publicData: RequestHandler = (_req, res, next) => {
 
 export function dataApiRoutes(ctx: AppContext): Router {
   const router = express.Router();
+  // Before the allowance, so that a page on another site can read the answer that says it has asked too often.
+  router.use(publicData);
   router.use(
     rateLimit({
       windowMs: 15 * 60 * 1000,
@@ -84,10 +91,12 @@ export function dataApiRoutes(ctx: AppContext): Router {
       standardHeaders: "draft-7",
       legacyHeaders: false,
       skip: () => ctx.config.env === "test",
-      message: { error: { code: "rate_limited", message: "Too many requests. Please slow down and try again shortly." } },
+      // The refusal is one visitor's: a cache that kept it would hand it to everyone behind that cache.
+      handler: (_req, res, _next, options) => {
+        res.set("Cache-Control", "no-store").status(options.statusCode).json(TOO_MANY);
+      },
     }),
   );
-  router.use(publicData);
 
   router.get("/horses", async (req, res) => {
     const { which } = parseQuery(listQuery, req.query);
@@ -154,8 +163,10 @@ export function dataApiRoutes(ctx: AppContext): Router {
     res.json({ interval, candles: on ? await marketCandles(ctx.db, row.id, interval) : [] });
   });
 
-  router.use((req, _res, next) => {
-    next(req.method === "GET" || req.method === "HEAD" ? new HttpError(404, "not_found", "There is nothing at this address.") : new HttpError(405, "read_only", "The data API is read-only. Use GET."));
+  router.use((req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD") return next(new HttpError(404, "not_found", "There is nothing at this address."));
+    res.set("Allow", "GET, HEAD");
+    next(new HttpError(405, "read_only", "The data API is read-only. Use GET."));
   });
 
   return router;
