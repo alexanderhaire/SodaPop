@@ -10,41 +10,25 @@
  */
 
 import { useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { ArrowRight, KeyRound } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowDownWideNarrow, ArrowRight, ArrowUpNarrowWide, KeyRound } from "lucide-react";
 import { Link, Navigate } from "react-router";
-import type { MarketCandlesDto, MarketSummaryDto, OfferingSummaryDto, StableDto } from "@sodapop/shared";
+import type { MarketSummaryDto, OfferingSummaryDto, StableDto } from "@sodapop/shared";
 import { ProgressBar } from "../components/horse.tsx";
 import { useTitle } from "../components/Layout.tsx";
 import { SilksIcon } from "../components/Silks.tsx";
-import {
-  ChangePercent,
-  dayChange,
-  lastMarketSlug,
-  marketTicker,
-  REQUEST_TIMEOUT_MS,
-  Stat,
-  StatePill,
-  useMarkets,
-  useWideScreen,
-} from "../components/trade/common.tsx";
-import { PriceAndChart, Sparkline, useRangeCandles, type ChartData } from "../components/trade/LineChart.tsx";
-import { cx, ErrorNotice, PageLoading, Spinner } from "../components/ui.tsx";
+import { lastMarketSlug, marketTicker, Stat, StatePill, useMarkets, useRemembered, useWideScreen } from "../components/trade/common.tsx";
+import { ChoiceMenu } from "../components/trade/controls.tsx";
+import { PriceAndChart, useDayLines, useRangeCandles, type ChartData } from "../components/trade/LineChart.tsx";
+import { MarketRow, Silks } from "../components/trade/MarketRows.tsx";
+import { ErrorNotice, PageLoading, Spinner } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { count, daysUntil, plural, usd, usd2 } from "../lib/format.ts";
-import { priceLine, type ChartRange, type PriceLine } from "../lib/priceLine.ts";
+import type { ChartRange } from "../lib/priceLine.ts";
+import { sortChoice, sortRows, type SortKey, type SortOrder } from "../lib/sorting.ts";
 import { useSession } from "../lib/session.tsx";
 
 const price = (cents: number | null) => (cents === null ? "–" : usd2(cents));
-
-/** A horse's racing colours, or the room they take while the stables load. */
-function Silks({ stable, className }: { stable: StableDto | undefined; className: string }) {
-  return stable ? (
-    <SilksIcon silks={stable.silks} className={cx("w-auto shrink-0", className)} />
-  ) : (
-    <span className={cx("block aspect-[120/132] shrink-0", className)} aria-hidden />
-  );
-}
 
 // --- the market in the lead ----------------------------------------------------------------------------
 
@@ -145,91 +129,6 @@ function Lead({
 
 // --- every market, and the new listings, in a card ----------------------------------------------------
 
-/** Each market's day as a line, from the quarter-hour candles the lead's day is drawn from too. */
-function useDayLines(markets: readonly MarketSummaryDto[]): ReadonlyMap<string, PriceLine | null> {
-  const results = useQueries({
-    queries: markets.map((market) => ({
-      queryKey: ["candles", market.slug, null, "15m"],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.get<MarketCandlesDto>(`/offerings/${market.slug}/market/candles?interval=15m`, { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
-      staleTime: 30_000,
-      refetchInterval: 60_000,
-    })),
-  });
-  const now = Date.now();
-  const lines = new Map<string, PriceLine | null>();
-  markets.forEach((market, index) => {
-    const data = results[index]?.data;
-    lines.set(
-      market.slug,
-      data
-        ? priceLine(data.candles, "1d", { now, lastCents: market.stats.lastPriceCents, dayAgoCents: market.stats.priceDayAgoCents })
-        : null,
-    );
-  });
-  return lines;
-}
-
-function MarketRow({
-  market,
-  stable,
-  line,
-  chosen,
-  onChoose,
-}: {
-  market: MarketSummaryDto;
-  stable: StableDto | undefined;
-  line: PriceLine | null;
-  chosen: boolean;
-  /** Puts the market in the lead; without it, the row opens the market's trading screen. */
-  onChoose?: () => void;
-}) {
-  const change = dayChange(market.stats);
-  const body = (
-    <>
-      <Silks stable={stable} className="h-[1.9375rem]" />
-      <span className="min-w-0">
-        <span className="block truncate text-[0.90625rem] font-semibold text-ink">{market.horseName}</span>
-        <span className="block truncate text-[0.78125rem] text-ink-faint">
-          {market.state === "paused" ? "Paused · " : ""}
-          {market.stableName}
-        </span>
-      </span>
-      <Sparkline line={line} />
-      <span className="text-right">
-        <span className="figure block text-[0.90625rem] font-semibold text-ink">
-          {market.stats.lastPriceCents === null ? (
-            <>
-              <span className="sr-only">No trades yet</span>
-              <span aria-hidden>–</span>
-            </>
-          ) : (
-            usd2(market.stats.lastPriceCents)
-          )}
-        </span>
-        <ChangePercent stats={market.stats} className="block text-[0.78125rem]! font-semibold" />
-      </span>
-    </>
-  );
-  const rowClass = cx(
-    "grid w-full grid-cols-[1.75rem_minmax(0,1fr)_4rem_4.875rem] items-center gap-3 border-l-2 py-2.5 pr-4 pl-3.5 text-left -outline-offset-2 hover:bg-term-panel",
-    chosen ? cx("bg-term-panel", change && change.cents < 0 ? "border-term-sell-text" : "border-term-buy-text") : "border-transparent",
-  );
-  return (
-    <li>
-      {onChoose ? (
-        <button type="button" aria-pressed={chosen} onClick={onChoose} className={cx(rowClass, "cursor-pointer")}>
-          {body}
-        </button>
-      ) : (
-        <Link to={`/horses/${market.slug}/trade`} className={rowClass}>
-          {body}
-        </Link>
-      )}
-    </li>
-  );
-}
-
 function ListingRow({ offering }: { offering: OfferingSummaryDto }) {
   const { horse, stable, progress } = offering;
   const taken = progress.unitsReserved + progress.unitsFunded;
@@ -259,32 +158,97 @@ function ListingRow({ offering }: { offering: OfferingSummaryDto }) {
   );
 }
 
+/** The orders the markets in the card can be put in. They come busiest first. */
+const CARD_SORTS = ["volume", "change", "price", "marketCap", "trades", "shares", "vsBook", "spread", "name", "stable"] as const satisfies readonly SortKey[];
+type CardSort = (typeof CARD_SORTS)[number];
+const ORDERS = ["desc", "asc"] as const satisfies readonly SortOrder[];
+/** The figures counted over the past day, as the line and the change beside each market are. */
+const PAST_DAY: ReadonlySet<SortKey> = new Set(["volume", "change", "trades", "shares"]);
+
+/** The menu of orders for the markets, and a button that turns the list the other way. */
+function MarketsSort({
+  sortKey,
+  order,
+  onKey,
+  onOrder,
+}: {
+  sortKey: CardSort;
+  order: SortOrder;
+  onKey: (key: CardSort) => void;
+  onOrder: (order: SortOrder) => void;
+}) {
+  const choice = sortChoice(sortKey);
+  const other = order === "asc" ? "desc" : "asc";
+  const Way = order === "asc" ? ArrowUpNarrowWide : ArrowDownWideNarrow;
+  return (
+    <div role="group" aria-label="Order of the markets" className="flex items-center gap-1">
+      <ChoiceMenu<CardSort>
+        label={choice.label}
+        name="Sort by"
+        choices={CARD_SORTS.map((key) => ({ value: key, label: sortChoice(key).label, ...(PAST_DAY.has(key) ? { hint: "Over the past day" } : {}) }))}
+        value={sortKey}
+        onChoose={(key) => {
+          onKey(key);
+          onOrder(sortChoice(key).first);
+        }}
+        align="right"
+      />
+      <button
+        type="button"
+        onClick={() => onOrder(other)}
+        aria-label={`${choice.words[order]}. Show ${choice.words[other].toLowerCase()}`}
+        title={choice.words[order]}
+        className="press relative inline-flex size-7 cursor-pointer items-center justify-center rounded-md bg-term-panel text-ink before:absolute before:-inset-1.5 hover:bg-term-raised"
+      >
+        <Way className="size-3.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
 function MarketsCard({
   markets,
   stables,
+  offerings,
   listings,
   chosen,
   onChoose,
 }: {
   markets: readonly MarketSummaryDto[];
   stables: ReadonlyMap<string, StableDto>;
+  /** Each horse's listing, by its slug: what a market's cap is counted from. */
+  offerings: ReadonlyMap<string, OfferingSummaryDto>;
   listings: readonly OfferingSummaryDto[];
   chosen: string | undefined;
   /** On a wide screen, puts a market in the lead beside the card. */
   onChoose?: (slug: string) => void;
 }) {
   const lines = useDayLines(markets);
+  const [sortKey, setSortKey] = useRemembered<CardSort>("marketsSort", CARD_SORTS, "volume");
+  const [order, setOrder] = useRemembered<SortOrder>("marketsOrder", ORDERS, "desc");
+  const choice = sortChoice(sortKey);
+  const sorted = sortRows(
+    markets.map((market) => ({ market, offering: offerings.get(market.slug) })),
+    sortKey,
+    order,
+  ).map((row) => row.market);
+  // The menu opens below its chip, over the rows, so the card does not hide what reaches past it; the link at its foot
+  // takes the card's corners instead.
   return (
-    <div className="overflow-hidden rounded-[0.875rem] border border-rule bg-term-bg">
-      <div className="flex items-baseline justify-between gap-3 px-4 pt-4.5 pb-2">
+    <div className="rounded-[0.875rem] border border-rule bg-term-bg">
+      <div className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-2">
         <h2 className="text-base font-bold tracking-normal text-ink">Trading now</h2>
-        <span className="text-xs text-ink-faint">Past day</span>
+        {markets.length > 1 ? (
+          <MarketsSort sortKey={sortKey} order={order} onKey={setSortKey} onOrder={setOrder} />
+        ) : (
+          <span className="text-xs text-ink-faint">Past day</span>
+        )}
       </div>
       {markets.length === 0 ? (
         <p className="px-4 pb-3 text-sm text-ink-soft">No horse&rsquo;s shares trade here right now.</p>
       ) : (
-        <ul aria-label="Markets, busiest first">
-          {markets.map((market) => (
+        <ul aria-label={`Markets, by ${choice.label.toLowerCase()}${PAST_DAY.has(sortKey) ? " over the past day" : ""}, ${choice.words[order].toLowerCase()}`}>
+          {sorted.map((market) => (
             <MarketRow
               key={market.offeringId}
               market={market}
@@ -311,7 +275,7 @@ function MarketsCard({
       )}
       <Link
         to="/horses"
-        className="mt-2 flex items-center justify-between border-t border-term-line px-4 py-3.5 text-sm font-semibold text-ink -outline-offset-2 hover:bg-term-panel"
+        className="mt-2 flex items-center justify-between rounded-b-[0.8125rem] border-t border-term-line px-4 py-3.5 text-sm font-semibold text-ink -outline-offset-2 hover:bg-term-panel"
       >
         Every horse <ArrowRight className="size-4" aria-hidden />
       </Link>
@@ -370,7 +334,11 @@ export function MarketsHome() {
   const [range, setRange] = useState<ChartRange>("1d");
 
   const stables = new Map<string, StableDto>();
-  for (const offering of offerings.data ?? []) stables.set(offering.horse.slug, offering.stable);
+  const offeringOf = new Map<string, OfferingSummaryDto>();
+  for (const offering of offerings.data ?? []) {
+    stables.set(offering.horse.slug, offering.stable);
+    offeringOf.set(offering.horse.slug, offering);
+  }
   const listings = (offerings.data ?? []).filter((offering) => offering.status === "live");
   // The busiest market leads until another is chosen: the list comes busiest first.
   const lead = markets.find((market) => market.slug === chosen) ?? markets[0];
@@ -420,6 +388,7 @@ export function MarketsHome() {
             <MarketsCard
               markets={markets}
               stables={stables}
+              offerings={offeringOf}
               listings={listings}
               chosen={lead?.slug}
               onChoose={wide ? setChosen : undefined}
@@ -462,5 +431,5 @@ export function TradeRedirect() {
   const list = markets.data ?? [];
   const last = lastMarketSlug();
   const slug = list.find((market) => market.slug === last)?.slug ?? list[0]?.slug;
-  return <Navigate to={slug ? `/horses/${slug}/trade` : "/"} replace />;
+  return <Navigate to={slug ? `/horses/${slug}/trade` : "/markets"} replace />;
 }

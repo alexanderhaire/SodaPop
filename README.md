@@ -225,28 +225,61 @@ more than 1,500 trades in Soda Pop's market, 800 in Lemon Lime's, 600 in
 Cherry Cola's, 500 in Root Beer Float's and 150 in Sarsaparilla's, and
 `SAMPLE_TRADERS=off` stops them.
 
-**Where shares trade, the site opens on the markets,** laid out as a
-brokerage's app lays out its home. The busiest market leads: its name and
-colours, its last price in large figures with the change over the range
-chosen, and a line of its price over the past day, week, month or all time
-(see the chart, below). Under the line come the best bid and ask, the 24
-hours' high, low, volume and shares traded, and the value on the books. Beside
-the lead, a card lists every market, busiest first, each with a small line of
-its day, its price and its change, then the horses whose shares a stable is
-selling for the first time; choosing a market in the card puts it in the lead.
-On a phone the card follows the lead, and its markets open their trading
-screens. Then comes the way in for programs and assistants. Markets is first in
-the menu, and the header has a search for horses that opens a market's trading
-screen, or a listing's page. On a phone, Trade in the bar along the bottom
-opens the market last looked at. Once two markets trade, a strip of their
-prices runs under the header of the site's pages. The front page, the trading
-screen and the Orders page do without it, and so do the sign-in pages, the
-stable office and the review desk. A racing horse's page opens with its
-market, the same price, figures, chart and Buy and Sell, ahead of its portrait
-and breeding, and the list of horses shows each racing horse's price and
-change. On a site without sample data none of this shows: the menu has no
-Markets, the front page is the introduction to shared ownership, and `/orders`
-leads to the member's shares.
+**Where shares trade, a member opens the site on their portfolio,** laid out
+as a brokerage's app lays out its home: what their shares are worth at the
+last price, in large figures, with the change over the range chosen and a line
+of that worth over the past day, week, month or all time. The line is drawn
+for the shares they hold now, at each moment's last price; a horse that has
+never traded counts at its value on the books, and one still on sale at the
+price on its listing. Under the line come how many horses and shares they
+hold, what the shares are worth on the books, what has been paid out to them
+and their open orders, with the way to their statements and their orders.
+Beside it, a card lists their shares, each with how many they hold, a small
+line of its day, its price and its change, then the horses they watch and the
+other markets. A member who holds nothing is pointed to the markets.
+
+**Anyone else opens on the markets,** which members find at `/markets`. The
+busiest market leads: its name and colours, its last price in large figures
+with the change over the range chosen, and a line of its price over the past
+day, week, month or all time (see the chart, below). Under the line come the
+best bid and ask, the 24 hours' high, low, volume and shares traded, and the
+value on the books. Beside the lead, a card lists every market, busiest first
+or in the order chosen in its menu (by volume, change, price, market cap,
+trades, shares traded, price to book, spread, name or stable, either way, and
+remembered), each with a small line of its day, its price and its change, then
+the horses whose shares a stable is selling for the first time; choosing a
+market in the card puts it in the lead. On a phone the card follows the lead,
+and its markets open their trading screens. Then comes the way in for programs
+and assistants. Markets is first in the menu, and the header has a search for
+horses that opens a market's trading screen, or a listing's page. On a phone,
+Trade in the bar along the bottom opens the market last looked at, and
+Portfolio the member's front page. Once two markets trade, a strip of their
+prices runs under the header of the site's pages. The front page, the markets,
+the trading screen and the Orders page do without it, and so do the sign-in
+pages, the stable office and the review desk. A racing horse's page opens with
+its market, the same price, figures, chart and Buy and Sell, ahead of its
+portrait and breeding. On a site without sample data none of this shows: the
+menu has no Markets, the front page is the introduction to shared ownership,
+`/markets` leads to the horses, and `/orders` leads to the member's shares.
+
+**The list of horses is a table for comparing them,** at `/horses`, as an
+exchange lists its coins: each horse's colours, name and market, a line of its
+past day, its price, its change over 24 hours, its market cap (the price of a
+share times every share in the horse), its volume and trades over 24 hours,
+its owners, its all-time high (with a bar of how near the last price stands to
+it), its value on the books, stable, trainer, age, record and earnings, and a
+way to trade it. Each column's heading puts the list in order by it, and again
+the other way. The Sort by menu above offers every order, in three groups: the
+market's figures (volume, change, price, market cap, trades, shares traded,
+owners, all-time high, value on the books, price to book and spread), the
+horse's (name, stable, trainer, age, wins, win rate and earnings) and the
+listing's (date listed, shares taken and closing date). An order without a
+column of its own adds one after the change, and a button beside the menu turns
+the list the other way. A horse without the figure asked for goes last
+whichever way the list runs. The filter and the order are kept in the address,
+so `/horses?show=active&sort=marketCap` opens the racing horses by market cap.
+On a narrow screen the table scrolls sideways, the horse's column staying in
+view. Where shares do not trade, the market's columns are left out.
 
 **Every page has one dark look,** the trading screen's. A printed page, such
 as a statement, is dark ink on white. The bar that divides a purse and the
@@ -259,7 +292,7 @@ SODAPOP-USD). On a screen at least 1,024 pixels wide, such as a desktop's, it
 has the site's header and footer and is laid out as a brokerage lays out a
 share. Down the left come the horse's name, colours and market, with the way
 back to the markets and on to the horse's page; the last price in large
-figures and the chart, which starts as the line the front page draws; the key
+figures and the chart, which starts as the line the markets page draws; the key
 statistics (the best bid and ask, the 24 hours' high, low, volume, shares and
 trades, and the value on the books); the member's open orders (with Cancel
 all), order history and shares; and a few lines about the horse. On the right
@@ -280,8 +313,8 @@ prices in the book under it; and a bar along the bottom to Markets, Trade,
 Portfolio and Orders. The bar along the top and the Charts and Trade tabs stay
 at the top as the page scrolls. On a screen 500 pixels tall or less, such as a
 phone on its side, only the bar stays there, Buy and Sell sit under the chart,
-and the chart shrinks to fit between the bars. Markets in that bar is the
-front page (`/markets` leads there too), and `/orders` lists the member's
+and the chart shrinks to fit between the bars. Markets in that bar opens
+`/markets`, and `/orders` lists the member's
 orders in every horse: Open orders lists every order still open, each with
 Cancel, and Order history the ones traded or cancelled among their latest 100
 orders.

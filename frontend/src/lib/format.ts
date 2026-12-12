@@ -19,6 +19,15 @@ export const usd2 = (cents: number) => formatUsd(cents, { cents: "always" });
 export const usd0 = (cents: number) => formatUsd(cents, { cents: "never" });
 /** Signed, with cents: +$120.00 / −$45.10. */
 export const usdSigned = (cents: number) => formatUsd(cents, { cents: "always", signed: true });
+
+const COMPACT_USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 });
+
+/** Short, for a crowded column: $230, $38.7K, $1.2M. A sum under a thousand dollars is given to the dollar. */
+export function usdCompact(cents: number): string {
+  if (Math.abs(cents) < 100_000) return usd0(cents);
+  const text = COMPACT_USD.format(cents / 100);
+  return text.startsWith("-") ? `\u2212${text.slice(1)}` : text;
+}
 export const pct = (bps: number) => formatBps(bps);
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;

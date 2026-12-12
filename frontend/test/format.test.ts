@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { finishesThroughWords, finishMovedWords, formatDateTime, percentShort, percentSigned, percentSize, TINY_PERCENT } from "../src/lib/format.ts";
+import {
+  finishesThroughWords,
+  finishMovedWords,
+  formatDateTime,
+  percentShort,
+  percentSigned,
+  percentSize,
+  TINY_PERCENT,
+  usdCompact,
+} from "../src/lib/format.ts";
 
 describe("percentSize", () => {
   it("gives two decimals and no sign", () => {
@@ -105,5 +114,17 @@ describe("finishMovedWords", () => {
   it("says which finish is shown when the field is too small for the one picked", () => {
     expect(finishMovedWords(3, 1)).toBe("With 1 starter there is no 3rd, so this shows 1st.");
     expect(finishMovedWords(5, 3)).toBe("With 3 starters there is no 5th, so this shows 3rd.");
+  });
+});
+
+describe("usdCompact", () => {
+  it("writes thousands and millions short, and smaller sums to the dollar", () => {
+    expect(usdCompact(9_180_000)).toBe("$91.8K");
+    expect(usdCompact(3_872_350)).toBe("$38.7K");
+    expect(usdCompact(123_456_700)).toBe("$1.2M");
+    expect(usdCompact(99_995_000)).toBe("$1M");
+    expect(usdCompact(22_950)).toBe("$230");
+    expect(usdCompact(0)).toBe("$0");
+    expect(usdCompact(-250_000)).toBe("−$2.5K");
   });
 });
