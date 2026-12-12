@@ -192,28 +192,38 @@ opens once its sample trades are in, usually within a few minutes." The other
 horses trade meanwhile. A site that held sample data before those four horses
 were added gains them at its next start, and nothing already there is removed.
 
-While someone has a market open, sample members keep trading in Soda Pop's
-shares, a share at a time, so its prices move as they watch. These trades slow
+While someone has a market open, sample members keep trading in all five, so
+prices move as they watch. One timer serves them, and comes round every 6 to
+20 seconds. Each round brings a turn in Soda Pop's market, and in each of the
+others with a chance of its own: 8 rounds in 10 in Lemon Lime's, 6 in Cherry
+Cola's, 5 in Root Beer Float's and 1 in 4 in Sarsaparilla's, the quiet one. A
+turn does one thing at most: a small trade, or a waiting order placed, moved
+or taken away. A small trade is one share in Soda Pop's market and
+Sarsaparilla's, 1 or 2 in Lemon Lime's, 1 to 3 in Cherry Cola's and 1 to 5 in
+Root Beer Float's. Each market keeps its own counts. Its small trades slow
 down and then pause as the six-hour span's count of them nears a typical
-six-hour bar of the sample history. Only the trades their own orders start are
-counted, so what visitors trade between themselves leaves the pace as it was.
-In the other four markets the sample members' orders wait in the book and they
-place no new ones, so a price there moves only when a visitor's order trades.
+six-hour bar of that horse's sample history. Only the trades the sample
+members' own orders start are counted, so what visitors trade between
+themselves leaves the pace as it was.
 
-One visitor's order cannot run the sample market. A visitor's order priced
+One visitor's order cannot run a sample market. A visitor's order priced
 better than the fair price the sample members' orders gather around, an offer
 below it or a bid above it, is taken only inside the range of prices they trade
-in: 1 to 10 shares at a time, and 30 shares at most in a six-hour span, after
-which it is met only by the one-share trades at their usual pace. A sample
-member never sells into a visitor's bid when that would leave them fewer than
-40 shares, so one large bid cannot take everything the four hold. A visitor's
-bid above that range, or offer below it, such as an offer at $1, is never
-taken; once it has stood five minutes it is cancelled, with the reason shown
-among its owner's orders, so that the other side of the book can form again.
-This slows someone set on buying every share the sample members offer and does
-not stop them: their waiting offers can still be bought as fast as they are
-placed. They make no more than 1,500 trades a day, and `SAMPLE_TRADERS=off`
-stops them.
+in, a few shares at a time, up to an allowance for each six-hour span: 1 to 10
+shares at a time and 30 in a span in Soda Pop's market and Cherry Cola's, 1 to
+13 and 39 in Root Beer Float's, 1 to 8 and 24 in Lemon Lime's, and 1 or 2 and
+6 in Sarsaparilla's. After that it is met only by the small trades at their
+usual pace. A sample member never sells into a visitor's bid when that would
+leave them fewer than 40 shares of that horse, so one large bid cannot take
+everything they hold. A visitor's bid above that range, or offer below it,
+such as an offer at $1, is never taken; once it has stood five minutes it is
+cancelled, with the reason shown among its owner's orders, so that the other
+side of the book can form again. This slows someone set on buying every share
+the sample members offer and does not stop them: their waiting offers can
+still be bought as fast as they are placed. In a day their orders start no
+more than 1,500 trades in Soda Pop's market, 800 in Lemon Lime's, 600 in
+Cherry Cola's, 500 in Root Beer Float's and 150 in Sarsaparilla's, and
+`SAMPLE_TRADERS=off` stops them.
 
 **Where shares trade, the site opens on the markets.** The front page leads
 with the busiest market: its last price, the change over 24 hours, the best
