@@ -64,11 +64,14 @@ export async function closeOffering(
 
     if (statement.unitsHeldBySeller > 0) {
       await tx.query(
-        `INSERT INTO holdings (offering_id, user_id, units, is_stable)
-         VALUES ($1, $2, $3, TRUE)
+        // Held from the closing, which the sample data dates in the past, not from the moment it is recorded.
+        `INSERT INTO holdings (offering_id, user_id, units, is_stable, acquired_at)
+         VALUES ($1, $2, $3, TRUE, $4)
          ON CONFLICT (offering_id, user_id)
-         DO UPDATE SET units = holdings.units + EXCLUDED.units, is_stable = TRUE`,
-        [offeringId, offering.owner_user_id, statement.unitsHeldBySeller],
+         DO UPDATE SET units = holdings.units + EXCLUDED.units, is_stable = TRUE,
+                       acquired_at = CASE WHEN holdings.units = 0 THEN EXCLUDED.acquired_at
+                                          ELSE LEAST(holdings.acquired_at, EXCLUDED.acquired_at) END`,
+        [offeringId, offering.owner_user_id, statement.unitsHeldBySeller, closedAt],
       );
     }
 

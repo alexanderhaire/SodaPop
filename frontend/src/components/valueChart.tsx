@@ -638,7 +638,7 @@ export function ValueChart({
             <Change
               from={data.startValue.perShareCents}
               to={data.endValue.perShareCents}
-              since={range.months === null ? "since the offering closed" : `since ${formatDate(start)}`}
+              since={`from ${usd2(data.startValue.perShareCents)} ${range.months === null ? "when the offering closed" : `on ${formatDate(start)}`}`}
             />
           </div>
         </div>

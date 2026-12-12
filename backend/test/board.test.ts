@@ -6,6 +6,8 @@
 
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { findUserById } from "../src/auth.ts";
+import { closeOffering } from "../src/services/closing.ts";
 import {
   ADMIN,
   acknowledgements,
@@ -212,6 +214,21 @@ describe("insiders", () => {
     const declared = audit.body.filter((entry: { action: string }) => entry.action === "insider.declare");
     expect(declared).toHaveLength(1);
     expect(declared[0].detail).toEqual({ role: "trainer" });
+  });
+
+  it("dates the shares a stable keeps from the day its offering closed", async () => {
+    const horse = await goLive(stable.agent, admin, sampleListing(stable.stableId, { minUnitsToClose: 1 }, "Kept At Closing"));
+    const buyer = await createVerifiedMember(test, admin, "kept.buyer@example.test", "Kim Buyer");
+    const reserved = await buyer.agent.post(`/api/offerings/${horse.id}/reservations`).send({ units: 3, acknowledgements }).expect(201);
+    await stable.agent
+      .post(`/api/manage/subscriptions/${reserved.body.id}/fund`)
+      .send({ paymentMethod: "ach", paymentReference: null })
+      .expect(200);
+    const principal = (await findUserById(test.ctx.db, stable.id))!;
+    await closeOffering(test.ctx, principal, horse.id, { asOf: new Date("2026-05-01T14:00:00.000Z") });
+
+    const page = (await request(test.app).get(`/api/offerings/${horse.slug}`).expect(200)).body;
+    expect(page.insiders.find((insider: { kind: string }) => insider.kind === "stable").since).toBe("2026-05-01T14:00:00.000Z");
   });
 
   it("gives the same insiders to the data API and the MCP server", async () => {

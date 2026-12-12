@@ -8,7 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ArrowRightLeft,
   Bell,
@@ -44,6 +44,7 @@ import {
 } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
 import { count, percentShort, percentSize, plural, usd2 } from "../../lib/format.ts";
+import { searchMarkets } from "../../lib/marketSearch.ts";
 import { useSession, useSignOut } from "../../lib/session.tsx";
 import { Wordmark } from "../Layout.tsx";
 import { withNext } from "../member/next.ts";
@@ -58,6 +59,8 @@ import {
   NAV_CLEARANCE,
   NAV_TOP,
   REQUEST_TIMEOUT_MS,
+  SEARCH_LIST_KEYS_HINT,
+  searchListKeys,
   useMarkets,
   useRemembered,
   useTerminalPage,
@@ -167,9 +170,10 @@ export function MarketList({
   const markets = query.data ?? [];
   const watched = markets.filter((market) => watchlist.watching(market.slug));
   const wanted = search.trim().toLowerCase();
-  const shown = (tab === "watchlist" ? watched : markets).filter(
-    (market) => wanted === "" || `${market.horseName} ${market.stableName} ${marketTicker(market.slug)}`.toLowerCase().includes(wanted),
-  );
+  const shown = searchMarkets(tab === "watchlist" ? watched : markets, search);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const keys = searchListKeys(listRef, inputRef);
 
   let body: ReactNode;
   if (query.isPending) {
@@ -260,13 +264,19 @@ export function MarketList({
           <label htmlFor={searchId} className="sr-only">
             Search the markets
           </label>
+          <span id={`${searchId}-keys`} className="sr-only">
+            {SEARCH_LIST_KEYS_HINT}
+          </span>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-faint" aria-hidden />
             <input
+              ref={inputRef}
               id={searchId}
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={keys.onInputKeyDown}
+              aria-describedby={`${searchId}-keys`}
               placeholder="Search horses"
               autoComplete="off"
               className="h-10 w-full rounded-lg border border-term-line bg-term-raised pr-3 pl-9 text-[0.9375rem] text-ink placeholder:text-ink-faint"
@@ -288,7 +298,7 @@ export function MarketList({
       <p role="status" className="sr-only">
         {wanted === "" || query.isPending ? "" : shown.length === 1 ? "1 horse matches" : `${count(shown.length)} horses match`}
       </p>
-      <div id={panelId} role="tabpanel" aria-labelledby={`${tabPrefix}-${tab}`}>
+      <div ref={listRef} id={panelId} role="tabpanel" aria-labelledby={`${tabPrefix}-${tab}`} onKeyDown={keys.onListKeyDown}>
         {body}
       </div>
     </div>
@@ -320,7 +330,7 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
     { to: "/", label: "Markets", icon: Globe },
     { to: "/horses", label: "Horses", icon: Trophy },
     { to: "/portfolio", label: "My shares", icon: ChartPie },
-    { to: "/orders", label: "Order history", icon: List },
+    { to: "/orders", label: "Orders", icon: List },
     ...(user ? [{ to: "/account", label: "Account settings", icon: CircleUserRound }] : []),
     { to: "/news", label: "News", icon: Newspaper },
     { to: "/developers", label: "API and assistants", icon: Code },
@@ -841,7 +851,7 @@ export function BottomNav({ active }: { active: NavItem | null }) {
     { value: "markets", to: "/", label: "Markets", icon: Globe },
     { value: "trade", to: tradeTo, label: "Trade", icon: ArrowRightLeft },
     { value: "portfolio", to: "/portfolio", label: "Portfolio", icon: ChartPie },
-    { value: "history", to: "/orders", label: "History", icon: List },
+    { value: "history", to: "/orders", label: "Orders", icon: List },
   ];
   return (
     <nav aria-label="Trading" className="fixed inset-x-5 bottom-[max(1.3125rem,env(safe-area-inset-bottom))] z-30 lg:hidden">

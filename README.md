@@ -237,7 +237,7 @@ the horses starred. Then come the horses whose shares a stable is selling for
 the first time, and the way in for programs and assistants. Markets and Trade
 are first in the menu, and Trade opens the market last looked at. Once two
 markets trade, a strip of their prices runs under the header of the site's
-pages. The trading screen and Order history have their own list of markets and
+pages. The trading screen and the Orders page have their own list of markets and
 do without it, and so do the sign-in pages, the stable office and the review
 desk. A racing horse's page opens with its market, the same price, figures,
 chart and Buy and Sell, ahead of its portrait and breeding, and the list of
@@ -270,7 +270,7 @@ star to watch the horse, the market's figures, the chart, and tabs for the
 order book, recent trades, the member's shares and their open orders, with Buy
 and Sell pinned at the bottom; a Trade tab with the order box and the best
 prices in the book under it; and a bar along the bottom to Markets, Trade,
-Portfolio and History. The bar along the top and the Charts and Trade tabs stay
+Portfolio and Orders. The bar along the top and the Charts and Trade tabs stay
 at the top as the page scrolls. On a screen 500 pixels tall or less, such as a
 phone on its side, only the bar stays there, Buy and Sell sit under the chart,
 and the chart shrinks to fit between the bars. Markets in that bar is the

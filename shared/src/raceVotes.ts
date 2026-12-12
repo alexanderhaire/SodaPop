@@ -173,15 +173,18 @@ export function raceOptionSummary(option: RaceOptionFacts): string {
   return parts.join(", ");
 }
 
-/** "Dec 12, 2026, 10:00 PM UTC": for text that is stored, where the reader's time zone is not known. */
-export function formatVoteClose(iso: string): string {
+/**
+ * "Dec 12, 2026, 5:00 PM EST": for text that is stored, where the reader's time zone is not known. It is given in
+ * SodaPop's time zone, the one its race days and charts are in, and names it.
+ */
+export function formatVoteClose(iso: string, timeZone: string): string {
   return new Date(iso).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
-    timeZone: "UTC",
+    timeZone,
     timeZoneName: "short",
   });
 }

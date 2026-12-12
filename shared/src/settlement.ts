@@ -288,3 +288,61 @@ export function purseDollarBreakdown(terms: RaceTerms, finishPosition: number): 
     { key: "manager", label: "Manager", bps: manager },
   ];
 }
+
+type DeductionSlice = Exclude<PurseDollarSlice["key"], "owners">;
+
+/** Where each kind of deduction goes in the bar. Charges made at every start count with the track's funds. */
+const DEDUCTION_SLICES: { key: DeductionSlice; categories: readonly LedgerCategory[] }[] = [
+  { key: "jockey", categories: ["jockey_fee"] },
+  { key: "trainer", categories: ["trainer_commission"] },
+  { key: "barn_staff", categories: ["barn_staff_bonus"] },
+  { key: "track_funds", categories: ["bookkeeper_deduction", "race_day"] },
+  { key: "manager", categories: ["management_fee"] },
+];
+
+/**
+ * Where each dollar of one race's purse money goes, as its settlement has it:
+ * the flat charges and the jockey's mount fee included, so the owners' part is
+ * the one the settlement leaves them. Null when the race earned nothing, or
+ * cost more than it earned.
+ */
+export function settlementDollarBreakdown(settlement: RaceSettlement): PurseDollarSlice[] | null {
+  const gross = settlement.grossPurseCents;
+  if (gross <= 0 || settlement.netToOperatingCents < 0 || settlement.takeRateBps === null) return null;
+  const cents = DEDUCTION_SLICES.map(() => 0);
+  for (const line of settlement.deductions) {
+    const index = DEDUCTION_SLICES.findIndex((slice) => slice.categories.includes(line.category));
+    if (index < 0) throw new Error(`A ${line.category} deduction has no place in the purse bar`);
+    cents[index]! -= line.amountCents;
+  }
+  // Each part is rounded down, and the basis points still missing go to the largest remainders, so the parts add
+  // up to the settlement's take and the owners keep exactly what it leaves them.
+  const exact = cents.map((amount) => (amount * BPS_DENOMINATOR) / gross);
+  const parts = exact.map(Math.floor);
+  let missing = settlement.takeRateBps - parts.reduce((sum, bps) => sum + bps, 0);
+  const byRemainder = exact
+    .map((value, index) => ({ index, remainder: value - parts[index]! }))
+    .sort((a, b) => b.remainder - a.remainder);
+  for (const { index } of byRemainder) {
+    if (missing <= 0) break;
+    parts[index]! += 1;
+    missing -= 1;
+  }
+  const has = (category: LedgerCategory) => settlement.deductions.some((line) => line.category === category);
+  const trackLabel = !has("race_day")
+    ? "Track & horsemen funds"
+    : has("bookkeeper_deduction")
+      ? "Track funds & race-day charges"
+      : "Race-day charges";
+  const labels: Record<DeductionSlice, string> = {
+    jockey: "Jockey",
+    trainer: "Trainer",
+    barn_staff: "Barn staff",
+    track_funds: trackLabel,
+    manager: "Manager",
+  };
+  return [
+    { key: "owners", label: "Owners", bps: BPS_DENOMINATOR - settlement.takeRateBps },
+    ...DEDUCTION_SLICES.map((slice, index) => ({ key: slice.key, label: labels[slice.key], bps: parts[index]! })),
+  ];
+}

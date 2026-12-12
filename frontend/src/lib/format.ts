@@ -5,6 +5,7 @@ import {
   formatBps,
   formatUsd,
   HORSE_SEXES,
+  ordinal,
   startOfDayIn,
   timeZoneLabel,
   type HorseDto,
@@ -50,11 +51,32 @@ export function formatMonth(value: string): string {
   });
 }
 
+/** "Dec 9, 2026, 5:00 PM EST": in the reader's own time zone, which it names. */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return "–";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "–";
-  return date.toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return date.toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
+/** When a finish picked is past the last of the starters, which finish is shown instead, in words. Null while it fits. */
+export function finishMovedWords(picked: number, starters: number): string | null {
+  if (picked <= starters) return null;
+  return `With ${plural(starters, "starter")} there is no ${ordinal(picked)}, so this shows ${ordinal(starters)}.`;
+}
+
+/** The finishes a share of purse money is paid for, up to the place given: "a win", "1st or 2nd", "1st to 3rd". */
+export function finishesThroughWords(position: number): string {
+  if (position <= 1) return "a win";
+  if (position === 2) return "1st or 2nd";
+  return `1st to ${ordinal(position)}`;
 }
 
 // SodaPop's calendar (shared/src/calendar.ts): days are counted in the

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { useSearchParams } from "react-router";
 import type { OfferingSummaryDto } from "@sodapop/shared";
 import { HorseCard } from "../components/horse.tsx";
@@ -18,9 +17,17 @@ const ORDER_TRADING: Record<string, number> = { active: 0, live: 1, wound_up: 2 
 
 export function Horses() {
   useTitle("Horses");
-  // A link can open the list on one filter: /horses?show=active.
-  const asked = useSearchParams()[0].get("show");
-  const [filter, setFilter] = useState<Filter>(FILTERS.includes(asked as Filter) ? (asked as Filter) : "all");
+  // The filter is kept in the address, as the news board keeps its own, so a link can open the list on one
+  // (/horses?show=active) and going back returns to it.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("show");
+  const filter: Filter = FILTERS.includes(asked as Filter) ? (asked as Filter) : "all";
+  const setFilter = (next: Filter) => {
+    const updated = new URLSearchParams(params);
+    if (next === "all") updated.delete("show");
+    else updated.set("show", next);
+    setParams(updated, { replace: true });
+  };
   const offerings = useQuery({ queryKey: ["offerings"], queryFn: () => api.get<OfferingSummaryDto[]>("/offerings") });
   // Where shares trade, each horse that does shows its price.
   const { platform } = useSession();

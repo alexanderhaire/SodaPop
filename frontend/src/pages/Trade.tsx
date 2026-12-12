@@ -64,6 +64,8 @@ import {
   POLL_MS,
   rememberLastMarket,
   REQUEST_TIMEOUT_MS,
+  SEARCH_LIST_KEYS_HINT,
+  searchListKeys,
   useRemembered,
   useShortScreen,
   useTerminalPage,
@@ -88,6 +90,7 @@ import { suggestedPrice, Ticket, type TicketState } from "../components/trade/Ti
 import { Button, cx, ErrorNotice, LinkButton, Notice, Spinner } from "../components/ui.tsx";
 import { api, ApiError, errorMessage } from "../lib/api.ts";
 import { count, percentSize, plural, usd2 } from "../lib/format.ts";
+import { searchMarkets } from "../lib/marketSearch.ts";
 
 /** How long the market on screen may go without a fresh answer before the screen says it may be out of date. */
 const STALE_MS = 10_000;
@@ -451,10 +454,10 @@ function MarketPicker({
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  const wanted = search.trim().toLowerCase();
-  const shown = (markets ?? []).filter(
-    (entry) => wanted === "" || `${entry.horseName} ${entry.stableName} ${marketTicker(entry.slug)}`.toLowerCase().includes(wanted),
-  );
+  const shown = searchMarkets(markets ?? [], search);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const keys = searchListKeys(list, input);
 
   return (
     <div ref={box} className="relative">
@@ -495,12 +498,18 @@ function MarketPicker({
             <label htmlFor={`${baseId}-search`} className="sr-only">
               Search the markets
             </label>
+            <span id={`${baseId}-keys`} className="sr-only">
+              {SEARCH_LIST_KEYS_HINT}
+            </span>
             <input
+              ref={input}
               id={`${baseId}-search`}
               type="search"
               autoFocus
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={keys.onInputKeyDown}
+              aria-describedby={`${baseId}-keys`}
               placeholder="Search horses"
               className="w-full rounded-md border border-rule bg-term-bg px-3 py-1.5 text-sm placeholder:text-ink-faint focus:border-ink-faint focus:outline-none"
             />
@@ -515,7 +524,7 @@ function MarketPicker({
           ) : shown.length === 0 ? (
             <p className="px-3 py-2 text-sm text-ink-soft">{markets.length === 0 ? "None right now." : "No horse matches."}</p>
           ) : (
-            <ul className="max-h-80 overflow-y-auto pb-1">
+            <ul ref={list} className="max-h-80 overflow-y-auto pb-1" onKeyDown={keys.onListKeyDown}>
               {shown.map((entry) => (
                 <li key={entry.offeringId}>
                   <Link
@@ -532,7 +541,7 @@ function MarketPicker({
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-semibold">{marketTicker(entry.slug)}</span>
                       <span className="block truncate text-xs text-ink-faint">
-                        {entry.horseName}
+                        {entry.horseName} · {entry.stableName}
                         {entry.state === "paused" && " · paused"}
                       </span>
                     </span>

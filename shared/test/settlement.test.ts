@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { dollars } from "../src/money.ts";
 import { raceTermsSchema } from "../src/schemas.ts";
-import { purseDollarBreakdown, purseTakeBps, settleRace, validateRaceTerms, type RaceTerms } from "../src/settlement.ts";
+import {
+  purseDollarBreakdown,
+  purseTakeBps,
+  settleRace,
+  settlementDollarBreakdown,
+  validateRaceTerms,
+  type RaceTerms,
+} from "../src/settlement.ts";
 import { standardSchedule, terms } from "./fixtures.ts";
 
 const settle = (finishPosition: number | null, purse = 100_000, extra: Partial<Parameters<typeof settleRace>[0]> = {}) =>
@@ -173,5 +180,42 @@ describe("purseDollarBreakdown", () => {
   it("shows the jockey taking nothing by percentage when unplaced", () => {
     const slices = purseDollarBreakdown(terms, 6);
     expect(slices.find((s) => s.key === "jockey")?.bps).toBe(0);
+  });
+});
+
+describe("settlementDollarBreakdown", () => {
+  it("splits one race's purse money as its settlement does, the flat charges included", () => {
+    // $60,000 for the win: $65 of per-start charges, and the manager's $4,643.50 after race costs.
+    expect(settlementDollarBreakdown(settle(1))).toEqual([
+      { key: "owners", label: "Owners", bps: 6_965 }, // the 69.65% the settlement leaves the owners
+      { key: "jockey", label: "Jockey", bps: 1_000 },
+      { key: "trainer", label: "Trainer", bps: 1_000 },
+      { key: "barn_staff", label: "Barn staff", bps: 100 },
+      { key: "track_funds", label: "Track funds & race-day charges", bps: 161 }, // $900 of funds and $65 of charges
+      { key: "manager", label: "Manager", bps: 774 }, // $4,643.50 of $60,000 is 7.739%
+    ]);
+  });
+
+  it("shows the jockey's mount fee when the horse is unplaced", () => {
+    // $666.66 for sixth: the $125 mount fee, $66.67 to the trainer, $10 of dues, $65 of charges and $40 to the manager.
+    expect(settlementDollarBreakdown(settle(6))).toEqual([
+      { key: "owners", label: "Owners", bps: 5_400 },
+      { key: "jockey", label: "Jockey", bps: 1_875 },
+      { key: "trainer", label: "Trainer", bps: 1_000 },
+      { key: "barn_staff", label: "Barn staff", bps: 0 },
+      { key: "track_funds", label: "Track funds & race-day charges", bps: 1_125 },
+      { key: "manager", label: "Manager", bps: 600 },
+    ]);
+  });
+
+  it("names the track's part by what is in it", () => {
+    const label = (extra: Partial<RaceTerms>) =>
+      settlementDollarBreakdown(settle(1, 100_000, { terms: { ...terms, ...extra } }))!.find((slice) => slice.key === "track_funds")!.label;
+    expect(label({ perStartFees: [] })).toBe("Track & horsemen funds");
+    expect(label({ bookkeeperDeductions: [] })).toBe("Race-day charges");
+  });
+
+  it("has nothing to split when the race earned nothing", () => {
+    expect(settlementDollarBreakdown(settle(null))).toBeNull();
   });
 });

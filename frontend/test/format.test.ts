@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percentShort, percentSigned, percentSize, TINY_PERCENT } from "../src/lib/format.ts";
+import { finishesThroughWords, finishMovedWords, formatDateTime, percentShort, percentSigned, percentSize, TINY_PERCENT } from "../src/lib/format.ts";
 
 describe("percentSize", () => {
   it("gives two decimals and no sign", () => {
@@ -77,5 +77,33 @@ describe("percentShort", () => {
     expect(percentShort((-1 / 20_001) * 100)).toBe("−<0.01%");
     // No longer than an ordinary change of ten percent or more, so it fits where that does.
     expect(percentShort(0.004).length).toBeLessThanOrEqual(percentShort(12.34).length);
+  });
+});
+
+describe("formatDateTime", () => {
+  it("names the time zone the time is given in", () => {
+    // In the reader's own zone, whatever it is: "Dec 12, 2026, 5:00 PM EST" in New York.
+    expect(formatDateTime("2026-12-12T22:00:00.000Z")).toMatch(/^Dec 1[23], 2026, \d{1,2}:\d{2} [AP]M \S+$/);
+  });
+});
+
+describe("finishesThroughWords", () => {
+  it("names the finishes a share of the purse is paid for", () => {
+    expect(finishesThroughWords(1)).toBe("a win");
+    expect(finishesThroughWords(2)).toBe("1st or 2nd");
+    expect(finishesThroughWords(3)).toBe("1st to 3rd");
+    expect(finishesThroughWords(5)).toBe("1st to 5th");
+  });
+});
+
+describe("finishMovedWords", () => {
+  it("says nothing while the finish picked is in the field", () => {
+    expect(finishMovedWords(1, 1)).toBeNull();
+    expect(finishMovedWords(3, 8)).toBeNull();
+  });
+
+  it("says which finish is shown when the field is too small for the one picked", () => {
+    expect(finishMovedWords(3, 1)).toBe("With 1 starter there is no 3rd, so this shows 1st.");
+    expect(finishMovedWords(5, 3)).toBe("With 3 starters there is no 5th, so this shows 3rd.");
   });
 });

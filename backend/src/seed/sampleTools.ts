@@ -151,11 +151,14 @@ export function sampleSteps(ctx: AppContext, admin: AuthUser) {
       offeringId,
       new Date(`${dateAt(wentLiveMonthsBack, 3)}T15:00:00Z`),
     ]);
+    const fundedAt = new Date(`${dateAt(wentLiveMonthsBack, 16)}T15:00:00Z`);
     await db.query(`UPDATE subscriptions SET created_at = $2, funded_at = $3 WHERE offering_id = $1 AND status = 'funded'`, [
       offeringId,
       new Date(`${dateAt(wentLiveMonthsBack, 9)}T15:00:00Z`),
-      new Date(`${dateAt(wentLiveMonthsBack, 16)}T15:00:00Z`),
+      fundedAt,
     ]);
+    // The shares paid for are held from the payment, not from the moment the sample was loaded.
+    await db.query(`UPDATE holdings SET acquired_at = $2 WHERE offering_id = $1`, [offeringId, fundedAt]);
   };
 
   const update = async (

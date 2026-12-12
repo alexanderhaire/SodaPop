@@ -11,8 +11,8 @@ import {
   ordinal,
   priceOffering,
   projectYear,
-  purseDollarBreakdown,
   settleRace,
+  settlementDollarBreakdown,
   type CostProfile,
   type OfferingTerms,
   type PurseDollarSlice,
@@ -135,9 +135,17 @@ const ON_SLICE: Record<PurseDollarSlice["key"], string> = {
   manager: "var(--color-on-slice-manager)",
 };
 
+/**
+ * The bar's slices for one race, from its settlement: the figures on its receipt, flat charges included. Null when
+ * the race earned nothing or cost more than it earned, or while a form is half filled in.
+ */
+export function raceDollarSlices(input: Parameters<typeof settleRace>[0]): PurseDollarSlice[] | null {
+  return attempt(() => settlementDollarBreakdown(settleRace(input)));
+}
+
 /** Where each dollar of purse money goes, as one bar. */
-export function PurseDollarBar({ terms, finishPosition }: { terms: RaceTerms; finishPosition: number }) {
-  const slices = attempt(() => purseDollarBreakdown(terms, finishPosition))?.filter((slice) => slice.bps > 0) ?? [];
+export function PurseDollarBar({ slices: all }: { slices: readonly PurseDollarSlice[] | null }) {
+  const slices = all?.filter((slice) => slice.bps > 0) ?? [];
   if (slices.length === 0) return null;
   return (
     <figure>
