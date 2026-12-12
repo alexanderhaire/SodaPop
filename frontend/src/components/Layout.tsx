@@ -344,6 +344,9 @@ export function Shell() {
   const market = ready && platform.practiceMarket && !NO_BAR.test(pathname);
   const bar = market && !wide;
   const current = pathname === "/" ? "markets" : /^\/portfolio(\/|$)/.test(pathname) ? "portfolio" : null;
+  // Until the first answer about who is signed in, the page stays empty: the sample-data notice, the header's
+  // buttons and the prices under it all depend on it, and drawn before it they would push the page down as it came.
+  if (!ready) return <div className="terminal min-h-dvh bg-paper" />;
   return (
     <div className={cx("terminal flex min-h-dvh flex-col bg-paper", bar && NAV_CLEARANCE)}>
       <a
@@ -356,7 +359,8 @@ export function Shell() {
       <DemoBanner />
       <Header />
       {market && <TickerStrip />}
-      <main id="main" className="flex-1">
+      {/* At least a screen tall, so the footer is never in view while a page loads, to be pushed away when it comes. */}
+      <main id="main" className="min-h-dvh flex-1">
         <Outlet />
       </main>
       <Footer />

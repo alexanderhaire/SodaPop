@@ -10,7 +10,16 @@ import { usd2 } from "../../lib/format.ts";
 import { ChangePercent, marketTicker, useMarkets } from "./common.tsx";
 
 export function TickerStrip() {
-  const markets = useMarkets().data ?? [];
+  const query = useMarkets();
+  const markets = query.data ?? [];
+  // While the prices load the strip keeps its height, so the page under it does not move down when they come.
+  if (query.isPending) {
+    return (
+      <div className="border-b border-term-line bg-term-bg print:hidden" aria-hidden>
+        <div className="h-9" />
+      </div>
+    );
+  }
   if (markets.length < 2) return null;
   return (
     <nav aria-label="Market prices" className="border-b border-term-line bg-term-bg print:hidden">
