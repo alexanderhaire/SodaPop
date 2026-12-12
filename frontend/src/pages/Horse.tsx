@@ -561,7 +561,9 @@ export function Horse() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offering?.id]);
 
-  if (query.isPending) return <PageLoading />;
+  // An active horse's market panel sits near the top of the page. Drawn after the rest, it would push the page down
+  // when it came, so the page waits for it; if the market cannot be had, the page shows without it.
+  if (query.isPending || (offering?.status === "active" && market.isPending)) return <PageLoading />;
   if (query.error instanceof ApiError && query.error.status === 404) return <NotFound what="That horse" />;
   if (!offering) {
     return (
