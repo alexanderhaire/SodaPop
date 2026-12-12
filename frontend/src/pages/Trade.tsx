@@ -412,7 +412,7 @@ function MarketTitle({ offering, market, horseLink }: { offering: OfferingDetail
   return (
     <div>
       <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-[0.8125rem] font-semibold text-ink-faint">
-        <Link to="/" className="hover:text-ink">
+        <Link to="/markets" className="hover:text-ink">
           Markets
         </Link>
         <ChevronRight className="size-3.5 shrink-0" aria-hidden />

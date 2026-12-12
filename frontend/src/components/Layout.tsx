@@ -54,7 +54,7 @@ const TRADE_PAGE = /^\/horses\/[^/]+\/trade$/;
 
 /** Where shares trade, the markets come first. */
 const MARKET_LINKS: readonly NavItem[] = [
-  { to: "/", label: "Markets", end: true },
+  { to: "/markets", label: "Markets", end: true },
 ];
 
 const PUBLIC_LINKS: readonly NavItem[] = [
@@ -119,7 +119,7 @@ function Header() {
         <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
           {mainLinks.map((link) =>
             // A horse's trading screen is one of the markets, though its address runs through the horses'.
-            onTrade && link.to === "/" ? (
+            onTrade && link.to === "/markets" ? (
               <Link key={link.to} to={link.to} aria-current="true" className={navClass({ isActive: true })}>
                 {link.label}
               </Link>
@@ -326,7 +326,7 @@ function FooterMarketLinks() {
   if (!platform.practiceMarket) return null;
   return (
     <li>
-      <Link to="/" className="hover:underline">
+      <Link to="/markets" className="hover:underline">
         Markets
       </Link>
     </li>
@@ -344,7 +344,7 @@ function ScrollToTop() {
 /** The pages where the market's bars stay out of the way: signing in, and the staff's desks. */
 const NO_BAR = /^\/(login|register|oauth|office|admin)(\/|$)/;
 /** The pages that show prices of their own, where the strip of prices under the header would only repeat them. */
-const NO_TICKER = /^\/($|orders$|horses\/[^/]+\/trade$)/;
+const NO_TICKER = /^\/($|markets$|orders$|horses\/[^/]+\/trade$)/;
 
 /**
  * Header, page, footer. Where shares trade, the markets' prices run under the header, and on a phone the trading
@@ -352,13 +352,19 @@ const NO_TICKER = /^\/($|orders$|horses\/[^/]+\/trade$)/;
  */
 export function SiteFrame({ children }: { children: ReactNode }) {
   useTerminalPage();
-  const { ready, platform } = useSession();
+  const { ready, platform, user } = useSession();
   const { pathname } = useLocation();
   const wide = useWideScreen();
   const market = ready && platform.practiceMarket && !NO_BAR.test(pathname);
   const bar = market && !wide;
   const ticker = market && !NO_TICKER.test(pathname);
-  const current = pathname === "/" ? "markets" : /^\/portfolio(\/|$)/.test(pathname) ? "portfolio" : null;
+  // A member's front page is their portfolio; anyone else's is the markets.
+  const current =
+    pathname === "/markets" || (pathname === "/" && !user)
+      ? "markets"
+      : pathname === "/" || /^\/portfolio(\/|$)/.test(pathname)
+        ? "portfolio"
+        : null;
   // Until the first answer about who is signed in, the page stays empty: the sample-data notice, the header's
   // buttons and the prices under it all depend on it, and drawn before it they would push the page down as it came.
   if (!ready) return <div className="terminal min-h-dvh bg-paper" />;
@@ -398,8 +404,12 @@ export function Shell() {
 }
 
 /** The standard page column. */
-export function Page({ children, className, narrow }: { children: ReactNode; className?: string; narrow?: boolean }) {
-  return <div className={cx("mx-auto px-5 py-10 pb-24 sm:py-14 sm:pb-28", narrow ? "max-w-3xl" : "max-w-6xl", className)}>{children}</div>;
+export function Page({ children, className, narrow, wide }: { children: ReactNode; className?: string; narrow?: boolean; wide?: boolean }) {
+  return (
+    <div className={cx("mx-auto px-5 py-10 pb-24 sm:py-14 sm:pb-28", narrow ? "max-w-3xl" : wide ? "max-w-[86rem] lg:px-8" : "max-w-6xl", className)}>
+      {children}
+    </div>
+  );
 }
 
 export function PageHeader({

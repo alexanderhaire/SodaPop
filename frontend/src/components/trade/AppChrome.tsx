@@ -325,7 +325,7 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const location = useLocation();
   const here = location.pathname + location.search;
   const links: { to: string; label: string; icon: typeof Globe }[] = [
-    { to: "/", label: "Markets", icon: Globe },
+    { to: "/markets", label: "Markets", icon: Globe },
     { to: "/horses", label: "Horses", icon: Trophy },
     { to: "/portfolio", label: "My shares", icon: ChartPie },
     { to: "/orders", label: "Orders", icon: List },
@@ -834,6 +834,7 @@ type NavItem = "markets" | "trade" | "portfolio" | "history";
  */
 export function BottomNav({ active }: { active: NavItem | null }) {
   const location = useLocation();
+  const { user } = useSession();
   const onTrade = /^\/horses\/[^/]+\/trade$/.test(location.pathname);
   const last = lastMarketSlug();
   const markets = useMarkets(!onTrade && !last);
@@ -844,11 +845,12 @@ export function BottomNav({ active }: { active: NavItem | null }) {
       ? `/horses/${last}/trade`
       : first
         ? `/horses/${first}/trade`
-        : "/";
+        : "/markets";
   const items: { value: NavItem; to: string; label: string; icon: typeof Globe }[] = [
-    { value: "markets", to: "/", label: "Markets", icon: Globe },
+    { value: "markets", to: "/markets", label: "Markets", icon: Globe },
     { value: "trade", to: tradeTo, label: "Trade", icon: ArrowRightLeft },
-    { value: "portfolio", to: "/portfolio", label: "Portfolio", icon: ChartPie },
+    // A member's front page is their portfolio.
+    { value: "portfolio", to: user ? "/" : "/portfolio", label: "Portfolio", icon: ChartPie },
     { value: "history", to: "/orders", label: "Orders", icon: List },
   ];
   return (

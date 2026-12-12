@@ -30,8 +30,9 @@ const ManageHorse = lazy(() => import("./pages/office/ManageHorse.tsx").then((mo
 const Trade = lazy(() => import("./pages/Trade.tsx").then((module) => ({ default: module.Trade })));
 // The member's orders share the trading screen's frame.
 const History = lazy(() => import("./pages/History.tsx").then((module) => ({ default: module.History })));
-// The markets are the front page where shares trade; they bring the chart's code with them, so they load when first shown.
+// The markets, and a member's portfolio, bring the chart's code with them, so they load when first shown.
 const MarketsHome = lazy(() => import("./pages/MarketsHome.tsx").then((module) => ({ default: module.MarketsHome })));
+const PortfolioHome = lazy(() => import("./pages/PortfolioHome.tsx").then((module) => ({ default: module.PortfolioHome })));
 const TradeRedirect = lazy(() => import("./pages/MarketsHome.tsx").then((module) => ({ default: module.TradeRedirect })));
 const Developers = lazy(() => import("./pages/Developers.tsx").then((module) => ({ default: module.Developers })));
 // Reached only when a program such as Claude asks a member for access.
@@ -58,11 +59,22 @@ function RequireUser({ admin }: { admin?: boolean }) {
   );
 }
 
-/** The front page: the markets where shares trade, and what SodaPop is where they do not. */
+/**
+ * The front page. Where shares trade, a member opens on their portfolio and anyone else on the markets; where they
+ * do not, it is what SodaPop is.
+ */
 function Front() {
-  const { ready, platform } = useSession();
+  const { ready, platform, user } = useSession();
   if (!ready) return <PageLoading />;
   if (!platform.practiceMarket) return <Home />;
+  return <Suspense fallback={<PageLoading />}>{user ? <PortfolioHome /> : <MarketsHome />}</Suspense>;
+}
+
+/** Every market, the busiest leading; where no shares trade, the horses. */
+function Markets() {
+  const { ready, platform } = useSession();
+  if (!ready) return <PageLoading />;
+  if (!platform.practiceMarket) return <Navigate to="/horses" replace />;
   return (
     <Suspense fallback={<PageLoading />}>
       <MarketsHome />
@@ -82,8 +94,6 @@ export function App() {
           </Suspense>
         }
       />
-      {/* The list of markets is the front page now; old links to it still work. */}
-      <Route path="markets" element={<Navigate to="/" replace />} />
       <Route
         path="trade"
         element={
@@ -102,6 +112,7 @@ export function App() {
       />
       <Route element={<Shell />}>
         <Route index element={<Front />} />
+        <Route path="markets" element={<Markets />} />
         <Route path="about" element={<Home title="About SodaPop" />} />
         <Route
           path="developers"

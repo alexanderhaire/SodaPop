@@ -11,6 +11,7 @@
 import {
   memo,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -20,9 +21,9 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import type { MarketCandlesDto } from "@sodapop/shared";
+import type { MarketCandlesDto, MarketSummaryDto } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
 import { calendarZoneName, percentSigned, usd2 } from "../../lib/format.ts";
 import {
@@ -67,6 +68,56 @@ export function useRangeCandles(slug: string, invite: string | null, range: Char
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === slug ? previous : undefined),
     refetchInterval: 30_000,
   });
+}
+
+/** Each market's day as a line, from the quarter-hour candles a day's line is drawn from: null until they come. */
+export function useDayLines(markets: readonly MarketSummaryDto[]): ReadonlyMap<string, PriceLine | null> {
+  const results = useQueries({
+    queries: markets.map((market) => ({
+      queryKey: ["candles", market.slug, null, "15m"],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<MarketCandlesDto>(`/offerings/${market.slug}/market/candles?interval=15m`, { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
+      staleTime: 30_000,
+      refetchInterval: 60_000,
+    })),
+  });
+  const now = Date.now();
+  const lines = new Map<string, PriceLine | null>();
+  markets.forEach((market, index) => {
+    const data = results[index]?.data;
+    lines.set(
+      market.slug,
+      data
+        ? priceLine(data.candles, "1d", { now, lastCents: market.stats.lastPriceCents, dayAgoCents: market.stats.priceDayAgoCents })
+        : null,
+    );
+  });
+  return lines;
+}
+
+/**
+ * Each market's highest price: the highest of its daily candles (the latest 300 days with trades, as far back as
+ * the chart's All reaches), its past day and its last trade. Null until the candles come, or for one never traded.
+ */
+export function useAllTimeHighs(markets: readonly MarketSummaryDto[]): ReadonlyMap<string, number | null> {
+  const results = useQueries({
+    queries: markets.map((market) => ({
+      queryKey: ["candles", market.slug, null, "1d"],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<MarketCandlesDto>(`/offerings/${market.slug}/market/candles?interval=1d`, { signal, timeoutMs: REQUEST_TIMEOUT_MS }),
+      staleTime: 60_000,
+      refetchInterval: 120_000,
+    })),
+  });
+  const highs = new Map<string, number | null>();
+  markets.forEach((market, index) => {
+    const data = results[index]?.data;
+    const high = data
+      ? Math.max(0, ...data.candles.map((candle) => candle.highCents), market.stats.high24hCents ?? 0, market.stats.lastPriceCents ?? 0)
+      : 0;
+    highs.set(market.slug, high > 0 ? high : null);
+  });
+  return highs;
 }
 
 /** The time now, read again each minute, so a line keeps reaching to now while no new trade comes. */
@@ -408,6 +459,9 @@ export function PriceAndChart({
   tabsEnd,
   stale = false,
   flash = false,
+  line: drawn,
+  figureWords = "Last price",
+  emptyWords = "No trades yet: the line starts with the first.",
 }: {
   lastCents: number | null;
   dayAgoCents: number | null;
@@ -430,9 +484,18 @@ export function PriceAndChart({
   stale?: boolean;
   /** The big price glows when it changes. */
   flash?: boolean;
+  /** A line drawn elsewhere, such as the value of a member's shares, in place of the one from the candles. */
+  line?: { line: PriceLine | null; range: ChartRange | null };
+  /** What the big figure is, for a screen reader: "Last price". */
+  figureWords?: string;
+  /** Said where there is nothing to draw. */
+  emptyWords?: string;
 }) {
   const [point, setPoint] = useState<LinePoint | null>(null);
-  const { line, range: shownRange } = useLine(chart.candles, lastCents, dayAgoCents);
+  const fromCandles = useLine(chart.candles, lastCents, dayAgoCents);
+  const { line, range: shownRange } = drawn ?? fromCandles;
+  // A line drawn elsewhere has come once it is no longer loading; one from candles once they have.
+  const arrived = drawn ? !chart.loading : Boolean(chart.candles);
   // A different line lets go of the moment pointed at on the last one.
   useEffect(() => setPoint(null), [shownRange]);
   const glow = useFlash(flash ? lastCents : null);
@@ -467,7 +530,7 @@ export function PriceAndChart({
         </>
       ) : (
         <>
-          <span className="sr-only">{pointed ? `${momentWords(pointed.at, shownRange ?? range)}: ` : "Last price "}</span>
+          <span className="sr-only">{pointed ? `${momentWords(pointed.at, shownRange ?? range)}: ` : `${figureWords} `}</span>
           {usd2(price)}
         </>
       )}
@@ -503,13 +566,13 @@ export function PriceAndChart({
               label={label}
               className="min-h-0 flex-1"
             />
-          ) : chart.error && !chart.candles ? (
+          ) : chart.error && !arrived ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4">
               <ErrorNotice error={chart.error} className="w-full max-w-sm" />
               <TryAgain retry={chart.retry} size="sm" />
             </div>
-          ) : chart.candles ? (
-            <p className="flex flex-1 items-center justify-center text-sm text-ink-soft">No trades yet: the line starts with the first.</p>
+          ) : arrived ? (
+            <p className="flex flex-1 items-center justify-center px-4 text-center text-sm text-ink-soft">{emptyWords}</p>
           ) : (
             <div className="flex flex-1 items-center justify-center">
               <Spinner label="Loading the chart" />
@@ -529,8 +592,23 @@ const SPARK_WIDTH = 64;
 const SPARK_HEIGHT = 28;
 
 /** A small line over the past day, with the price a day ago dotted across it. It says nothing the figures beside it do not. */
-export function Sparkline({ line, className }: { line: PriceLine | null; className?: string }) {
-  if (!line) return <span className={cx("block h-7 w-16", className)} aria-hidden />;
+export function Sparkline({
+  line,
+  className,
+  width = SPARK_WIDTH,
+  height = SPARK_HEIGHT,
+  filled = false,
+}: {
+  line: PriceLine | null;
+  className?: string;
+  width?: number;
+  height?: number;
+  /** The ground under the line shaded in its colour, as a screener's are. */
+  filled?: boolean;
+}) {
+  // An id for the shading's gradient that a url() can name: React's own ids have characters it may not.
+  const fillId = `spark-${useId().replace(/[^\w-]/g, "")}`;
+  if (!line) return <span className={cx("block", className)} style={{ width, height }} aria-hidden />;
   const { times, cents } = line;
   let low = Math.min(...cents);
   let high = Math.max(...cents);
@@ -541,21 +619,33 @@ export function Sparkline({ line, className }: { line: PriceLine | null; classNa
   }
   const start = times[0]!;
   const span = times.at(-1)! - start || 1;
-  const x = (at: number) => ((at - start) / span) * SPARK_WIDTH;
-  const y = (price: number) => 2 + (1 - (price - low) / (high - low)) * (SPARK_HEIGHT - 4);
+  const x = (at: number) => ((at - start) / span) * width;
+  const y = (price: number) => 2 + (1 - (price - low) / (high - low)) * (height - 4);
   const base = y(cents[0]!).toFixed(1);
   const up = cents.at(-1)! >= cents[0]!;
+  const path = times.map((at, i) => `${i ? "L" : "M"}${x(at).toFixed(1)} ${y(cents[i]!).toFixed(1)}`).join("");
   return (
-    <svg
-      width={SPARK_WIDTH}
-      height={SPARK_HEIGHT}
-      viewBox={`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`}
-      className={cx("block overflow-visible", className)}
-      aria-hidden
-    >
-      <line x1={0} x2={SPARK_WIDTH} y1={base} y2={base} className="stroke-ink-faint" strokeWidth={1} strokeDasharray="1 3" opacity={0.7} />
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={cx("block overflow-visible", className)} aria-hidden>
+      {filled && (
+        <>
+          <defs>
+            <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" stopColor="currentColor" stopOpacity={0.28} />
+              <stop offset="1" stopColor="currentColor" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <path
+            d={`${path}L${width} ${height}L0 ${height}Z`}
+            fill={`url(#${fillId})`}
+            className={up ? "text-term-buy-text" : "text-term-sell-text"}
+          />
+        </>
+      )}
+      {!filled && (
+        <line x1={0} x2={width} y1={base} y2={base} className="stroke-ink-faint" strokeWidth={1} strokeDasharray="1 3" opacity={0.7} />
+      )}
       <path
-        d={times.map((at, i) => `${i ? "L" : "M"}${x(at).toFixed(1)} ${y(cents[i]!).toFixed(1)}`).join("")}
+        d={path}
         fill="none"
         strokeWidth={1.5}
         strokeLinejoin="round"

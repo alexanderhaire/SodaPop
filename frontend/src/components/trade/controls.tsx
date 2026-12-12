@@ -246,6 +246,8 @@ export interface Choice<V extends string> {
   label: string;
   /** A line under the label, when the label alone does not say enough. */
   hint?: string;
+  /** The heading of the run of choices it is in, for a long menu: "Market". */
+  group?: string;
 }
 
 type ChoiceMenuProps<V extends string> = {
@@ -261,6 +263,17 @@ type ChoiceMenuProps<V extends string> = {
 
 /** The least room between an open menu and either side of the screen. */
 const MENU_MARGIN = 12;
+
+/** A menu's choices in runs under the same heading, each with its place in the whole menu. */
+function runsOf<V extends string>(choices: readonly Choice<V>[]): { group?: string; choices: { choice: Choice<V>; index: number }[] }[] {
+  const runs: { group?: string; choices: { choice: Choice<V>; index: number }[] }[] = [];
+  choices.forEach((choice, index) => {
+    const last = runs.at(-1);
+    if (last && last.group === choice.group) last.choices.push({ choice, index });
+    else runs.push({ ...(choice.group ? { group: choice.group } : {}), choices: [{ choice, index }] });
+  });
+  return runs;
+}
 
 /**
  * A chip that opens a menu of choices: one at a time (the menu closes on a
@@ -375,26 +388,38 @@ export function ChoiceMenu<V extends string>(props: ChoiceMenuProps<V>) {
           style={{ left }}
           className="menu-pop absolute top-full z-40 mt-1.5 max-h-[min(24rem,60dvh)] w-max max-w-[calc(100vw-1.5rem)] min-w-52 overflow-y-auto rounded-xl border border-term-line bg-term-raised py-1.5 shadow-2xl"
         >
-          {props.choices.map((choice, index) => (
-            <button
-              key={choice.value}
-              ref={(element) => {
-                items.current[index] = element;
-              }}
-              type="button"
-              role={props.multiple ? "menuitemcheckbox" : "menuitemradio"}
-              aria-checked={checked(choice.value)}
-              tabIndex={-1}
-              onClick={() => choose(choice.value)}
-              className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left text-[0.9375rem] -outline-offset-2 hover:bg-term-line focus:bg-term-line"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block">{choice.label}</span>
-                {choice.hint && <span className="block text-xs text-ink-faint">{choice.hint}</span>}
-              </span>
-              <Check className={cx("size-4 shrink-0", checked(choice.value) ? "text-ink" : "invisible")} aria-hidden />
-            </button>
-          ))}
+          {runsOf(props.choices).map((run) => {
+            const buttons = run.choices.map(({ choice, index }) => (
+              <button
+                key={choice.value}
+                ref={(element) => {
+                  items.current[index] = element;
+                }}
+                type="button"
+                role={props.multiple ? "menuitemcheckbox" : "menuitemradio"}
+                aria-checked={checked(choice.value)}
+                tabIndex={-1}
+                onClick={() => choose(choice.value)}
+                className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left text-[0.9375rem] -outline-offset-2 hover:bg-term-line focus:bg-term-line"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block">{choice.label}</span>
+                  {choice.hint && <span className="block text-xs text-ink-faint">{choice.hint}</span>}
+                </span>
+                <Check className={cx("size-4 shrink-0", checked(choice.value) ? "text-ink" : "invisible")} aria-hidden />
+              </button>
+            ));
+            return run.group ? (
+              <div key={`group-${run.choices[0]!.index}`} role="group" aria-label={run.group}>
+                <div aria-hidden className="px-3.5 pt-2.5 pb-1 text-[0.6875rem] font-semibold tracking-wide text-ink-faint uppercase">
+                  {run.group}
+                </div>
+                {buttons}
+              </div>
+            ) : (
+              buttons
+            );
+          })}
         </div>
       )}
     </div>
