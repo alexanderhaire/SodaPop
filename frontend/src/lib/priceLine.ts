@@ -39,6 +39,23 @@ export function chartRange(value: ChartRange): ChartRangeInfo {
   return CHART_RANGES.find((range) => range.value === value) ?? CHART_RANGES[0]!;
 }
 
+/** The range a span of candles is drawn for, or null for a span no range uses. */
+export function rangeForInterval(interval: CandleInterval): ChartRange | null {
+  return CHART_RANGES.find((range) => range.interval === interval)?.value ?? null;
+}
+
+/** The candles that end inside a range, the one it starts in included: all of them for all time. */
+export function windowCandles(
+  candles: readonly MarketCandleDto[],
+  range: ChartRange,
+  { now, zone = calendarZoneName() }: { now: number; zone?: string },
+): MarketCandleDto[] {
+  const { interval, spanMs } = chartRange(range);
+  if (spanMs === null) return [...candles];
+  const start = now - spanMs;
+  return candles.filter((candle) => spanEnd(interval, Date.parse(candle.start), zone) > start);
+}
+
 export interface PriceLine {
   /** Instants in milliseconds, oldest first. */
   times: number[];

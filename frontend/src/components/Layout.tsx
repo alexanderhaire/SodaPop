@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { LogOut, Menu, Settings, X } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useSession, useSignOut } from "../lib/session.tsx";
+import { HeaderSearch } from "./HeaderSearch.tsx";
 import { withNext } from "./member/next.ts";
 import { NAV_CLEARANCE, useTerminalPage, useWideScreen } from "./trade/common.tsx";
 import { TickerStrip } from "./trade/Ticker.tsx";
@@ -51,7 +52,6 @@ interface NavItem {
 /** Where shares trade, the markets come first. */
 const MARKET_LINKS: readonly NavItem[] = [
   { to: "/", label: "Markets", end: true },
-  { to: "/trade", label: "Trade" },
 ];
 
 const PUBLIC_LINKS: readonly NavItem[] = [
@@ -106,10 +106,11 @@ function Header() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-term-line bg-term-panel/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 max-w-[90rem] items-center gap-3 px-4 sm:px-5">
+      <div className="mx-auto flex h-16 max-w-[90rem] items-center gap-3 px-4 sm:px-5 lg:px-8">
         <Link to="/" aria-label="SodaPop home" className="mr-1 shrink-0">
           <Wordmark />
         </Link>
+        {platform.practiceMarket && <HeaderSearch className="mx-2 hidden w-52 shrink-0 lg:block xl:w-60" />}
 
         <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
           {mainLinks.map((link) => (
@@ -182,7 +183,7 @@ function Header() {
           id="phone-menu"
           aria-label="Main"
           className={cx(
-            "max-h-[calc(100dvh-3.5rem)] overflow-y-auto overscroll-contain border-t border-term-line bg-term-panel px-5 pt-2 lg:hidden",
+            "max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-term-line bg-term-panel px-5 pt-2 lg:hidden",
             // Under the menu the bar still floats, so its last row ends clear of it.
             platform.practiceMarket ? NAV_CLEARANCE : "pb-5",
           )}
@@ -331,18 +332,21 @@ function ScrollToTop() {
 
 /** The pages where the market's bars stay out of the way: signing in, and the staff's desks. */
 const NO_BAR = /^\/(login|register|oauth|office|admin)(\/|$)/;
+/** The pages that show prices of their own, where the strip of prices under the header would only repeat them. */
+const NO_TICKER = /^\/($|orders$|horses\/[^/]+\/trade$)/;
 
 /**
  * Header, page, footer. Where shares trade, the markets' prices run under the header, and on a phone the trading
- * screens' bar floats along the bottom too.
+ * screens' bar floats along the bottom too. The trading screens use it on a wide screen, around their own page.
  */
-export function Shell() {
+export function SiteFrame({ children }: { children: ReactNode }) {
   useTerminalPage();
   const { ready, platform } = useSession();
   const { pathname } = useLocation();
   const wide = useWideScreen();
   const market = ready && platform.practiceMarket && !NO_BAR.test(pathname);
   const bar = market && !wide;
+  const ticker = market && !NO_TICKER.test(pathname);
   const current = pathname === "/" ? "markets" : /^\/portfolio(\/|$)/.test(pathname) ? "portfolio" : null;
   // Until the first answer about who is signed in, the page stays empty: the sample-data notice, the header's
   // buttons and the prices under it all depend on it, and drawn before it they would push the page down as it came.
@@ -358,10 +362,10 @@ export function Shell() {
       <ScrollToTop />
       <DemoBanner />
       <Header />
-      {market && <TickerStrip />}
+      {ticker && <TickerStrip />}
       {/* At least a screen tall, so the footer is never in view while a page loads, to be pushed away when it comes. */}
       <main id="main" className="min-h-dvh flex-1">
-        <Outlet />
+        {children}
       </main>
       <Footer />
       {bar && (
@@ -370,6 +374,15 @@ export function Shell() {
         </Suspense>
       )}
     </div>
+  );
+}
+
+/** The site's pages: the frame around the page the address names. */
+export function Shell() {
+  return (
+    <SiteFrame>
+      <Outlet />
+    </SiteFrame>
   );
 }
 
