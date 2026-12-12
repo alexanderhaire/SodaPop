@@ -86,26 +86,27 @@ it starts. There is no separate migration step.
 
 On a site with sample data, the first start with the practice market on also
 makes each market's history once the server is listening, one horse after
-another: about 1,400 sample trades in Soda Pop's shares, then a few hundred in
-each of Cherry Cola's, Root Beer Float's, Sarsaparilla's and Lemon Lime's,
+another: about 1,400 sample trades in Soda Pop's shares, then a few hundred
+in each of Cherry Cola's, Root Beer Float's, Sarsaparilla's and Lemon Lime's,
 about 2,500 in all, each followed by the orders waiting in that horse's book.
 Until a horse's history is in, the API and the trading API answer members'
 orders in that horse with a 409, and the member's MCP server refuses
 `place_order` for it, all saying "The practice market opens once its sample
 trades are in, usually within a few minutes." The other horses trade
 meanwhile. On Railway's Postgres, where each query crosses the private
-network, Soda Pop's history took a few minutes; the other four together
-should take about as long again, which has not been timed there. If the
-server stops part way, the run is
-taken over at once on the embedded database, which only one server can have
-open, and on Postgres once nothing has been heard from it for 3 minutes, so a
-run another server is still making is left alone. The server that takes it
-over keeps the trades already made and carries the history on from just after
-the last of them to a few minutes ago. A run that fails, as when the database
-connection drops, is tried again a minute later, and each minute after: the
-server takes its own failed run over at once, on either database. A shutdown
-during the run logs only `[server] SIGTERM received, shutting down`, and the
-next start carries the run on. What the server logs about it:
+network, Soda Pop's history took a few minutes, and the other four took two
+minutes together on 12 December: Cherry Cola's 26 seconds, Root Beer Float's
+33, Sarsaparilla's 17 and Lemon Lime's 38. If the server stops part way, the
+run is taken over at once on the embedded database, which only one server can
+have open, and on Postgres once nothing has been heard from it for 3 minutes,
+so a run another server is still making is left alone. The server that takes
+it over keeps the trades already made and carries the history on from just
+after the last of them to a few minutes ago. A run that fails, as when the
+database connection drops, is tried again a minute later, and each minute
+after: the server takes its own failed run over at once, on either database.
+A shutdown during the run logs only
+`[server] SIGTERM received, shutting down`, and the next start carries the run
+on. What the server logs about it:
 
 - `[seed] N sample trades in Soda Pop's shares (practice market), in S seconds`:
   that horse's history is in. There is one such line for each of the five
@@ -686,6 +687,36 @@ built in:
   at 1,440 and 390 pixels wide with no script errors, no failed requests and
   none wider than the screen. These checks signed in to nothing and placed no
   order.
+- The demonstration site on Railway, on 12 December, with all of the above: the
+  site as an exchange first, the trading API, the data API's market addresses,
+  the assistants' market tools, the four later sample horses, the sample
+  members trading in every market and the fixes from the security read. Main
+  moved on to this version, and the image built and started with no migration.
+  On the site's database, which held the sample data from 11 December, the
+  server added the four horses 4 seconds after it started and made their
+  histories one after another in two minutes on PostgreSQL 18: Cherry Cola's
+  258 trades in 26 seconds, Root Beer Float's 317 in 33, Sarsaparilla's 123 in
+  17 and Lemon Lime's 381 in 38. It logged no errors. The checks run on the
+  production build on a local copy (above) passed there too, but for the order:
+  the health check, eight pages, the data API's list of five markets, one
+  market, its candles and its answers to an unknown horse, a name that is not a
+  slug and a POST, the trading API turning away a request without a key and one
+  with a made-up key, the public MCP server answering one message and refusing
+  a list of two, the member's server naming the way to sign in, the sample
+  member signing in and seeing five markets, and a sample member who trades on
+  their own turning the demonstration password away. Watched for 200 seconds
+  through the data API, the sample members made 20 trades: 11 in Soda Pop's
+  market, 4 in Lemon Lime's, 3 in Cherry Cola's, 2 in Sarsaparilla's and none
+  in Root Beer Float's, which made three in the two minutes after. Every book
+  kept 12 prices or more on each side, and every last price stood inside the
+  limits of the sample members' fair price, Lemon Lime's highest at 9.55% over
+  its book value. In Chromium, eleven pages loaded with no script errors, no
+  failed requests and none wider than the screen: signed out, the front page,
+  the Markets page, two horses' pages, a trading screen and the page on the API
+  and assistants at 1,440 pixels wide, and the front page, the trading screen
+  and a third horse's page at 390; as the sample member, the settings' part on
+  the API and assistants at 1,440 and the front page at 390. These checks
+  placed no order and made no key.
 - The trading API, the market data addresses and both MCP servers, on a
   running local server with the sample data, on 11 December, by scripts that
   signed in as the sample member, made one key that may trade and one that may
@@ -998,16 +1029,10 @@ Not tested:
 
 - The real site on Railway, with an administrator account and without sample
   data. The demonstration site is the only deployment so far.
-- The site as an exchange first, the four later sample horses, the sample
-  members' trading in their markets, the trading API, the data API's market
-  addresses, the assistants' `list_markets` and public `get_market` tools,
-  and the fixes from the security read, on the deployed site. All of it was
-  tried on a local copy (above); the demonstration site still runs the
-  version before it.
-- The demonstration site gaining the four later sample horses. Its database
-  holds sample data from before them, so the next deploy adds them as the
-  rehearsal on Postgres 16 did (above). That has not been run on Railway's
-  PostgreSQL 18, and the four histories have not been timed there.
+- Placing orders and making keys on the deployed site with this version:
+  through the site, the trading API or an assistant, in the four later
+  markets or in Soda Pop's. The checks there on 12 December (above) placed no
+  order and made no key; all of it was tried on a local copy (above).
 - The sample members in the four later markets over hours and days. The
   tests that follow them that long, through six-hour spans, a visitor's large
   order and far-off orders, do so in Soda Pop's market. In the others they
