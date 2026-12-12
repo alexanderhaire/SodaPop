@@ -66,6 +66,8 @@ import {
   REQUEST_TIMEOUT_MS,
   SEARCH_LIST_KEYS_HINT,
   searchListKeys,
+  TryAgain,
+  useFlash,
   useRemembered,
   useShortScreen,
   useTerminalPage,
@@ -187,19 +189,6 @@ function FillNoteList({ fills, className, style }: { fills: FillNotes; className
   );
 }
 
-/** A glow on a figure when it changes, in the direction it moved. */
-function useFlash(value: number | null): { direction: "up" | "down"; key: number } | null {
-  const previous = useRef(value);
-  const [flash, setFlash] = useState<{ direction: "up" | "down"; key: number } | null>(null);
-  useEffect(() => {
-    if (previous.current !== null && value !== null && value !== previous.current) {
-      setFlash({ direction: value > previous.current ? "up" : "down", key: Date.now() });
-    }
-    previous.current = value;
-  }, [value]);
-  return flash;
-}
-
 // --- when the market cannot be reached -------------------------------------------------------------
 
 /**
@@ -259,27 +248,6 @@ function useKeptError(error: unknown, answered: boolean, page: string): unknown 
   return shown;
 }
 
-/** Asks again for something that could not be loaded, turning while the answer is on its way. */
-function TryAgain({ retry, size, className }: { retry: () => Promise<unknown>; size?: "sm" | "md"; className?: string }) {
-  const [trying, setTrying] = useState(false);
-  return (
-    <Button
-      variant="secondary"
-      size={size}
-      className={className}
-      // Not disabled while it turns, so keyboard focus stays on it.
-      aria-busy={trying || undefined}
-      onClick={() => {
-        if (trying) return;
-        setTrying(true);
-        void retry().finally(() => setTrying(false));
-      }}
-    >
-      {trying && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
-      Try again
-    </Button>
-  );
-}
 
 // --- what the chart shows, remembered in the browser ------------------------------------------------
 

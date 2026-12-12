@@ -6,11 +6,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, LoaderCircle } from "lucide-react";
 import { marketSymbol, type MarketStatsDto, type MarketSummaryDto } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
 import { percentSigned, usd2 } from "../../lib/format.ts";
-import { cx } from "../ui.tsx";
+import { Button, cx } from "../ui.tsx";
 
 /**
  * A horse's market named like a trading pair: its name in capitals, priced in
@@ -404,4 +404,39 @@ export function lastMarketSlug(): string | null {
   } catch {
     return null;
   }
+}
+
+/** A glow on a figure when it changes, in the direction it moved. */
+export function useFlash(value: number | null): { direction: "up" | "down"; key: number } | null {
+  const previous = useRef(value);
+  const [flash, setFlash] = useState<{ direction: "up" | "down"; key: number } | null>(null);
+  useEffect(() => {
+    if (previous.current !== null && value !== null && value !== previous.current) {
+      setFlash({ direction: value > previous.current ? "up" : "down", key: Date.now() });
+    }
+    previous.current = value;
+  }, [value]);
+  return flash;
+}
+
+/** Asks again for something that could not be loaded, turning while the answer is on its way. */
+export function TryAgain({ retry, size, className }: { retry: () => Promise<unknown>; size?: "sm" | "md"; className?: string }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <Button
+      variant="secondary"
+      size={size}
+      className={className}
+      // Not disabled while it turns, so keyboard focus stays on it.
+      aria-busy={trying || undefined}
+      onClick={() => {
+        if (trying) return;
+        setTrying(true);
+        void retry().finally(() => setTrying(false));
+      }}
+    >
+      {trying && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
+      Try again
+    </Button>
+  );
 }

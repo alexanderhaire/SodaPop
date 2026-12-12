@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MarketCandleDto } from "@sodapop/shared";
-import { CHART_RANGES, lineChange, priceLine } from "../src/lib/priceLine.ts";
+import { CHART_RANGES, lineChange, priceLine, rangeForInterval, windowCandles } from "../src/lib/priceLine.ts";
 
 const NY = "America/New_York";
 const DAY = 86_400_000;
@@ -118,5 +118,37 @@ describe("lineChange", () => {
 
   it("has no percentage from a price of nothing", () => {
     expect(lineChange({ times: [0, 1], cents: [0, 100] })).toEqual({ cents: 100, percent: null });
+  });
+});
+
+describe("rangeForInterval", () => {
+  it("names the range a span of candles is drawn for", () => {
+    expect(["15m", "1h", "4h", "1d", "6h", "1w"].map((interval) => rangeForInterval(interval as never))).toEqual([
+      "1d",
+      "1w",
+      "1m",
+      "all",
+      null,
+      null,
+    ]);
+  });
+});
+
+describe("windowCandles", () => {
+  it("keeps the candles that end inside the range, the one it starts in included", () => {
+    const candles = [
+      candle("2026-12-11T03:45:00Z", 100, 100),
+      candle("2026-12-11T04:00:00Z", 100, 110),
+      candle("2026-12-12T02:30:00Z", 110, 120),
+    ];
+    expect(windowCandles(candles, "1d", { now, zone: NY }).map((kept) => kept.start)).toEqual([
+      "2026-12-11T04:00:00Z",
+      "2026-12-12T02:30:00Z",
+    ]);
+  });
+
+  it("keeps every candle for all time", () => {
+    const candles = [candle("2026-09-14T04:00:00Z", 100, 100), candle("2026-09-16T04:00:00Z", 100, 110)];
+    expect(windowCandles(candles, "all", { now, zone: NY })).toEqual(candles);
   });
 });
