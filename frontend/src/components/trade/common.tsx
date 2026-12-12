@@ -5,9 +5,9 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowDown, ArrowUp, LoaderCircle } from "lucide-react";
-import { marketSymbol, type MarketStatsDto, type MarketSummaryDto } from "@sodapop/shared";
+import { marketSymbol, type MarketDto, type MarketStatsDto, type MarketSummaryDto } from "@sodapop/shared";
 import { api } from "../../lib/api.ts";
 import { percentSigned, usd2 } from "../../lib/format.ts";
 import { Button, cx } from "../ui.tsx";
@@ -382,6 +382,47 @@ export function useWideScreen(): boolean {
     subscribeWide,
     () => window.matchMedia(WIDE).matches,
     () => true,
+  );
+}
+
+const EXTRA_WIDE = "(min-width: 1280px)";
+
+function subscribeExtraWide(notify: () => void): () => void {
+  const query = window.matchMedia(EXTRA_WIDE);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+}
+
+/** True on a screen wide enough for the order book to stand beside the chart, not under it. */
+export function useExtraWideScreen(): boolean {
+  return useSyncExternalStore(
+    subscribeExtraWide,
+    () => window.matchMedia(EXTRA_WIDE).matches,
+    () => true,
+  );
+}
+
+/** Trading, or paused, in a pill beside a horse's name. */
+export function StatePill({ state }: { state: MarketSummaryDto["state"] | MarketDto["state"] }) {
+  return (
+    <span
+      className={cx(
+        "rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap",
+        state === "paused" ? "border-term-book/50 text-term-book-text" : "border-term-buy/45 text-term-buy-text",
+      )}
+    >
+      {state === "paused" ? "Paused" : "Trading"}
+    </span>
+  );
+}
+
+/** One of a market's figures, its label over it, as the figures under a chart are set. */
+export function Stat({ label, children, tone }: { label: string; children: ReactNode; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[0.78125rem] whitespace-nowrap text-ink-faint">{label}</dt>
+      <dd className={cx("figure mt-0.5 text-[0.9375rem] font-semibold whitespace-nowrap", tone ?? "text-ink")}>{children}</dd>
+    </div>
   );
 }
 

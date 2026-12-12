@@ -225,26 +225,28 @@ more than 1,500 trades in Soda Pop's market, 800 in Lemon Lime's, 600 in
 Cherry Cola's, 500 in Root Beer Float's and 150 in Sarsaparilla's, and
 `SAMPLE_TRADERS=off` stops them.
 
-**Where shares trade, the site opens on the markets.** The front page leads
-with the busiest market: its last price, the change over 24 hours, the best
-bid and ask, the 24 hours' high, low and volume, the value on the books, its
-chart, and Buy and Sell. Under it is every market, busiest first. On a screen
-at least 1,024 pixels wide that is a table with each market's last price, its
-change, its volume, the best bid and ask and a line through its last 30 daily
-closes (the 24 hours' low and high and the value on the books join it from
-1,280 pixels); on a narrower one it is the list with search and a watchlist of
-the horses starred. Then come the horses whose shares a stable is selling for
-the first time, and the way in for programs and assistants. Markets and Trade
-are first in the menu, and Trade opens the market last looked at. Once two
-markets trade, a strip of their prices runs under the header of the site's
-pages. The trading screen and the Orders page have their own list of markets and
-do without it, and so do the sign-in pages, the stable office and the review
-desk. A racing horse's page opens with its market, the same price, figures,
-chart and Buy and Sell, ahead of its portrait and breeding, and the list of
-horses shows each racing horse's price and change. On a site without sample
-data none of this shows: the menu has no Markets or Trade, the front page is
-the introduction to shared ownership, and `/orders` leads to the member's
-shares.
+**Where shares trade, the site opens on the markets,** laid out as a
+brokerage's app lays out its home. The busiest market leads: its name and
+colours, its last price in large figures with the change over the range
+chosen, and a line of its price over the past day, week, month or all time
+(see the chart, below). Under the line come the best bid and ask, the 24
+hours' high, low, volume and shares traded, and the value on the books. Beside
+the lead, a card lists every market, busiest first, each with a small line of
+its day, its price and its change, then the horses whose shares a stable is
+selling for the first time; choosing a market in the card puts it in the lead.
+On a phone the card follows the lead, and its markets open their trading
+screens. Then comes the way in for programs and assistants. Markets is first in
+the menu, and the header has a search for horses that opens a market's trading
+screen, or a listing's page. On a phone, Trade in the bar along the bottom
+opens the market last looked at. Once two markets trade, a strip of their
+prices runs under the header of the site's pages. The front page, the trading
+screen and the Orders page do without it, and so do the sign-in pages, the
+stable office and the review desk. A racing horse's page opens with its
+market, the same price, figures, chart and Buy and Sell, ahead of its portrait
+and breeding, and the list of horses shows each racing horse's price and
+change. On a site without sample data none of this shows: the menu has no
+Markets, the front page is the introduction to shared ownership, and `/orders`
+leads to the member's shares.
 
 **Every page has one dark look,** the trading screen's. A printed page, such
 as a statement, is dark ink on white. The bar that divides a purse and the
@@ -254,20 +256,25 @@ for paper.
 **Each horse that trades has a trading screen,** at `/horses/<horse>/trade`,
 with each horse's market named like a trading pair (Soda Pop's is
 SODAPOP-USD). On a screen at least 1,024 pixels wide, such as a desktop's, it
-shows a bar with the site's menu (Markets, Trade, Horses, News and API), the
-horse's page and the member's shares and orders; a market selector with
-search; the last price, its change over 24 hours, the 24 hours' volume, high
-and low, and the value on the books;
-a chart; the order book and the recent trades, as two tabs; an order box for
-limit and market orders that shows what an order would trade now; and the
-member's open orders (with Cancel all), order history and shares.
+has the site's header and footer and is laid out as a brokerage lays out a
+share. Down the left come the horse's name, colours and market, with the way
+back to the markets and on to the horse's page; the last price in large
+figures and the chart, which starts as the line the front page draws; the key
+statistics (the best bid and ask, the 24 hours' high, low, volume, shares and
+trades, and the value on the books); the member's open orders (with Cancel
+all), order history and shares; and a few lines about the horse. On the right
+is an order box for limit and market orders that shows what an order would
+trade now, and stays on screen as the page scrolls. The order book and the
+recent trades, as two tabs, stand between them on a screen at least 1,280
+pixels wide, and side by side under the statistics on a narrower one.
 
 A narrower screen, such as a phone's, gets its own layout: a bar along the top
 with the menu, the market and its change over 24 hours (which opens the list
 of markets), help on how the market works, and notifications of the member's
-orders that traded; a Charts tab with the price, a link to the horse's page, a
-star to watch the horse, the market's figures, the chart, and tabs for the
-order book, recent trades, the member's shares and their open orders, with Buy
+orders that traded; a Charts tab with the price and its change over the range,
+a link to the horse's page, a star to watch the horse, the chart with its
+range under it, the market's figures, and tabs for the order book, recent
+trades, the member's shares and their open orders, with Buy
 and Sell pinned at the bottom; a Trade tab with the order box and the best
 prices in the book under it; and a bar along the bottom to Markets, Trade,
 Portfolio and Orders. The bar along the top and the Charts and Trade tabs stay
@@ -279,18 +286,25 @@ orders in every horse: Open orders lists every order still open, each with
 Cancel, and Order history the ones traded or cancelled among their latest 100
 orders.
 
-The chart draws a candle for each span with trades: 15 minutes, an hour, 4
-hours, 6 hours (where it starts), a day or a week. By default candles are
-filled whichever way the price went, and only their colour tells a rise from a
-fall; the member can pick hollow candles instead, which are hollow when the
-price rose. A key names the colours, Rose and Fell: over the chart on a desktop,
-under it on a phone. The member can also pick a line through the closes, the
-depth of the book, or the candles as a table, newest first. The shares traded
-are drawn under the price, and the value on the books and a 20-candle moving
-average across it, each as the member chooses: a desktop starts with the
-shares traded and the value on the books, a phone with the shares traded
-alone. A table, the arrow keys and descriptions for screen readers give every
-figure.
+The chart starts as a line of the price over the range chosen under it: the
+past day (from the price a day ago), week, month or all time, as far back as
+the latest 300 days with trades. The line is green when the price ended the
+range higher than it started and red when lower, and the value on the books
+runs across it as a gold dotted line, or is named at its edge when it is off
+the line's scale. Pointing along the line, or moving along it with the arrow
+keys, reads the price at each moment into the figures above it. In the chart's
+menu the member can pick candles instead, one for each span with trades, sized
+to the range: 15 minutes over a day, an hour over a week, 4 hours over a month
+and a day over all time. By default candles are filled whichever way the price
+went, and only their colour tells a rise from a fall; the member can pick
+hollow candles instead, which are hollow when the price rose. A key names the
+colours, Rose and Fell: over the chart on a desktop, under it on a phone. The
+member can also pick the depth of the book, or the candles as a table, newest
+first. With candles, the shares traded are drawn under the price, and the
+value on the books and a 20-candle moving average across it, each as the
+member chooses: a desktop starts with the shares traded and the value on the
+books, a phone with the shares traded alone. A table, the arrow keys and
+descriptions for screen readers give every figure.
 
 One share traded far from the rest does not flatten the chart. The price scale
 is fitted to the bulk of the candles in view and to the last price, as long as

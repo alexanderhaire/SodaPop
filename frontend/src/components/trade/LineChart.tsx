@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
@@ -69,7 +70,7 @@ export function useRangeCandles(slug: string, invite: string | null, range: Char
 }
 
 /** The time now, read again each minute, so a line keeps reaching to now while no new trade comes. */
-function useMinuteClock(): number {
+export function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -400,7 +401,9 @@ export function PriceAndChart({
   onRange,
   label,
   chartClassName,
+  chartStyle,
   priceClassName,
+  priceEnd,
   instead,
   tabsEnd,
   stale = false,
@@ -416,7 +419,10 @@ export function PriceAndChart({
   label: string;
   /** The chart's height. */
   chartClassName: string;
+  chartStyle?: CSSProperties;
   priceClassName?: string;
+  /** Beside the price, at the right, such as buttons. */
+  priceEnd?: ReactNode;
   /** Drawn in place of the line, such as candles or a table of them. */
   instead?: ReactNode;
   /** At the right end of the range's tabs. */
@@ -442,36 +448,48 @@ export function PriceAndChart({
   // The glow plays as the price changes, not again when the pointer leaves the line a while later.
   const glowing = !pointed && glow !== null && Date.now() - glow.key < 1_000 ? glow.direction : null;
 
+  const priceText = (
+    <p
+      key={pointed ? "point" : (glow?.key ?? 0)}
+      className={cx(
+        "figure -mx-1 w-fit rounded px-1 text-[2.5rem] leading-none font-semibold tracking-tight text-ink sm:text-[2.875rem]",
+        FADE,
+        stale && FADED,
+        glowing === "up" && "flash-up",
+        glowing === "down" && "flash-down",
+        priceClassName,
+      )}
+    >
+      {price === null ? (
+        <>
+          <span className="sr-only">No trades yet</span>
+          <span aria-hidden>–</span>
+        </>
+      ) : (
+        <>
+          <span className="sr-only">{pointed ? `${momentWords(pointed.at, shownRange ?? range)}: ` : "Last price "}</span>
+          {usd2(price)}
+        </>
+      )}
+    </p>
+  );
+
   return (
     <div>
-      <p
-        key={pointed ? "point" : (glow?.key ?? 0)}
-        className={cx(
-          "figure -mx-1 w-fit rounded px-1 text-[2.5rem] leading-none font-semibold tracking-tight text-ink sm:text-[2.875rem]",
-          FADE,
-          stale && FADED,
-          glowing === "up" && "flash-up",
-          glowing === "down" && "flash-down",
-          priceClassName,
-        )}
-      >
-        {price === null ? (
-          <>
-            <span className="sr-only">No trades yet</span>
-            <span aria-hidden>–</span>
-          </>
-        ) : (
-          <>
-            <span className="sr-only">{pointed ? `${momentWords(pointed.at, shownRange ?? range)}: ` : "Last price "}</span>
-            {usd2(price)}
-          </>
-        )}
-      </p>
+      {priceEnd ? (
+        <div className="flex items-start justify-between gap-3">
+          {priceText}
+          {priceEnd}
+        </div>
+      ) : (
+        priceText
+      )}
       <p className={cx("figure mt-2.5 flex min-h-6 flex-wrap items-baseline gap-x-2 text-[0.9375rem] font-semibold", FADE, stale && FADED)}>
         {change && <ChangeLine cents={change.cents} percent={change.percent} words={change.words} />}
       </p>
       <div
         className={cx("relative mt-3 flex flex-col", chartClassName, FADE, (stale || chart.loading) && FADED)}
+        style={chartStyle}
         aria-busy={chart.loading || undefined}
       >
         {instead ??

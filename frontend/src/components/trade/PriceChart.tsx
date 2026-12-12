@@ -38,7 +38,7 @@ import { spanEnd, wallTimeIn, type WallTime } from "../../lib/clock.ts";
 import { calendarDateOf, calendarZoneName, count, percentSigned, plural, usd2 } from "../../lib/format.ts";
 import { cx } from "../ui.tsx";
 import { useWideScreen } from "./common.tsx";
-import { ChoiceMenu, type Choice } from "./controls.tsx";
+import type { Choice } from "./controls.tsx";
 
 // --- what the chips choose -----------------------------------------------------------------------
 
@@ -62,8 +62,6 @@ export const INTERVALS: readonly {
 ];
 
 const intervalMeta = (interval: CandleInterval) => INTERVALS.find((entry) => entry.value === interval) ?? INTERVALS[1]!;
-
-const INTERVAL_CHOICES: readonly Choice<CandleInterval>[] = INTERVALS.map((entry) => ({ value: entry.value, label: entry.long }));
 
 /** What the chart area shows: the price drawn three ways, the orders waiting, or the candles as a table. */
 export type ChartView = "candles" | "hollow" | "line" | "depth" | "table";
@@ -102,48 +100,6 @@ export const DEFAULT_INDICATORS: readonly Indicator[] = ["volume", "book"];
  * away under Indicators, and the figures over the chart give it too.
  */
 export const PHONE_DEFAULT_INDICATORS: readonly Indicator[] = ["volume"];
-
-/**
- * The chips over the chart: what it shows, the span of each candle, and what
- * is drawn with the price. The span is left out for the depth chart, and the
- * indicators for the depth chart and the table, where they mean nothing.
- */
-export function ChartControls({
-  view,
-  onView,
-  interval,
-  onInterval,
-  indicators,
-  onToggleIndicator,
-  className,
-}: {
-  view: ChartView;
-  onView: (view: ChartView) => void;
-  interval: CandleInterval;
-  onInterval: (interval: CandleInterval) => void;
-  indicators: readonly Indicator[];
-  onToggleIndicator: (indicator: Indicator) => void;
-  className?: string;
-}) {
-  return (
-    // Each menu lines up with its chip and moves in as far as it must to stay on screen (ChoiceMenu).
-    <div role="group" aria-label="Chart settings" className={cx("flex flex-wrap items-center gap-1", className)}>
-      <ChoiceMenu label={chartViewShort(view)} name="Chart type" choices={CHART_VIEWS} value={view} onChoose={onView} />
-      {view !== "depth" && (
-        <ChoiceMenu
-          label={intervalMeta(interval).long}
-          name="Time per candle"
-          choices={INTERVAL_CHOICES}
-          value={interval}
-          onChoose={onInterval}
-        />
-      )}
-      {view !== "depth" && view !== "table" && (
-        <ChoiceMenu multiple label="Indicators" name="Indicators" choices={INDICATORS} values={indicators} onToggle={onToggleIndicator} />
-      )}
-    </div>
-  );
-}
 
 // --- sizes and scales -----------------------------------------------------------------------
 

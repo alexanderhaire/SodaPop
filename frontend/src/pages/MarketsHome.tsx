@@ -9,7 +9,7 @@
  * trading screens.
  */
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ArrowRight, KeyRound } from "lucide-react";
 import { Link, Navigate } from "react-router";
@@ -17,7 +17,17 @@ import type { MarketCandlesDto, MarketSummaryDto, OfferingSummaryDto, StableDto 
 import { ProgressBar } from "../components/horse.tsx";
 import { useTitle } from "../components/Layout.tsx";
 import { SilksIcon } from "../components/Silks.tsx";
-import { ChangePercent, dayChange, lastMarketSlug, marketTicker, REQUEST_TIMEOUT_MS, useMarkets, useWideScreen } from "../components/trade/common.tsx";
+import {
+  ChangePercent,
+  dayChange,
+  lastMarketSlug,
+  marketTicker,
+  REQUEST_TIMEOUT_MS,
+  Stat,
+  StatePill,
+  useMarkets,
+  useWideScreen,
+} from "../components/trade/common.tsx";
 import { PriceAndChart, Sparkline, useRangeCandles, type ChartData } from "../components/trade/LineChart.tsx";
 import { cx, ErrorNotice, PageLoading, Spinner } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
@@ -33,29 +43,6 @@ function Silks({ stable, className }: { stable: StableDto | undefined; className
     <SilksIcon silks={stable.silks} className={cx("w-auto shrink-0", className)} />
   ) : (
     <span className={cx("block aspect-[120/132] shrink-0", className)} aria-hidden />
-  );
-}
-
-/** Trading, or paused. */
-function StatePill({ state }: { state: MarketSummaryDto["state"] }) {
-  return (
-    <span
-      className={cx(
-        "rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap",
-        state === "paused" ? "border-term-book/50 text-term-book-text" : "border-term-buy/45 text-term-buy-text",
-      )}
-    >
-      {state === "paused" ? "Paused" : "Trading"}
-    </span>
-  );
-}
-
-function Stat({ label, children, tone }: { label: string; children: ReactNode; tone?: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[0.78125rem] whitespace-nowrap text-ink-faint">{label}</dt>
-      <dd className={cx("figure mt-0.5 text-[0.9375rem] font-semibold whitespace-nowrap", tone ?? "text-ink")}>{children}</dd>
-    </div>
   );
 }
 
